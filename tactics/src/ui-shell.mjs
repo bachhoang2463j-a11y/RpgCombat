@@ -437,10 +437,16 @@ export function buildShell(root) {
   }
   // ---------- 资源条：移动额度（冲刺追加段异色）+ 主/辅点数格 + 蓄力入口；悬停技能/动作/落点时预告花费 ----------
   function renderStrip(cmd) {
+    const nonLethalBtnHtml = () => {
+      if (!cmd || !cmd.onNonLethalToggle) return '';
+      const on = !!cmd.nonLethalEnabled;
+      return '<button class="t-nonlethal-toggle' + (on ? ' t-nonlethal-on' : '') + '" type="button" data-nonlethal-toggle aria-pressed="' + on +
+        '" title="切换本场非致命攻击（设置会保留至下场）"><span class="t-nl-dot" aria-hidden="true"></span><span>非致命 ' + (on ? '开' : '关') + '</span></button>';
+    };
     const u = cmd && cmd.unit, r = cmd && cmd.resources;
     if (u && u.side !== 'hero' && !cmd.terminal && cmd.onNonLethalToggle) {
       els.strip.hidden = false; state.pipKey = '';
-      els.strip.innerHTML = '<div class="t-res-pips"><button class="t-nonlethal-toggle' + (cmd.nonLethalEnabled ? ' t-nonlethal-on' : '') + '" type="button" data-nonlethal-toggle aria-pressed="' + !!cmd.nonLethalEnabled + '" title="切换本场非致命攻击（设置会保留至下场）" style="margin-left:auto;padding:2px 5px;border:1px solid #64748b;border-radius:5px;background:transparent;color:inherit;font:inherit;font-size:10px;white-space:nowrap">非致命 ' + (cmd.nonLethalEnabled ? '开' : '关') + '</button></div>';
+      els.strip.innerHTML = '<div class="t-res-pips">' + nonLethalBtnHtml() + '</div>';
       return;
     }
     if (!u || u.side !== 'hero' || !r || cmd.terminal) { els.strip.hidden = true; state.pipKey = ''; return; }
@@ -476,7 +482,7 @@ export function buildShell(root) {
         '<b class="t-res-num">' + r.moveRemaining.toFixed(1) + '<small>/' + (+cap.toFixed(1)) + 'm</small></b></div>' +
       '<div class="t-res-pips"><span class="t-res-action-group"><button class="t-res-lab' + (state.costFilter === 'main' ? ' t-filter-on' : '') + '" data-cost-filter="main" title="主行动：剩余 ' + r.main + ' 点 · 攻击技能、冲刺、背起 · 点击只看消耗主行动的技能">主</button>' + pips('main', state.pipMax.main, r.main, prev.main) + '</span>' +
         '<span class="t-res-action-group"><button class="t-res-lab t-aux' + (state.costFilter === 'aux' ? ' t-filter-on' : '') + '" data-cost-filter="aux" title="辅助行动：剩余 ' + r.aux + ' 点 · 跳跃、推动、辅助技能 · 点击只看消耗辅助行动的技能">辅</button>' + pips('aux', state.pipMax.aux, r.aux, prev.aux) + '</span>' +
-        uniGroup + (cmd.onNonLethalToggle ? '<button class="t-nonlethal-toggle' + (cmd.nonLethalEnabled ? ' t-nonlethal-on' : '') + '" type="button" data-nonlethal-toggle aria-pressed="' + !!cmd.nonLethalEnabled + '" title="切换本场非致命攻击（设置会保留至下场）" style="margin-left:auto;padding:2px 5px;border:1px solid #64748b;border-radius:5px;background:transparent;color:inherit;font:inherit;font-size:10px;white-space:nowrap">非致命 ' + (cmd.nonLethalEnabled ? '开' : '关') + '</button>' : '') + charge + '</div>';
+        uniGroup + nonLethalBtnHtml() + charge + '</div>';
     if (state.moveCost != null) previewMoveCost(state.moveCost);
   }
   function previewMoveCost(cost) {
@@ -517,7 +523,7 @@ export function buildShell(root) {
     };
     const fixed = [
       // 防御姿态与撤离都走 main 的规则回调；撤离仅在撤离区可用
-      { key: 'retreat', icon: '🏃', name: '尝试撤离', ok: !!cmd.retreat?.ok, reason: cmd.retreat?.reason || '站在撤离区内方可撤离', short: cmd.retreat?.ok ? '⚡立即 免费' : '需进入撤离区', mode: 'instant', tone: 'purple', desc: '逐人撤离；如背负队友则一同离场' },
+      { key: 'retreat', icon: '🏃', name: '尝试撤离', ok: !!cmd.retreat?.ok, reason: cmd.retreat?.reason || '站在撤离区内方可撤离', short: cmd.retreat?.ok ? '⚡立即 免费' : '需进入撤离区', mode: 'instant', tone: 'evac', desc: '逐人撤离；如背负队友则一同离场' },
     ];
     els.basicList.className = 't-bact-grid';
     els.basicList.innerHTML = list.concat(fixed).map(tile).join('');
@@ -820,19 +826,46 @@ export function buildShell(root) {
         if (head.dialogue) {
           const unit = units.get(fact.speakerId) || state.units.find(u => u.name === head.speaker);
           const label = head.speaker || unit?.name || '对话';
-          return '<article class="t-history-bubble' + (unit?.side === 'enemy' ? ' t-history-enemy' : '') + '">' + face(unit) + '<div><b>'
-            + ESC(label) + '</b><p>' + ESC(head.speech) + '</p></div></article>';
+          const enemy = unit?.side === 'enemy';
+          return '<article class="t-history-bubble' + (enemy ? ' t-history-enemy' : '') + '">' + face(unit) +
+            '<div class="t-history-bubble-col"><span class="t-history-speaker">' + ESC(label) + '</span>' +
+            '<div class="t-history-bubble-body"><p>' + ESC(head.speech) + '</p></div></div></article>';
+        }
+        if (card.rows.length === 1 && head.field) {
+          return '<article class="t-history-field"><span aria-hidden="true">🏟️</span><span>' + ESC(head.text) + '</span></article>';
+        }
+        const critBanner = row => {
+          const isDown = row.fact?.kind === 'down' || row.fact?.kind === 'subdued' || /倒地|阵亡|死亡|被制服/.test(row.text);
+          const isRev = row.fact?.kind === 'revive' || row.fact?.kind === 'evacuated' || /复活|撤离/.test(row.text);
+          const cls = isDown ? 't-crit-down' : isRev ? 't-crit-revive' : 't-crit-warn';
+          const ico = isDown ? '💀' : isRev ? '🌟' : '⚠️';
+          return '<div class="t-history-crit-bar ' + cls + '"><span class="t-history-crit-main"><span aria-hidden="true">' + ico + '</span><span>' + ESC(row.text) + '</span></span><span class="t-history-crit-tag">STATUS</span></div>';
+        };
+        if (card.rows.length === 1 && head.critical) {
+          return critBanner(head);
         }
         const caster = units.get(fact.casterId || fact.targetId || event?.unitId);
         const targets = (fact.targetIds || (fact.casterId && fact.targetId ? [fact.targetId] : [])).map(id => units.get(id)).filter(Boolean);
-        const actors = face(caster) + (caster ? '<b>' + ESC(caster.name) + '</b>' : '') + (targets.length ? '<span>→</span>' + targets.map(u => face(u) + '<span>' + ESC(u.name) + '</span>').join('') : '');
-        const title = fact.kind === 'cast' && fact.skillName ? '<span class="t-history-badge">' + ESC(fact.skillName) + '</span>' : '';
-        const rows = card.rows.map((row, i) => '<div class="t-history-row t-history-tone-' + row.tone + (row.critical ? ' t-history-critical' : '') + '">'
-          + (i > 0 || title && row !== head ? '<span aria-hidden="true">↳ </span>' : '') + ESC(row.text) + '</div>').join('');
-        return '<article class="t-history-card">' + (actors || title ? '<div class="t-history-head">' + actors + title + '</div>' : '') + rows + '</article>';
+        const isEnemy = caster?.side === 'enemy';
+        const actors = face(caster) + (caster ? '<b class="' + (isEnemy ? 't-actor-enemy' : 't-actor-hero') + '">' + ESC(caster.name) + '</b>' : '') +
+          (targets.length ? '<span class="t-history-arrow">▶</span>' + targets.map(u => face(u) + '<span class="t-history-target">' + ESC(u.name) + '</span>').join('') : '');
+        const title = fact.kind === 'cast' && fact.skillName ? '<span class="t-history-badge">【' + ESC(fact.skillName) + '】</span>' : '';
+        const hasHead = !!(actors || title);
+        const rows = card.rows.map((row, i) => {
+          if (row.critical) return critBanner(row);
+          if (row.field) return '<div class="t-history-field t-history-field-sub"><span aria-hidden="true">🏟️</span><span>' + ESC(row.text) + '</span></div>';
+          return '<div class="t-history-row t-history-tone-' + row.tone + '">' +
+            (i > 0 || (title && row !== head) ? '<span class="t-history-indent" aria-hidden="true">↳</span>' : '') + '<span>' + ESC(row.text) + '</span></div>';
+        }).join('');
+        return '<article class="t-history-card' + (isEnemy ? ' t-history-card-enemy' : '') + '">' +
+          (hasHead ? '<div class="t-history-head">' + actors + title + '</div>' : '') +
+          '<div class="' + (hasHead ? 't-history-subs' : 't-history-subs-plain') + '">' + rows + '</div></article>';
       }).join('');
-      return '<details class="t-history-round" data-history-round="' + round.key + '"' + (open ? ' open' : '') + '><summary>第 ' + round.key
-        + ' 轮 <span>' + count + ' 条</span></summary>' + cards + '</details>';
+      const roundNum = String(round.key).padStart(2, '0');
+      return '<details class="t-history-round" data-history-round="' + round.key + '"' + (open ? ' open' : '') + '>' +
+        '<summary><span class="t-history-line" aria-hidden="true"></span><span class="t-history-round-pill">ROUND ' + roundNum + '</span>' +
+        '<span class="t-history-round-cnt">' + count + ' 条</span><span class="t-history-line" aria-hidden="true"></span>' +
+        '<span class="t-history-fold-arrow" aria-hidden="true">▾</span></summary><div class="t-history-round-body">' + cards + '</div></details>';
     }).join('');
   }
   function bindHistoryActions() {

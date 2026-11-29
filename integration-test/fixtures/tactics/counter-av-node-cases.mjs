@@ -24,6 +24,7 @@ function makeCase({ live = true } = {}) {
       beginWave() { return null; }, publish(r) { log.push(['publish', r]); }, completeTarget() {},
     },
     playHitFeedback(r) { log.push(['hitFeedback', r]); },
+    playSound(key, _v, _r, opts) { log.push(['playSound', key, opts?.category]); },
     playCounterAttackL1(from, to, onImpact) {
       log.push(['counterL1', from.id, to.id]); onImpact(); return { done: Promise.resolve(true) };
     },
@@ -81,6 +82,8 @@ async function run() {
     cases.push(ok(`反击视听 ${group} 命中拍点反馈、音频发布及规则揭示各一次`, hit && hit[1].source === 'counter' && hit[1].damageType === '近战' && hit[1].actionId === 'counter-action' &&
       f.log.filter(x => x[0] === 'publish' && x[1].source === 'counter').length === 1 && f.log.filter(x => x[0] === 'ruleReveal').length === 1 && ruleIndex > playIndex,
       f.log.map(x => x[0] === 'hitFeedback' || x[0] === 'publish' ? [x[0], x[1].source, x[1].actionId] : x[0])));
+    const parryIdx = f.log.findIndex(x => x[0] === 'playSound' && x[1] === 'parry_2');
+    cases.push(ok(`反击视听 ${group} 格挡音时机正确`, reason === 'counter' ? (parryIdx >= 0 && parryIdx < playIndex) : parryIdx < 0, f.log.filter(x => x[0] === 'playSound' || x[0] === expected)));
   }
   {
     const f = makeCase();

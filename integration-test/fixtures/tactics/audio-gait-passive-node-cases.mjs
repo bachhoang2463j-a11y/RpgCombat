@@ -1,7 +1,7 @@
 // 6 档真实步态音效 + 三块原版通用音频 + 毅力/致命回避被动特效接线专项回归
 import { readFileSync } from 'node:fs';
 import { CLASS_STYLE, TIER_STYLE, resolveUnitStyles, isUnitFlying, resolveFlightStyle } from '../../../tactics/src/unit-style.mjs';
-import { EXTRA_AUDIO } from '../../../tactics/src/fx-library.mjs';
+import { EXTRA_AUDIO, PASSIVE_AUDIO } from '../../../tactics/src/fx-library.mjs';
 import { DEMO_AUDIO_KEYS, MOVE_AUDIO_KEYS, JUMP_AUDIO_KEYS } from '../../../tactics/src/av-host.mjs';
 import { playPathMotion } from '../../../tactics/src/motion.mjs';
 import { BARRIER_AUDIO_KEYS } from '../../../tactics/src/guard-barrier-fx.mjs';
@@ -90,6 +90,7 @@ function integrationCases() {
     && /av\.playSound\('hpHeal'/.test(dirSrc)
     && BARRIER_AUDIO_KEYS.includes('shieldUp')
     && /taunt: \['taunt', 'taunt'\]/.test(fxSrc) && /effect\.field === 'taunt'/.test(fxSrc)
+    && !PASSIVE_AUDIO.includes('taunt')
     && /BASIC_ATTACK_AUDIO = \{ '近战': 'slash_whoosh_hit_fs434873', '远程': 'swish_3', '法术': 'light_impact' \}/.test(fxSrc)
     && /ctx\.fx\.sfx\(BASIC_ATTACK_AUDIO\[sk\.damageType\]/.test(fxSrc)
     && /avHost\.sfx\('defUp'/.test(mainSrc) && /data-audio-pref/.test(mainSrc)));

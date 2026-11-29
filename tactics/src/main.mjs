@@ -486,7 +486,6 @@ export function createApp(rootEl, opts = {}) {
         if (t.hpDmg > 0 || t.shieldDmg > 0) revealCounter({ ...t, casterId: event.unitId });
       }
       refreshHistory();
-      shell.showLog(battle.snapshot().log[event.logFrom], 'hit');
     },
     onObstacleBreak: () => releaseScene(),
     onPassiveGain: (ev) => { if (unitById(ev.unitId)?.side === 'hero') shell.flashHeroPassive(ev.unitId, passiveGainLabel(ev), PASSIVE_CARD_COLOR[ev.kind]); },
@@ -533,7 +532,7 @@ export function createApp(rootEl, opts = {}) {
   let combatToken = {};
   let battle = null;
   const dialogueSettings = createDialogueSettings({ host: settingsHost, onChange: shell.setSpeak });
-  const dialogueBubbles = createDialogueBubbles(rootEl, id => shell.cardOf(id) || sandbox.getUnitView().getEntitySpriteDom(id));
+  const dialogueBubbles = createDialogueBubbles(rootEl, id => shell.cardOf(id) || sandbox.getUnitView().getEntitySpriteDom(id), { unitOf: id => unitById(id) });
   const dialogue = createBattleDialogue({ host: dialogueHost, config: dialogueSettings.config, runId: () => battle?.getRunId(),
     present: presentDialogue, thinking: dialogueBubbles.thinking, failure: text => shell.showLog(text, 'warn') });
   let narrationRun = null, narrationEvent = 0, narrationLog = 0;
@@ -2263,7 +2262,7 @@ export function createApp(rootEl, opts = {}) {
     if (u.side === 'hero') shell.setHeroBars(u.id, u.bars, hit.heal ? { heal: true } : { hit: hit.hit });
     for (let i = hit.logIndex; i < hit.logEnd; i++) hiddenLog.delete(i);
     refreshHistory();
-    shell.showLog(battle.snapshot().log[hit.logIndex], hit.hit ? 'hit' : hit.heal ? 'heal' : 'dodge');
+    if (!hit.hit) shell.showLog(battle.snapshot().log[hit.logIndex], hit.heal ? 'heal' : 'dodge');
     // 结算覆盖确认：每个被判定的目标闪一次结果环（命中红 / 击倒白红 / 闪避白虚线）；我方闪避在角色栏再弹一次
     if (!hit.heal) {
       sandbox.getUnitView()?.pulseOutcome(u.id, hit.hit ? (hit.down ? 'kill' : 'hit') : 'dodge');

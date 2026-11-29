@@ -1424,11 +1424,11 @@ const poisonDomain = {
 
 // ---------- 职业被动资源到账（规则 passive-gain）L1：头顶图标飘字 + 职业色短动效 ----------
 const PASSIVE_FX = {
-  taunt: { sfx: 'taunt', icon: '💢', name: '嘲讽', color: '#fca5a5', glow: '#7f1d1d', ring: ['rgba(254,202,202,0.85)', 'rgba(220,38,38,0.55)'], dots: ['#f87171', '#fca5a5', '#ef4444'] },
+  taunt: { icon: '💢', name: '嘲讽', color: '#fca5a5', glow: '#7f1d1d', ring: ['rgba(254,202,202,0.85)', 'rgba(220,38,38,0.55)'], dots: ['#f87171', '#fca5a5', '#ef4444'] },
   stealth: { sfx: 'hide', icon: '🌫️', name: '隐匿', color: '#e0e7ff', glow: '#312e81', ring: ['rgba(199,210,254,0.6)', 'rgba(67,56,202,0.4)'], dots: ['rgba(165,180,252,0.55)', 'rgba(100,116,139,0.55)'] },
   haste: { sfx: 'link_chime', icon: '⚡', name: '加速', color: '#a5f3fc', glow: '#155e75', ring: ['rgba(165,243,252,0.85)', 'rgba(8,145,178,0.5)'], dots: ['#67e8f9', '#e0f2fe', '#22d3ee'] },
 };
-export const PASSIVE_AUDIO = Object.values(PASSIVE_FX).map(p => p.sfx);
+export const PASSIVE_AUDIO = Object.values(PASSIVE_FX).map(p => p.sfx).filter(Boolean);
 export function passiveGainLabel(ev) {
   const P = PASSIVE_FX[ev.kind];
   if (!P) return '';
@@ -1438,7 +1438,7 @@ export function passiveGainLabel(ev) {
 export function playPassiveGain(fx, ev, at, sprite) {
   const P = PASSIVE_FX[ev.kind];
   if (!P) return;
-  fx.sfx(P.sfx, 0.34);
+  if (P.sfx) fx.sfx(P.sfx, 0.34);
   if (!at) return;
   const p = worldPx(at);
   if (ev.kind === 'taunt') {

@@ -363,6 +363,7 @@ export function createActionDirector(deps) {
     };
   }
   function prepareAudio(keys) {
+    if (!keys.length || !av.audioUrls) return Promise.resolve(true);
     // 演出库扩展采样：首次用到时补登未登记键（同一资源基址），不改视听底座
     for (const k of keys) if (EXTRA_AUDIO[k] && !av.audioUrls[k]) av.audioUrls[k] = av.ASSET_BASE + '/' + EXTRA_AUDIO[k];
     const urls = keys.map(k => av.audioUrls[k]).filter(Boolean);
@@ -493,6 +494,7 @@ export function createActionDirector(deps) {
     await sandbox.guideTo(pts);
     avHost.setPanHint?.(panOf(result.casterId));
     const ruleKeys = [...(guardEvents.length && !deps.presentGuard ? GUARD_AUDIO_KEYS : []), ...((result.events || []).some(ev => ev.type.startsWith('barrier-')) ? BARRIER_AUDIO_KEYS : [])];
+    if ((result.events || []).some(ev => ev.type === 'reaction-damage' && ev.reason !== 'power-counter')) ruleKeys.push('parry_2');
     ruleKeys.push(...new Set([...kill.lethal].map(killSound).filter(Boolean)));
     if (kill.lethal.size) ruleKeys.push('hitDown');
     if (kill.focus) ruleKeys.push('tackle_start');
@@ -629,6 +631,7 @@ export function createActionDirector(deps) {
             const dom = sandbox.getUnitView().nodes.get(cev.casterId)?.sprite;
             return untilScope(av.playPowerCounterEffect(cFrom, cTo, dom, impact));
           }
+          av.playSound?.('parry_2', 0.85, 1, { track: 'result', combat: true, pan: panOf(cev.casterId), category: 'G' });
           if (!(await wait(300)) || !isCurrent()) return false;
           return untilScope(av.playCounterAttackL1(cFrom, cTo, impact).done);
         });
