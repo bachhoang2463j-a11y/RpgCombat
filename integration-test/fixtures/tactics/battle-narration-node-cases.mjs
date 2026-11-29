@@ -58,6 +58,23 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     assert.equal(r.tasks, undefined);
     assert.equal(read(b, narration, { allyAutoSpeak: false, enemyAutoSpeak: false }), null);
   });
+  await check('N-11 敌方旁白调试记录高阶首秀和击杀未发言的原因', () => {
+    const trace = [];
+    const b = make(Battle, [unit('a', 'hero', { spd: 120 }), unit('e', 'enemy', { hp: 1 }),
+      unit('f', 'enemy', { isWise: true })], { a: point(2), e: point(6), f: point(8) });
+    assert.ok(b.attack(strike, aim('e', 6)).ok);
+    const input = dialogueInput(b, 0, 0, { allyAutoSpeak: false, trace: entry => trace.push(entry) });
+    const state = { spoken: new Set() };
+    assert.deepEqual(Array.from(narration({ ...input, state }).speakerIds), ['f']);
+    assert.deepEqual(trace.map(entry => entry.decision), ['选中发言者', '死者无智慧标签']);
+    assert.deepEqual(Array.from(trace[0].candidates), ['f']);
+    trace.length = 0;
+    assert.equal(narration({ ...input, state }), null);
+    assert.equal(trace[0].decision, '本场同一术式已触发');
+    trace.length = 0;
+    assert.equal(narration({ ...input, enemyAutoSpeak: false }), null);
+    assert.ok(trace.every(entry => entry.decision === '敌方旁白不可用'));
+  });
   await check('N-02 事实保持结构化 {fact,order,attackId}，不带 text，快照定性', () => {
     const b = make(Battle, [unit('a', 'hero', { spd: 120 }), unit('e', 'enemy', { isWise: true })], { a: point(2), e: point(6) });
     assert.ok(b.attack(strike, aim('e', 6)).ok);

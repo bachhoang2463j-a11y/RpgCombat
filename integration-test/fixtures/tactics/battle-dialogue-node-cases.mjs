@@ -148,20 +148,28 @@ export async function runBattleDialogueCases({ dialogue = { buildDialogueMessage
     await assert.rejects(testConnection(async () => ({ ok: true, json: async () => ({}) }), config), /没有返回文本/);
     await assert.rejects(testConnection(async () => ({ ok: false, status: 404 }), config), /HTTP 404/);
   });
-  await asyncResult(cases, 'BDLG-13 日志默认关闭，打开后完整记录正式请求 messages，不记录鉴权', async () => {
+  await asyncResult(cases, 'BDLG-13 运行时开启调试，完整记录请求和解析结果，不记录鉴权', async () => {
     const logs = [], bodies = [];
-    const host = { console: { log: (...args) => logs.push(args) }, getChatMessages: async () => [{ role: 'user', content: '聊天原文' }],
-      fetch: async (_, init) => { bodies.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ content: '甲：好' }) }; } };
+    let debug = null;
+    const host = { localStorage: { getItem: key => key === 'rpg_llm_debug' ? debug : null },
+      console: { log: (...args) => logs.push(args) }, getChatMessages: async () => [{ role: 'user', content: '聊天原文' }],
+      fetch: async (_, init) => { bodies.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ content: '甲：好\n未知角色：坏' }) }; } };
     const config = () => settings({ apiKey: 'not-in-console', sendContext: true, systemPrompt: '完整设定', endInjectionEnabled: true, endInjection: '末尾注入' });
-    const createEngine = () => create({ host, config, runId: () => 12, present: () => {}, thinking: () => {}, failure: assert.fail });
-    await createEngine().send(frame(12), request);
+    const engine = create({ host, config, runId: () => 12, present: () => {}, thinking: () => {}, failure: assert.fail });
+    await engine.send(frame(12), request);
     assert.equal(logs.length, 0);
-    host.localStorage = { getItem: key => key === 'rpg_llm_debug' ? '1' : null };
-    await createEngine().send(frame(12), request);
-    assert.equal(logs.length, 1); assert.match(logs[0][0], /^\[LLM Chat Debug\]/);
-    assert.deepEqual(JSON.parse(logs[0][1]), bodies[1].messages);
-    assert.match(logs[0][1], /聊天原文/); assert.equal(JSON.parse(logs[0][1]).at(-1).content, '末尾注入');
-    assert.doesNotMatch(logs[0].join(' '), /not-in-console|Authorization/);
+    debug = '1';
+    await engine.send(frame(12), request);
+    assert.equal(logs.length, 4);
+    const full = logs.find(([tag]) => tag.includes('Final Messages List'));
+    assert.deepEqual(JSON.parse(full[1]), bodies[1].messages);
+    assert.match(full[1], /聊天原文/); assert.equal(JSON.parse(full[1]).at(-1).content, '末尾注入');
+    assert.match(logs.find(([tag]) => tag.includes('Raw response'))[1], /未知角色/);
+    assert.deepEqual(Array.from(logs.find(([tag]) => tag.includes('Parsed response lines'))[1]), ['甲', null]);
+    assert.doesNotMatch(JSON.stringify(logs), /not-in-console|Authorization/);
+    debug = null;
+    await engine.send(frame(12), request);
+    assert.equal(logs.length, 4);
   });
   return cases;
 }

@@ -584,7 +584,10 @@ export function createApp(rootEl, opts = {}) {
     const configured = settings.apiUrl && settings.apiKey && settings.model;
     const units = dialogueUnits(snap), playerId = playerSpeaker(units)?.id;
     const request = collectBattleNarration({ units, playerId, events, reports, state: narrationState,
-      allyAutoSpeak: configured && settings.allyAutoSpeak, enemyAutoSpeak: configured && settings.enemyAutoSpeak });
+      allyAutoSpeak: configured && settings.allyAutoSpeak, enemyAutoSpeak: configured && settings.enemyAutoSpeak,
+      trace: dialogue.debugEnabled() ? info => dialogueHost.console.log('[LLM Chat Debug] 敌方旁白判定', {
+        ...info, apiReady: Boolean(configured), enemyAutoSpeak: settings.enemyAutoSpeak,
+      }) : undefined });
     if (request) void dialogue.send(dialogueFrame(snap, units, units.filter(u => request.speakerIds.includes(u.id)), settings), request, settings);
   }
   shell.dialogue = {

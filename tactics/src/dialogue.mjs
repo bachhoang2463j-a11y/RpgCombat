@@ -111,8 +111,9 @@ export async function testDialogueConnection(fetch, config, signal) {
 }
 
 export function createBattleDialogue({ host = globalThis, config, runId, present, thinking, failure }) {
-  let debug = false;
-  try { debug = host.localStorage?.getItem('rpg_llm_debug') === '1'; } catch { /* iframe 存储不可用 */ }
+  function debugEnabled() {
+    try { return host.localStorage?.getItem('rpg_llm_debug') === '1'; } catch { return false; }
+  }
   let epoch = { queue: [], controller: null };
   const configured = settings => settings.apiUrl && settings.apiKey && settings.model;
   const current = (owner, frame) => owner === epoch && frame.runId === runId();
@@ -132,15 +133,32 @@ export function createBattleDialogue({ host = globalThis, config, runId, present
         }
         if (!current(owner, frame)) { done(null); continue; }
         const messages = buildDialogueMessages(settings, frame, request, context);
-        if (debug) host.console.log('[LLM Chat Debug] Final Messages List sent to LLM:\n', JSON.stringify(messages, null, 2));
+        const debug = debugEnabled();
+        if (debug) {
+          host.console.log('[LLM Chat Debug] Starting request. Speakers:', frame.speakers.map(u => u.label));
+          host.console.log('[LLM Chat Debug] Final Messages List sent to LLM:\n', JSON.stringify(messages, null, 2));
+        }
         const result = await postBattleDialogue((...args) => host.fetch(...args), settings, messages, controller.signal);
         if (!current(owner, frame)) { done(null); continue; }
         thinking(null);
-        if (result.raw) present(frame.runId, parseDialogueReply(result.raw, frame.speakers));
-        else failure('对话接口没有返回台词。');
+        if (result.raw) {
+          const lines = parseDialogueReply(result.raw, frame.speakers);
+          if (debug) {
+            host.console.log('[LLM Chat Debug] Raw response received:\n', result.raw);
+            host.console.log('[LLM Chat Debug] Parsed response lines:', lines.map(line => line.label || null));
+          }
+          present(frame.runId, lines);
+        } else {
+          if (debug) host.console.log('[LLM Chat Debug] Empty response.', { finishReason: result.finishReason });
+          failure('对话接口没有返回台词。');
+        }
         done(result);
       } catch (error) {
-        if (current(owner, frame)) failure(/^对话请求失败（HTTP \d+）$/.test(error.message) ? error.message : '对话请求失败，请检查 API 配置与网络。');
+        if (current(owner, frame)) {
+          const httpFailure = /^对话请求失败（HTTP \d+）$/.test(error.message);
+          if (debugEnabled()) host.console.log('[LLM Chat Debug] Request failed:', httpFailure ? error.message : error.name);
+          failure(httpFailure ? error.message : '对话请求失败，请检查 API 配置与网络。');
+        }
         done(null);
       } finally {
         if (current(owner, frame)) thinking(null);
@@ -170,5 +188,5 @@ export function createBattleDialogue({ host = globalThis, config, runId, present
     for (const job of old.queue.splice(0)) job.done(null);
     thinking(null);
   }
-  return { send, reset };
+  return { send, reset, debugEnabled };
 }
