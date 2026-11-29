@@ -1336,3 +1336,13 @@
 - 验证：配置包 9/9、P01 配置包组 28/28；唯一一次全量在已知 FB-AV09/10 中止。重建单文件，典型战斗 68/68、战斗设置 9/9，单脚本、零外部 import、零裸围栏及配置包入包断言通过；SHA256 `a0fc5bb5ee04bb7071e79c8f189830428ef72940a075bbba7c4237e00bb7f54c`。
 - IAB：成品触发单人／全体下载；用内存文件走真实 `change` 回调，验证预览、取消零写入、保存后新增角色属性入档及已有角色旧技能清空，重置后进入「从西班牙射击」地图瞄准。IAB 不支持原生选文件；未验证真酒馆，雷电有其他应用在前台，未接管。
 - 目的 vs 现状：配置迁移及编辑器保存链路已验证，不迁移战斗进度；未将全量标为全绿。
+
+## 2026-11-30 · 正式移植【救援】【共生愈合雾】【真实之音】特效与音效至战棋版（12c5608）
+- 目的：将 Demo 定稿的三项特效与实录音效正式接入战棋源码与典型对局样本，并将 15 个音视频资产（6 个 WebM + 9 个 MP3）自 `tactics/demo-rht-assets/` 移至 `D:\Project\my_assets\`。
+- 变更：
+  - `tactics/src/fx-library.mjs`：`EXTRA_AUDIO` 注册 9 条 `sfx_*` 采样；新增 `rescueLift` (L2)、`symbioticHealingMist` (L3)、`soundOfTruth` (L2) 及 `DEFAULT_FX_ENTRIES` 登记（`getFxTagOptions()` 自动纳入编辑器特效下拉栏）；
+  - `tactics/src/action-director.mjs`：`ctx` 暴露 `syncRegions` 供【真实之音】爆发拍点即时裁雾，新增并导出 `playRescue(casterId, targetId, result, onLift)`；
+  - `tactics/src/main.mjs`：`shell.onUnitClick` 与 `sandbox.onContext` 统一走 `doRescue()` 异步触发救援演出；
+  - `tactics/tactics.css`：合入 `.arcane-rht-fork-vib` 音叉微颤动画；
+  - `doc/tactics/典型对局-战棋版.yaml`：为【真实之音】追加 `[特效:真实之音]`、为【共生愈合雾】追加 `[特效:共生愈合雾]`。
+- 验证：源码定向 `skill-domain-effects` 8/8、`fx01` 51/51、`rescue-evacuation` 11/11、`typical-data` 63/63、`av-polish` 39/39 全过；`checkBudget` 三项均 `ok: true`（峰值 0.68）。重打 `tactics/mvp-standalone.html`（3,387,857 字节，SHA256 `0a1dbb790c9eab13a8316789a3642dd3f102bb0bd07212a57fb23402ff836d8b`，79 模块 / 零外链），产物断言 `typical` 68/68、`rescue-evacuation` 10/10、`fx-polish` 57 项通过。IAB 实页 HTTP 200、0 JS 报错、33 请求全 200/206、47 按钮与 3 画布已挂载，因 IAB 离屏渲染节流 `CAPTURE_EMPTY` 未能截图点击，编辑器下拉与实机战斗待真 Chrome 或【排障】复测。
