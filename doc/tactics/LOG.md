@@ -1287,3 +1287,14 @@
 - 验证：旧代码可复现命中前倒地断言；击杀 15、受击 67、救援 11、旁白 15、对话 17 项定向通过。单文件 79 模块、单脚本、零外部 import、57 项演出专项及对话旁白 32/32 通过（SHA256 `00da1e7a858496d7d5d7f52b5d402f2f0edd71ad1e198ee909074e4d1f4bdea6`）。内置浏览器最终包实打靶卫，规则已 0 时显示仍为 7、无尸体，演出后先揭示 0、收尾才显示倒地；备用靶仍为 7。 预设切换、保存与重载验证通过。
 - 验证边界：唯一一次全量在 `FB-AV09`/`FB-AV10` 中断，旧用例要求嘲讽采样，但该采样已在 `8aa211b` 移除；本轮未改这两条断言及音效实现，未重跑全量。雷电当时正在显示其他应用，未切换；酒馆与真 Chrome 未验。README 未改。
 - 内置浏览器实页（`127.0.0.1:8129/tactics/mvp-standalone.html`）：页面启动、角色面板交互、回合推进至伊塔库亚的眷族回合均正常，`dialogue` 后端接线完好；敌方回合动画结算受 IAB rAF 节流未走完（已知环境差异，真 Chrome 只会更好），未调用外部 LLM。已知残留：【战况】数据块仍含编号，模型理论上仍可能从数据块学舌，实测再议。
+
+## 2026-11-29 · 五大界面 E33 暗金对比度统一、记录展示层去冗、底部发言栏对齐与对话触发点对称重排（432791d）
+- 核心目的：修复结算弹窗、记录弹窗、技能编辑器、对话设置面板的视觉撕裂/低对比与冗余文本堆砌，并将底部发言栏对齐原回合制交互形态。
+- 改动要点：
+  1. **底部发言栏**（`ui-shell.mjs`、`tactics.css`）：左侧增加我方首位正式英雄圆形头像（零外链复用 `faceHtml`）；中间胶囊输入框；右侧「友方旁白 / 敌方旁白」双色胶囊开关（保留 `.t-toggle-on` 类名，敌方点亮为红色、同步 `ON` 文案）；最右为圆形暗金纸飞机发送钮。
+  2. **技能编辑器**（`editor-panel.mjs`、`tactics.css`）：消除 `bg-slate-800` 冷灰底配暖金字的对比度缺陷，改为 E33 直角暗金底座 + 4 组低饱和语义色（攻击绯/治疗翠/增益金/减益紫 + 特殊淡青）；清除彩虹标签与多余表单 Emoji，隐藏 `MP:0/HP:0` 零值胶囊，持久化开关改为暗金/低饱和翠绿直角按钮；还原未触动的 `vendor/rpg-ui/rpg-ui.mjs`。
+  3. **记录弹窗**（`battle-history.mjs`、`ui-shell.mjs`、`tactics.css`）：保持 `state.log` 原文与既有 `groupBattleHistory` 行为完全不变，新增展示层 `compactHistoryRounds(rounds)` 过滤 `t=... 行动/行动结束`、空壳卡、复读主句、`· 普通`、`消耗：无`、`护盾 0→0` 与琐碎 TP 奖励，并按同技同 Buff 合并多目标；头部自身施法/多目标收束，吸顶筛选栏实底防透字。
+  4. **结算弹窗与全局滚动条**（`ui-shell.mjs`、`tactics.css`）：消除三重重复标题，放宽宽幅至 `640px` 并采用 2 列伤势色阶网格与结构化摘要合并展示，定制 6px 暗金细滚动条。
+  5. **对话设置面板**（`dialogue-settings.mjs`、`tactics.css`）：将「旁白触发点」拆为跨两列全宽卡片并内部左右并排我方/敌方子栏，消除左栏底部黑洞与底栏遮挡。
+- 涉及文件：`tactics/tactics.css`、`tactics/src/{ui-shell,dialogue-settings,editor-panel,battle-history}.mjs`、`integration-test/fixtures/tactics/battle-report-node-cases.mjs`、`tactics/mvp-standalone.html`。
+- 验证：相关阶段 `battle-report` 24/24（含新增 `BR-24`）、`battle-digest` 18/18、`battle-narration` 15/15、`p02` 70/70、`p01` 167/167、`av-polish` 39/39、`ui-readability` 23/23 全通过；全量 `--all` 仅既有 `FB-AV09/10`（`8aa211b` 移除嘲讽采样所致，本轮未动）失败其余全绿；单文件 `mvp-standalone.html`（3,354,966 字节，SHA256 `29eb6ca8245c58f38ca4f9fccbc11ee7653d717315c74c7130ad7b22cb17b6c4`）与 3 项产物断言通过；内置浏览器 `127.0.0.1:8197` 实机四项交互与视觉验收通过。
