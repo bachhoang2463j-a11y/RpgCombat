@@ -1209,3 +1209,9 @@
 - 文件：`tactics/src/{battle-settings,battle,variant-rules,editor-panel,main}.mjs`、`tactics/tactics.css`、`tactics/tools/{run-tests,build-demo-html,verify-battle-settings-artifact}.cjs`、规则相关夹具、`tactics/mvp-standalone.html` 及典型产物报告。
 - 验证：相关回归通过，源码唯一一次全量 1725/1725；单文件设置 8/8、典型产物 63/63、摘要 14/14、特效 57 项通过；58 个模块和 147 个关键符号入包、零外部 import、单脚本闭合。产物 3,250,952 字节，SHA256 `9ed2b23cc4c1b9a0ec934186f80a533c2a0a4c388945a63b6af3dcf46ae1797e`。
 - 页面门禁待复核：既有预览服务 HTTP 200，Chrome DevTools 三次都报告旧专用配置被占用（旧浏览器使用调试管道），未能打开真实战斗页面，未用模拟页替代；桌面／窄屏与音频交互未验，未推送。
+
+## 2026-11-29 · 新战局不再随机获得智慧、混音实页收尾（1eb1bdc）
+- 目的与实现：将【智慧】移出新战局随机变异候选；显式智慧和旧局已抽中的标签仍按原规则恢复，不改 AI 或其他变异。补上一轮暗金混音的实页门禁，修复窄屏网格最小尺寸撑宽面板。
+- 文件：`tactics/src/variant-rules.mjs`、`tactics/tactics.css`、`tactics/mvp-standalone.html`、战斗设置回归和典型产物报告。
+- 自动验证：源码唯一全量 1726/1726；单文件设置 9/9、典型产物 63/63、特效 57 项通过；58 模块和 147 符号入包，零外部 import、单脚本闭合。最终产物 3,250,976 字节，SHA256 `ef06bb078c72a0394ee222153636ad18332a89161b829b23887763c93c6669b6`。
+- Chrome 实页：单文件三层礼拜堂保存 100% 变异及防御回 TP 17%，6 个敌人的随机结果均不含智慧，原生智慧不变。点防御主点 1→0、TP 0→17，有真实战报。音乐面板主音量持久化 55%，配乐静音独立，M 同步全局静音，改音频不重置战斗。390px 下修复前横向溢出 53px，最终版内容宽与可视宽均 365px，可纵向滚动，刷新偏好仍在。回合制 master 提交在先，未改战棋 LLM 或 README。
