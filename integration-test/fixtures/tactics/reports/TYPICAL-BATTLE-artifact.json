@@ -1,7 +1,7 @@
 {
   "artifact": "tactics/mvp-standalone.html",
-  "sha256": "9ed2b23cc4c1b9a0ec934186f80a533c2a0a4c388945a63b6af3dcf46ae1797e",
-  "bytes": 3250952,
+  "sha256": "ef06bb078c72a0394ee222153636ad18332a89161b829b23887763c93c6669b6",
+  "bytes": 3250976,
   "kind": "artifact-backend-only",
   "pageGate": "pending-frontend",
   "cases": [

@@ -96,17 +96,30 @@ export function runBattleSettingsCases({ normalizeBattleSettings = normalize, cr
       applyOpeningMutations([e, h, s], {}, { mutationEnabled: true, mutationPercent: 100 }, () => 0.5);
       assert.deepEqual(tags, ['[流体]', '[自爆:群毒;power:50]']);
       assert.equal(ref.reviveCount, undefined);
-      assert.equal(e.attrTags.length, 16);
+      assert.equal(e.attrTags.length, 15);
       assert.equal(e.attrTags.filter(t => t.startsWith('[自爆:')).join(), '[自爆:群毒;power:50]');
-      assert.equal(e.ref.isWise, true);
+      assert.ok(!e.attrTags.includes('[智慧]') && !e.isWise && !e.ref.isWise);
       assert.equal(e.ref.reviveCount, 1);
       assert.equal(h.attrTags.length + s.attrTags.length, 0);
+    });
+    check('变异不改原生智慧，也不重写旧战局已抽到的智慧', () => {
+      const settings = { mutationEnabled: true, mutationPercent: 100 };
+      const native = { ...unit('native', 'enemy', { attrTags: ['[智慧]'] }), isWise: true };
+      native.ref.isWise = true;
+      const state = {};
+      applyOpeningMutations([native], state, settings, () => 0);
+      assert.equal(native.attrTags.filter(t => t === '[智慧]').length, 1);
+      assert.equal(native.ref.isWise, true);
+      assert.ok(!state.mutations.native.includes('[智慧]'));
+      const existing = unit('existing', 'enemy');
+      applyOpeningMutations([existing], { mutations: { existing: ['[智慧]'] } }, settings, () => assert.fail('续接不应重掷'));
+      assert.equal(existing.ref.isWise, true);
     });
     check('逐标签判定，续接复用，重置使用新记录重新抽取', () => {
       const settings = { mutationEnabled: true, mutationPercent: 20 }, state = {};
       const e = unit('e', 'enemy');
       let i = 0;
-      applyOpeningMutations([e], state, settings, () => [0, 0.2, 0, ...Array(12).fill(0.9), 0.9, 0][i++]);
+      applyOpeningMutations([e], state, settings, () => [0, 0, 0.2, ...Array(11).fill(0.9), 0.9, 0][i++]);
       assert.equal(e.attrTags.join(), '[复活],[流体],[自爆:群火]');
       const reopening = unit('e', 'enemy');
       applyOpeningMutations([reopening], state, settings, () => assert.fail('续接不应重掷'));

@@ -980,7 +980,7 @@ button.t-res-lab.t-aux.t-filter-on { background: #7dd3fc; box-shadow: 0 0 8px rg
 @keyframes t-down-tag { 0% { opacity: 0; transform: translateY(8px) scale(.9); } 12% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-8px); } }
 
 /* ==== 暗金电台音乐面板 + AiRadio 同款 24 柱等离子律动频谱音量条 ==== */
-.t-music-panel { display: grid; gap: 11px; color: var(--g-text); font-size: 12px; }
+.t-music-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; color: var(--g-text); font-size: 12px; }
 .t-mp-hero { display: flex; align-items: center; gap: 11px; padding: 10px 12px; background: rgba(0,0,0,.38); border: 1px solid var(--g-line); border-left: 2px solid var(--g-gold-2); }
 .t-mp-disc { position: relative; width: 34px; height: 34px; flex-shrink: 0; border-radius: 50%;
   background: radial-gradient(circle, var(--g-gold-2) 0 4px, #191510 5px 7px, rgba(201,164,92,.28) 8px, #0b0907 10px 13px, rgba(201,164,92,.18) 14px, #120f0b 16px);
