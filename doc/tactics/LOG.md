@@ -1222,3 +1222,10 @@
 - 文件：`tactics/src/{battle,clock,main,ui-shell,sandbox,scene,generation,chapel-scene,chapel-art,map-art,parser,scenario-data}.mjs` 及目标、移动、配置接口；`tactics/tools/{run-tests,verify-rescue-evacuation-artifact}.cjs`、相关断言与 `tactics/mvp-standalone.html`。
 - 验证：源码唯一全量 1737/1737；地图点选与坐标修复后只复跑相关组，救援撤离 11/11、P02 地图 70/70；最终单文件规则 10/10、设置 9/9、典型产物 63/63，零外部 import、一个脚本闭合。最终 SHA256 `ffbd14680e67db74bba1e00ea8298954d9b3e3c6d9eb7e984acca6306b1f7c91`。
 - IAB 单文件实页：非致命即时开关、刷新记忆；北端标记对齐，区外不可撤、入区不自动离场、点现有菜单后显示撤离成功；直接点倒地盟友恢复 1 HP、主点 1→0、倒计时取消。雷电未启动，未做安卓／真机验证。
+
+## 2026-11-29 · 定性战报、本地结算与暗金记录（32c67ab）
+- 目的：战棋只交付战斗事实，不预置实时对白写法，也不参与战后故事创作；避免快速模型把字母编号错当同伴称呼。
+- 实现：以实例、开场站位和事件边车共用叙事称谓；摘要与当前战场去机械数值，旁白按自然行动合并，保留用户自写预设和原始账本。结算由程序展示定性事实与精确折叠校对，记录按虚拟轮次折叠并提供四类筛选、头像气泡和完整只读原文。回合制、README、MMS 不变。
+- 文件：`tactics/src/{battle,battle-digest,battle-narrative,battle-narration,battle-history,dialogue,dialogue-settings,main,ui-shell}.mjs`、`tactics/tactics.css`、定向测试、构建与产物断言、`tactics/mvp-standalone.html`。
+- 验证：唯一源码全量 1739/1739；单文件 60 项模块输入及 149 项符号门禁、零外部 import、单一脚本闭合和全部 13 个产物专项核验通过。典型产物断言先因打包局部变量重命名失败，修正该断言后 63/63。产物 SHA256 `289a0d030cda094e589edd5599b6babed888216c4061236c4520433a0edfa504`。
+- Chrome 单文件：记录四筛选、最新轮默认展开、对白及完整原文逐行校对；实际礼拜堂战斗走到失败，结算精确区默认收起、可展开，重开无旧结局，LLM 请求数为零。预览 favicon 404 不影响流程；未调用外部 LLM，未做安卓模拟器或真机验证。
