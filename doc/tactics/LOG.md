@@ -1305,3 +1305,13 @@
 - 文件：`tactics/src/{battle-narration,dialogue,dialogue-settings,main,status-ui,ui-shell}.mjs`、`tactics/tactics.css`、`integration-test/fixtures/tactics/{battle-narration,ui-readability}-node-cases.mjs`、`tactics/tools/verify-battle-dialogue-artifact.cjs`、`tactics/mvp-standalone.html`。
 - 验证：旁白 18、对话 17、UI 可读性 25、状态变种 19、P04 11 项定向通过；单文件 79 模块、单脚本、零外部 import，对话旁白 35/35、演出 57 项专项通过（SHA256 `64799620fbc2944b44a4dc33992bed704f8bc5da8df2e69ff7425527dca60cce`）。内置浏览器最终包实测：瞄准 +20／自盲 −20 均剩 3 回合，头像浮层可读、地图不增中性标记；索恩击杀令埃利奥特和弗兰克进入实际请求名单；寒霜守卫 1/1 满格仅产生一次狠话任务，本地替身台词入战报。
 - 边界：唯一一次全量仍在已知 `FB-AV09/10` 中断；未修改其旧嘲讽音效断言。雷电前台有其他应用，未切换；真 Chrome、酒馆未实测，README 未改。
+
+## 2026-11-29 · 技能编辑器去重搜索、治疗领域与安魂曲音叉改版（c0ee9fa）
+
+- 编辑器：括号演出不再出现在规则下拉，保留通用伤害/散射及独立伤害类别，旧标签保留当前选值；特效复用搜索浮层。范围旁可选毒素、火焰、浓雾、治疗，补飞行及三个战棋效果槽。
+
+- 战斗：索恩共生愈合雾消耗辅助行动和一次库存，投掷6米、半径3米，三次周期各治疗在场存活友军20 HP。碎裂之响全域暴露1层，静默之域全域降低移动额度1米且不改行动轴；真实之音只裁掉3米内技能雾格，沿用音叉共享次数。
+
+- 文件：`tactics/src/{editor-panel,effect-definitions,effect-handlers,battle,regions,parser,demo-fixture,action-director,fx-library,status-ui,battle-report,battle-digest,ui-shell}.mjs`、`tactics/src/vendor/rpg-ui/rpg-ui.mjs`、`tactics/tools/{extract-rpg-ui,run-tests,verify-typical-artifact}.cjs`、典型对局 YAML 与契约、相关 fixtures、`tactics/mvp-standalone.html`。
+
+- 验证：本轮专项8/8、典型技能111/111、典型数据63/63；唯一一次全量在既有 FEEDBACK-AV 两项 FB-AV09/10 中断。重建单文件，典型产物65/65、Phase4 11/11、单脚本与零外部 import 检查通过（SHA256 `4649c0100b6e6761ffa907433efa9792809880ac27d6fa5f85f73b7d249cb601`）。内置浏览器实测领域回显、特效筛选与回填、飞行和括号去重、保存重置、玛德琳回合推进至索恩及共生愈合雾进入地图瞄准；未进真酒馆或安卓。
