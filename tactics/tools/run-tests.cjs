@@ -31,6 +31,14 @@ const FX01_CASES = path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'f
 
 // 阶段注册表：只登记真实存在的用例文件；--all 只聚合这里的条目，不虚构未来阶段。
 const STAGES = {
+  'battle-dialogue': {
+    file: path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'battle-dialogue-node-cases.mjs'),
+    groups: ['BATTLE-DIALOGUE'], modules: [], requiredExports: [],
+  },
+  'battle-narration': {
+    file: path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'battle-narration-node-cases.mjs'),
+    groups: ['BATTLE-NARRATION'], modules: [], requiredExports: [],
+  },
   'battle-digest': {
     file: path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'battle-digest-node-cases.mjs'),
     groups: ['BATTLE-DIGEST'], modules: [], requiredExports: [],

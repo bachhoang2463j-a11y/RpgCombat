@@ -78,7 +78,7 @@ export function buildShell(root) {
     strip: $('t-res-strip'), chargeMenu: $('charge-menu'), basicList: root.querySelector('#basic-menu > div:last-child'),
     editorModal: $('editor-modal'),
   };
-  const state = { units: [], selectedId: null, allySpeak: true, enemySpeak: true, onUnitClick: null, onReset: null, history: [],
+  const state = { units: [], selectedId: null, onUnitClick: null, onReset: null, history: [],
     settings: null, onUiSound: null, busy: false, currentId: null, cmd: null, menuKey: '',
     pipKey: '', pipMax: { main: 0, aux: 0 }, pipPrev: null, moveCap: 0, basicKey: '', chargeKey: '', chargeAside: false, moveCost: null };
   const uiSound = (kind) => { if (state.onUiSound) state.onUiSound(kind); };
@@ -793,10 +793,14 @@ export function buildShell(root) {
     els.overlay.classList.remove('t-panel-in'); void els.overlay.offsetWidth; els.overlay.classList.add('t-panel-in');
   }
   function closePanel() { els.overlay.style.display = 'none'; els.panelBody.replaceChildren(); }
-  function setHistory(lines) { state.history = lines.slice(); }
-  function showHistory() {
-    openPanel('📜 记录', state.history.length ? state.history.map(h => '<div class="t-history-row">' + ESC(h) + '</div>').join('') : '<div class="t-submenu-empty">当前无记录。</div>');
+  function historyHtml() {
+    return state.history.length ? state.history.map(h => '<div class="t-history-row">' + ESC(h) + '</div>').join('') : '<div class="t-submenu-empty">当前无记录。</div>';
   }
+  function setHistory(lines) {
+    state.history = lines.slice();
+    if (els.overlay.style.display === 'flex' && els.panelBox.classList.contains('t-panel-history')) els.panelBody.innerHTML = historyHtml();
+  }
+  function showHistory() { openPanel('📜 记录', historyHtml(), 't-panel-history'); }
   function showEditor() {
     const rows = state.units.map(u => '<tr><td>' + ESC((u.emoji ? u.emoji + ' ' : '') + u.name) + '</td><td>' + ESC(u.side === 'hero' ? '我方' : '敌方') + '</td><td>' +
       (u.footprint ? u.footprint.width + '×' + u.footprint.height : '1×1') + '</td><td>' + (u.bars.hp == null ? '-' : Math.max(0, u.bars.hp) + '/' + u.bars.maxHp) + '</td></tr>').join('');
@@ -804,7 +808,7 @@ export function buildShell(root) {
     openPanel('⚙️ 设置', extra + '<h4 class="t-panel-h">角色概览</h4><table class="t-roster-table"><tr><th>名字</th><th>阵营</th><th>体型</th><th>HP</th></tr>' + rows + '</table>');
     if (state.settings && state.settings.bind) state.settings.bind(els.panelBody);
   }
-  function showDialogue() { openPanel('💬 对话', '<div class="t-submenu-empty">LLM 对话设置属后续阶段接线；本轮不调用任何生成接口。</div>'); }
+  function showDialogue() { state.dialogue?.open(); }
   function showWorldbook() { openPanel('📚 世界书', '<div class="t-submenu-empty">世界书管理属后续阶段接线。</div>'); }
   function toggleFullScreen() { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); else document.exitFullscreen().catch(() => {}); }
 
@@ -819,17 +823,16 @@ export function buildShell(root) {
     if (btn) btn.onclick = () => { closePanel(); if (onRestart) onRestart(); };
   }
 
-  function toggleSpeak(kind) {
-    if (kind === 'ally') state.allySpeak = !state.allySpeak; else state.enemySpeak = !state.enemySpeak;
-    $('chat-ally-toggle').classList.toggle('t-toggle-on', state.allySpeak);
-    $('chat-enemy-toggle').classList.toggle('t-toggle-on', state.enemySpeak);
+  function setSpeak({ allyAutoSpeak, enemyAutoSpeak }) {
+    for (const [id, on] of [['chat-ally-toggle', allyAutoSpeak], ['chat-enemy-toggle', enemyAutoSpeak]]) {
+      $(id).classList.toggle('t-toggle-on', on);
+      $(id).setAttribute('aria-pressed', String(on));
+    }
   }
+  function toggleSpeak(kind) { state.dialogue?.toggle(kind); }
   function sendChat() {
     const text = els.chatInput.value.trim();
-    if (!text) return;
-    state.history.push('玩家：' + text);
-    els.chatInput.value = '';
-    showLog('已记录发言（旁白与 LLM 在后续阶段接线）');
+    if (text && state.dialogue?.send(text)) els.chatInput.value = '';
   }
   function showLog(msg, tone, ms) {
     if (!msg) return;
@@ -862,7 +865,7 @@ export function buildShell(root) {
   $('chat-ally-toggle').addEventListener('click', () => toggleSpeak('ally'));
   $('chat-enemy-toggle').addEventListener('click', () => toggleSpeak('enemy'));
   $('chat-send-btn').addEventListener('click', sendChat);
-  els.chatInput.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') sendChat(); });
+  els.chatInput.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing) sendChat(); });
 
   // ---------- 反应弹窗（FX02）：独立全屏 overlay，宿主 main 经 shell.promptReaction 供攻击驱动 await ----------
   const reactionPrompt = createReactionPrompt({ root, onUiSound: (k) => uiSound(k) });
@@ -893,7 +896,7 @@ export function buildShell(root) {
     els, renderHeroes, renderTurnOrder, renderQueue, bindMenus, setSelected, setHeroBars, setHeroStatus, setHeroStats, flashHeroPassive, showInspector, setBusy, setCurrent, renderCommand, showBanner, setHistory, closeMenus, markRoundStart, rpgUi,
     previewMoveCost, previewPips, openModal, closeModal, setSpeedLabel, setMusicPlaying, setBoost, boostCast,
     promptReaction: (req) => reactionPrompt.prompt(req), cancelReactionPrompt: () => reactionPrompt.cancel(),
-    getSafeRect, showLog, openPanel, closePanel, openResult, clearBattle, closeSubmenu: () => {},
+    getSafeRect, showLog, openPanel, closePanel, openResult, clearBattle, cardOf, setSpeak, closeSubmenu: () => {},
     set onUnitClick(fn) { state.onUnitClick = fn; },
     set onAllyPin(fn) { state.onAllyPin = fn; },
     set onBoostClick(fn) { state.onBoostClick = fn; },
@@ -903,6 +906,7 @@ export function buildShell(root) {
     set onSpeed(fn) { state.onSpeed = fn; },
     set onUiSound(fn) { state.onUiSound = fn; },
     set settings(provider) { state.settings = provider; },
+    set dialogue(provider) { state.dialogue = provider; },
     get state() { return state; },
   };
 }

@@ -13,6 +13,10 @@ import { CONFIG_PACKAGE_CONFIG_KEYS, CONFIG_PACKAGE_PERSIST_KEYS } from './proto
 import { applyLoad, emptyBattleState } from './lifecycle.mjs';
 import { createSandbox } from './sandbox.mjs';
 import { buildShell } from './ui-shell.mjs';
+import { createDialogueSettings } from './dialogue-settings.mjs';
+import { createBattleDialogue, labelDialogueUnits } from './dialogue.mjs';
+import { collectBattleNarration } from './battle-narration.mjs';
+import { createDialogueBubbles } from './dialogue-bubbles.mjs';
 import { resolveAvatarUrl, splitEmojiName } from './unit-view.mjs';
 import { TEST_ROOM } from './scene.mjs';
 import { createBattle, BASIC_ATTACK } from './battle.mjs';
@@ -172,6 +176,7 @@ export function deriveUnitId(side, name, occurrence) {
 }
 
 // ---------- 独立页内存变量宿主（真实 storage 路径不变；酒馆 iframe 不进此分支） ----------
+let memoryGetVariables;
 function ensureMemoryVarHost() {
   if (typeof window.getVariables === 'function') return;
   const store = { global: {}, chat: {}, message: {} };
@@ -186,7 +191,7 @@ function ensureMemoryVarHost() {
     if (o.type === 'chat') return store.chat;
     return store.global;
   };
-  window.getVariables = (opt) => clone(bucket(opt));
+  window.getVariables = memoryGetVariables = (opt) => clone(bucket(opt));
   window.replaceVariables = (vars, opt) => {
     const b = bucket(opt);
     for (const k of Object.keys(b)) delete b[k];
@@ -265,6 +270,9 @@ export function buildTypicalViewData(block, scenario, scene, positions, combatTo
 
 // ---------- App ----------
 export function createApp(rootEl, opts = {}) {
+  const dialogueHost = rootEl.ownerDocument.defaultView;
+  const nativeVariables = dialogueHost.getVariables && dialogueHost.getVariables !== memoryGetVariables;
+  const settingsHost = nativeVariables ? dialogueHost : { get localStorage() { return dialogueHost.localStorage; } };
   ensureMemoryVarHost();
   const shell = buildShell(rootEl);
   let currentYamlText = null;
@@ -519,6 +527,71 @@ export function createApp(rootEl, opts = {}) {
   }
   let combatToken = {};
   let battle = null;
+  const dialogueSettings = createDialogueSettings({ host: settingsHost, onChange: shell.setSpeak });
+  const dialogueBubbles = createDialogueBubbles(rootEl, id => shell.cardOf(id) || sandbox.getUnitView().getEntitySpriteDom(id));
+  const dialogue = createBattleDialogue({ host: dialogueHost, config: dialogueSettings.config, runId: () => battle?.getRunId(),
+    present: presentDialogue, thinking: dialogueBubbles.thinking, failure: text => shell.showLog(text, 'warn') });
+  let narrationRun = null, narrationEvent = 0, narrationLog = 0;
+
+  function dialogueUnits(snap) {
+    return labelDialogueUnits(snap.units.map(u => {
+      const source = battle.ctx.units.find(entry => entry.id === u.id);
+      return { ...u, maxHp: source.ref.maxHp, isSummon: !!source.isSummon, level: source.level,
+        isWise: !!(source.isWise || source.ref.isWise), position: snap.positions[u.id] };
+    }));
+  }
+  const playerSpeaker = units => units.find(u => u.side === 'hero' && isPlayerUnit(u) && !u.isSummon);
+  const canSpeak = u => u.hp > 0 && (u.side === 'hero' || u.isWise);
+  function dialogueFrame(snap, units, speakers, settings) {
+    return { runId: snap.runId, units, speakers, log: snap.log, digest: settings.digestBattle !== false ? battle.getBattleDigest() : '' };
+  }
+  function presentDialogue(runId, lines) {
+    if (!battle?.appendBattleDialogue(runId, lines.map(line => line.raw))) return;
+    shell.setHistory(visibleLog());
+    for (const line of lines) if (line.id) dialogueBubbles.show(line, line.text);
+  }
+  async function sendPlayerDialogue(runId, text) {
+    await dialogueSettings.load();
+    if (runId !== battle?.getRunId()) return;
+    const snap = battle.snapshot(), units = dialogueUnits(snap), speaker = playerSpeaker(units);
+    if (!speaker) { shell.showLog('当前没有可发言的玩家角色。', 'warn'); return; }
+    const settings = dialogueSettings.config();
+    const frame = dialogueFrame(snap, units, units.filter(u => u.id !== speaker.id && canSpeak(u)), settings);
+    if (battle.appendBattleDialogue(runId, [speaker.label + '：「' + text + '」'])) {
+      shell.setHistory(visibleLog());
+      dialogueBubbles.show(speaker, text, 'player');
+      void dialogue.send(frame, { kind: 'player', speaker, text }, settings);
+    }
+  }
+  function pumpBattleNarration(snap) {
+    if (narrationRun !== snap.runId) { narrationRun = snap.runId; narrationEvent = narrationLog = 0; }
+    if (battle.isAttackResolving() || (narrationEvent === snap.events.length && narrationLog === snap.log.length)) return;
+    const eventFrom = narrationEvent, logFrom = narrationLog;
+    narrationEvent = snap.events.length;
+    narrationLog = snap.log.length;
+    const settings = dialogueSettings.config();
+    if (!settings.apiUrl || !settings.apiKey || (!settings.allyAutoSpeak && !settings.enemyAutoSpeak)) return;
+    const units = dialogueUnits(snap);
+    const request = collectBattleNarration({ ...settings, units, playerId: playerSpeaker(units)?.id,
+      events: snap.events.slice(eventFrom), reports: battle.dialogueFacts(logFrom) });
+    if (request) void dialogue.send(dialogueFrame(snap, units, units.filter(u => request.speakerIds.includes(u.id)), settings), request, settings);
+  }
+  shell.dialogue = {
+    async open() {
+      shell.openPanel('💬 对话', '', 't-panel-dialogue');
+      await dialogueSettings.load();
+      if (shell.els.overlay.style.display !== 'flex' || !shell.els.panelBox.classList.contains('t-panel-dialogue')) return;
+      const names = battle ? dialogueUnits(battle.snapshot()).map(u => u.label) : [];
+      dialogueSettings.mount(shell.els.panelBody, { names, close: shell.closePanel });
+    },
+    toggle(kind) { void dialogueSettings.toggle(kind).catch(() => shell.showLog('无法保存旁白开关。', 'warn')); },
+    send(text) {
+      if (!battle) return false;
+      void sendPlayerDialogue(battle.getRunId(), text);
+      return true;
+    },
+  };
+  void dialogueSettings.load();
   let aim = null;            // 瞄准模式 { key, skill }；null = 自由模式（点地面移动、点敌人攻击）
   let aimHit = null;
   let boostOwner = null;
@@ -710,6 +783,7 @@ export function createApp(rootEl, opts = {}) {
       bgm.stopBattle();
       ui.clearBoost(); boostOwner = null; aimHit = null;
       cancelRetargetPrompt();
+      dialogue.reset(); dialogueBubbles.clear();
       director.cancelAttack();          // 旧攻击 generator 作废（generator.return）
       battle?.destroy();
       shell.cancelReactionPrompt();     // 旧反应弹窗/收起胶囊立即关闭并以 null 结算
@@ -1075,6 +1149,7 @@ export function createApp(rootEl, opts = {}) {
       if (a.join('|') !== b.join('|')) ui('queueInsert');
     }
     shell.setHistory(visibleLog());
+    pumpBattleNarration(snap);
     renderCommand();
     renderStatus();
     currentState.scenes[currentViewData.sceneId].positions = structuredClone(currentViewData.placementsById);
@@ -2581,6 +2656,7 @@ export function createApp(rootEl, opts = {}) {
   function destroy() {
     ui.clearBoost();
     flow++;
+    dialogue.reset(); dialogueBubbles.clear();
     activeGlides.forEach((_h, uid) => stopActiveGlide(uid));
     shell.els.editorModal?.removeEventListener('change', onAudioPrefChange);
     rootEl.ownerDocument?.removeEventListener('pointerdown', unlockBgm, { capture: true });

@@ -27,6 +27,7 @@ const REQUIRED_INPUTS = [
   'src/screen-atmos.mjs', 'src/screen-showpiece.mjs', 'src/guard-barrier-fx.mjs', 'src/status-ui.mjs', 'src/lore.mjs',
   'src/scenario-data.mjs', 'src/regions.mjs', 'src/perception.mjs', 'src/barriers.mjs', 'src/unit-view.mjs',
   'src/bgm-library.mjs', 'src/bgm-director.mjs', 'src/battle-report.mjs', 'src/battle-digest.mjs',
+  'src/dialogue.mjs', 'src/dialogue-settings.mjs', 'src/battle-narration.mjs', 'src/dialogue-bubbles.mjs',
   '典型对局-战棋版.yaml',
 ];
 // 复用模块关键函数必须进入产物（防止 tree-shaking 或误删导致"复用"名不副实）
@@ -48,10 +49,14 @@ const REQUIRED_SYMBOLS = ['playEnemyWindup', 'playAttackIdentityFx', 'playHitFee
   'createBgmDirector', 'createBattleMood', 'BGM_TRACKS', 'BGM_POOLS', 'COMEBACK_POOL',
   'sprintReachable', 'previewApproach', 'dismissField', 'dismissOwnField',
   'resolveBoostModifiers', 'applyBoostSkill', 'boostAffordable', 'cycleBoost', 'consumeBoost', 'awardBoostKill',
-  'formatBattleAction', 'formatBattleCosts', 'formatBattleEvent', 'formatBattlePreparation', 'buildBattleDigest', 'getBattleDigest'];
+  'formatBattleAction', 'formatBattleCosts', 'formatBattleEvent', 'formatBattlePreparation', 'buildBattleDigest', 'getBattleDigest',
+  'createBattleDialogue', 'createDialogueSettings', 'collectBattleNarration', 'createDialogueBubbles', 'appendBattleDialogue'];
 
 const entry = [
   "import { createApp } from './src/main.mjs';",
+  "import * as dialogue from './src/dialogue.mjs';",
+  "import { collectBattleNarration } from './src/battle-narration.mjs';",
+  "import { createDialogueSettings } from './src/dialogue-settings.mjs';",
   "import { DEMO_YAML, DEMO_PLACEMENTS } from './src/demo-fixture.mjs';",
   "import { generateTacticalScene } from './src/generation.mjs';",
   "import { createBattle, BASIC_ATTACK } from './src/battle.mjs';",
@@ -60,7 +65,7 @@ const entry = [
   "import { createEncounterDemo, createEncounterScenario, createScenarioData, createSeededRandom } from './src/scenario-data.mjs';",
   "import { CHAPEL_SCENE } from './src/chapel-scene.mjs';",
   "import TYPICAL_YAML from '../doc/tactics/典型对局-战棋版.yaml';",
-  'window.__TACTICS_BACKEND__ = { parseYamlText, createEncounterScenario, createScenarioData, createSeededRandom, createBattle, BASIC_ATTACK, resolveBoostModifiers, applyBoostSkill, scene: CHAPEL_SCENE };',
+  'window.__TACTICS_BACKEND__ = { parseYamlText, createEncounterScenario, createScenarioData, createSeededRandom, createBattle, BASIC_ATTACK, resolveBoostModifiers, applyBoostSkill, scene: CHAPEL_SCENE, dialogue, collectBattleNarration, createDialogueSettings };',
   // 默认载入典型对局权威样本（打包时内联原文）；?demo=slice 回到旧视听切片，?demo=nave 使用单房间演示数据
   'const slice = /[?&]demo=slice(&|$)/.test(document.location.search);',
   'const singleRoom = /[?&]demo=nave(&|$)/.test(document.location.search);',

@@ -194,7 +194,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   }
   function addLog(text, fact, eventIndex) {
     reportRefs.push({ at: ctx.now(), actionId: runId + ':action:' + actionSerial,
-      attackId: currentAttackId(), segmentId: activeSegment?.segmentId, reactionId: reportReactionId, fact, eventIndex });
+      attackId: currentAttackId(), segmentId: activeSegment?.segmentId, reactionId: reportReactionId, fact, eventIndex, order: domainEvents.length + 0.5 });
     log.push(text);
   }
   function reportCast(caster, skill, targetIds, phase, aim, barrierId) {
@@ -202,6 +202,21 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const aimKey = barrierId || (!targetIds.length && aim ? JSON.stringify([aim.x ?? aim.col, aim.y ?? aim.row]) : null);
     addLog(formatBattleAction(caster, skill, targetIds.map(id => byId.get(id).name), { phase, aim }),
       { kind: 'cast', casterId: caster.id, skillKey: skillKey(skill), skillName: skill.name, phase, targetIds, aimKey, tier, boostTier: skill.boostTier || 0 });
+  }
+  function dialogueFacts(from) {
+    const rows = [];
+    for (let i = from; i < reportRefs.length; i++) {
+      const { fact, attackId, order } = reportRefs[i];
+      if (fact && (fact.kind === 'cast' || fact.kind === 'preparation-ready' || fact.kind === 'fatal-prevented' || fact.vitals)) {
+        rows.push({ fact, attackId, order, text: log[i] });
+      }
+    }
+    return rows;
+  }
+  function appendBattleDialogue(expectedRunId, lines) {
+    if (expectedRunId !== runId) return false;
+    for (const line of lines) addLog('[对话] ' + line);
+    return true;
   }
   function getBattleDigest({ final = false } = {}) {
     const terminal = state.combatState.clock?.terminal;
@@ -366,7 +381,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
           if (tp && tp.onFatalDamage && tp.onFatalDamage(fatalCtx)) {
             hpDmg = fatalCtx.hpDmg; shieldDmg = fatalCtx.shieldDmg;
             sdFatalResult = { reason: fatalCtx.hpDmg === 0 ? 'avoid-fatal' : 'grit', hpDmgBefore: calc.hpDmg, hpDmgAfter: fatalCtx.hpDmg };
-            addLog(hero.name + ' 触发职业被动【' + (fatalCtx.hpDmg === 0 ? '回避致命' : '毅力留存') + '】躲过了自爆致命伤！');
+            addLog(hero.name + ' 触发职业被动【' + (fatalCtx.hpDmg === 0 ? '回避致命' : '毅力留存') + '】躲过了自爆致命伤！',
+              { kind: 'fatal-prevented', targetId: hero.id });
           }
         }
         const hpBefore = hero.ref.hp, shieldBefore = hero.ref.shield || 0;
@@ -879,7 +895,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (pay.stationary) investStationary(u, prep);
     charge.inventory -= pay.inventory;
     spendAction(resources, { mainCost: pay.main, auxCost: pay.aux, universalCost: pay.universal, skillMainCost: pay.skillMain });
-    if (investDelay(prep, prep.remaining - pay.after)) addLog(formatBattlePreparation(u, prep, pay));
+    if (investDelay(prep, prep.remaining - pay.after)) addLog(formatBattlePreparation(u, prep, pay),
+      prep.remaining === 0 ? { kind: 'preparation-ready', targetId: u.id } : undefined);
     return pay;
   }
   // 麻痹行动僵直：每次自然行动掷骰 5%×层数（≤20%），命中消耗一层并跳过本次行动（原版麻痹语义）
@@ -3156,7 +3173,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     setVisibleUnitIds(ids) { visibleIds = ids ? ids.slice() : null; },
     canUseSkill, skillStatus, canUseReaction, canUseItem, itemSkill: itemAsSkill, startPreparation, canStationaryPrepare, stationaryStatus, previewStationaryStart, canAdvancePreparation, advancePreparation, cancelPreparation,
     previewAttack, previewApproach, previewRetarget, teleportCells, beginAttack, attack, beginUseItem, useItem, resolveSelfDestruct, predictAttack, defend, recoverEnemyMp, previewReady, ready,
-    getEffectiveUnit, statsOf, buffsOf, getBattleDigest,
+    getEffectiveUnit, statsOf, buffsOf, getBattleDigest, dialogueFacts, appendBattleDialogue, getRunId: () => runId, isAttackResolving: () => attackStack.length > 0,
     previewGuardCandidates, queryBarrierTargets(skill) {
       return ctx.barriers.map(barrier => queryAttack(ctx, currentId(), effectiveSkill(skill), { barrierId: barrier.id }))
         .filter(q => q.ok).map(q => ({ ...q.barrierTargets[0], query: q }));
