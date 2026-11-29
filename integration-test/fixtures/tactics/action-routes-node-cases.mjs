@@ -26,8 +26,8 @@ const routes = casesFor(check => {
     const { units } = sample();
     const monster = units.find(u => u.name === '伊塔库亚的眷族');
     const hero = unit('h', 'hero', 10);
-    // 单测地形与连续跳跃，不让风雪狂暴提前占用唯一的辅助点。
-    monster.skills = monster.skills.filter(skill => skill.name !== '风雪狂暴');
+    // 隔离地形与连续跳跃，避免技能出手提前结束寻路。
+    monster.skills = [];
     const b = make([monster, hero], { [monster.id]: at(11, 15), h: at(11, 22) }, CHAPEL_SCENE);
     const done = b.runEnemyTurn();
     const jumps = done.events.filter(e => e.type === 'unit-jumped' && e.unitId === monster.id);

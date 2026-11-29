@@ -8,7 +8,7 @@ function unit(id, side, ref = {}, extra = {}) {
   return { id, name: id, side, controller: side === 'hero' ? 'player' : 'ai', footprint: { width: 1, height: 1 }, skills: [], ...extra,
     ref: { hp: 100, maxHp: 100, mp: 30, maxMp: 30, atk: 20, def: 0, spd: 150, evasion: 0, moveDistance: 4, ...ref } };
 }
-const melee = { name: '近击', type: '[伤害]', power: 12, hit: 100, guaranteedHit: true, damageType: '近战', range: { type: '单体', castRange: 1 } };
+const melee = { name: '近击', type: '[伤害]', power: 12, hit: 100, guaranteedHit: true, damageType: '近战', range: { type: '扇形', castRange: 1, angle: 90 } };
 const lethal = { ...melee, name: '终击', power: 1000, damageType: '远程', range: { type: '单体', castRange: 20 } };
 
 export function runTacticalFollowupCases(api, yaml = readFileSync(SAMPLE, 'utf8')) {

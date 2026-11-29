@@ -114,10 +114,10 @@ async function runTTData(deps = {}) {
   ok('TT 同名主动折影步闪现5米、1辅4MP', activeZhe && activeZhe.displacements[0]?.type === '闪现' && activeZhe.displacements[0].distance === 5 && activeZhe.actionCost.aux === 1 && activeZhe.cost === 4, JSON.stringify(activeZhe));
   const push = skill(hero('弗兰克'), '重击推撞');
   ok('TT 击退3', push && push.displacements && push.displacements.some(d => d.type === '击退' && d.distance === 3), JSON.stringify(push && push.displacements));
-  ok('TT 重击推撞冲锋4+击退3方向+直线4', push && push.displacements.some(d => d.type === '冲锋' && d.distance === 4) && push.displacements.some(d => d.type === '击退' && d.direction === '冲锋方向') && push.range.type === '直线' && push.range.length === 4, JSON.stringify(push && { d: push.displacements, r: push.range }));
+  ok('TT 重击推撞冲锋4+击退3方向+直线4', push && push.damageType === '近战' && !push.displacements.some(d => d.type === '冲锋') && push.displacements.some(d => d.type === '击退' && d.direction === '冲锋方向') && push.range.type === '直线' && push.range.length === 4, JSON.stringify(push && { d: push.displacements, r: push.range }));
   const beast = block.summonTemplates.find(t => t.name.includes('幻梦行军兽'));
   const charge = skill(beast, '冲撞');
-  ok('TT 冲锋6+击退3方向', charge && Array.isArray(charge.displacements) && charge.displacements.length === 2 && charge.displacements[0].type === '冲锋' && charge.displacements[0].distance === 6 && charge.displacements[1].type === '击退' && charge.displacements[1].distance === 3 && charge.displacements[1].direction === '冲锋方向', JSON.stringify(charge && charge.displacements));
+  ok('TT 冲锋6+击退3方向', charge && charge.damageType === '近战' && charge.range.type === '直线' && charge.range.length === 6 && charge.displacements.length === 1 && charge.displacements[0].type === '击退' && charge.displacements[0].distance === 3 && charge.displacements[0].direction === '冲锋方向', JSON.stringify(charge && charge.displacements));
   const blizzard = skill(enemy('伊塔库亚'), '极地暴风雪');
   ok('TT 爆心向外', blizzard && blizzard.displacements && blizzard.displacements.some(d => d.type === '击退' && d.distance === 2 && d.direction === '爆心向外'), JSON.stringify(blizzard && blizzard.displacements));
 
@@ -176,7 +176,7 @@ async function runTTData(deps = {}) {
   ok('TT 敌方controller ai', data.units.filter(u => u.side === 'enemy').every(u => u.controller === 'ai'), '');
   ok('TT createBattle字段齐全', data.units.every(u => u.id && u.name && (u.side === 'hero' || u.side === 'enemy') && u.footprint && u.ref && Array.isArray(u.skills) && Array.isArray(u.items) && Array.isArray(u.attrTags) && u.controller), '');
   const beastData = data.summonProvider('幻梦行军兽');
-  ok('TT 召唤provider数值', beastData && beastData.maxHp === 420 && beastData.atk === 140 && beastData.footprint.width === 2 && beastData.skills.some(s => s.name === '冲撞' && Array.isArray(s.displacements) && s.displacements.length === 2), JSON.stringify(beastData && { hp: beastData.maxHp, atk: beastData.atk }));
+  ok('TT 召唤provider数值', beastData && beastData.maxHp === 420 && beastData.atk === 140 && beastData.footprint.width === 2 && beastData.skills.some(s => s.name === '冲撞' && s.damageType === '近战' && s.range?.type === '直线'), JSON.stringify(beastData && { hp: beastData.maxHp, atk: beastData.atk }));
   const dustData = data.summonProvider('化尘者');
   ok('TT 化尘者provider别名', dustData && dustData.maxHp === 90 && dustData.attrTags.includes('[流体]'), JSON.stringify(dustData && { hp: dustData.maxHp, tags: dustData.attrTags }));
   ok('TT provider精确别名不模糊', data.summonProvider('幻梦行军兽X') === null && data.summonProvider('行军兽') === null, '');

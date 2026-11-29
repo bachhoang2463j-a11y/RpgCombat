@@ -8,7 +8,7 @@
 // ==========================================
 
 import { findRiskAwareReachable, findJumpPath, canPlaceAt, cellsAdjacent } from './movement.mjs';
-import { queryAttack, resolveDefaultRange } from './range.mjs';
+import { queryAttack, resolveDefaultRange, chargeRange } from './range.mjs';
 import { cellKey, unitCenter, cellCenter, occupiedCells } from './geometry.mjs';
 import { skillSlots } from './effect-definitions.mjs';
 import { interception } from './barriers.mjs';
@@ -227,7 +227,8 @@ export function barrierBenefit(unit, slot, skill, barrier) {
 export function selectChargeAim(ctx, unit, skill, enemies) {
   const range = skill.range || resolveDefaultRange(skill);
   const origin = unitCenter(ctx.placementsById[unit.id], footprintOf(ctx, unit));
-  const targetIds = new Set(enemies.filter(e => !interception(ctx, unit.id, e.id)).map(e => e.id));
+  const charges = chargeRange(skill, range) != null;
+  const targetIds = new Set(enemies.filter(e => charges || !interception(ctx, unit.id, e.id)).map(e => e.id));
   if (!targetIds.size) return null;
   const targets = enemies.filter(e => targetIds.has(e.id));
   const centers = targets.map(e => ({ ...unitCenter(ctx.placementsById[e.id], footprintOf(ctx, e)), targetId: e.id }));
@@ -247,7 +248,7 @@ export function selectChargeAim(ctx, unit, skill, enemies) {
   const p = ctx.placementsById[unit.id];
   const inFog = fogChecker(ctx, unit)?.(p.col, p.row);
   for (const aim of aimPoints) {
-    if (aim && range.type === '直线' && !skill.displacements?.some(d => d.type === '冲锋')) {
+    if (aim && range.type === '直线' && !charges) {
       const dx = aim.x - origin.x, dy = aim.y - origin.y, length = Math.hypot(dx, dy);
       if (length <= EPS) continue;
       const ux = dx / length, uy = dy / length;

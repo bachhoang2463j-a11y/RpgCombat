@@ -29,7 +29,7 @@ const NUM_FIELDS = ['maxHp', 'maxMp', 'maxTp', 'atk', 'def', 'spd', 'evasion', '
 
 export const NEW_SKILL = () => ({ name: '新技能', damageType: '近战', type: '[单体]', power: 20, type2: '[无]', power2: 0, type3: '[无]', power3: 0,
   cost: 0, hpCost: 0, tpCost: 0, hit: 100, delay: 0, haste: 0, maxUses: 0, critRate: 0, charge: 0,
-  range: { type: '单体', castRange: 2 }, actionCost: { main: 1, aux: 0 } });
+  range: { type: '单体', castRange: 1 }, actionCost: { main: 1, aux: 0 } });
 export const NEW_ITEM = () => ({ isItem: true, name: '新物品', category: '道具', count: 1, maxUses: 1, bindings: [],
   type: '[无]', power: 0, type2: '[无]', power2: 0, type3: '[无]', power3: 0, hit: 100, critRate: 0 });
 

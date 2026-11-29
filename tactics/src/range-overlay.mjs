@@ -157,6 +157,12 @@ function drawAttack(g, pv, viewData) {
     g.beginPath(); g.arc(o.x * Q, o.y * Q, skillRange.castRange * Q, 0, Math.PI * 2); g.stroke(); g.restore();
   }
   if (!q) return;
+  if (q.meleeLunge) {
+    const points = q.meleeLunge.path.map(p => unitCenter(p, cfp));
+    g.save(); g.strokeStyle = '#fbbf24'; g.lineWidth = 2; g.setLineDash([5, 4]);
+    g.beginPath(); points.forEach((p, i) => i ? g.lineTo(p.x * Q, p.y * Q) : g.moveTo(p.x * Q, p.y * Q));
+    g.stroke(); g.restore();
+  }
   if (skillRange && skillRange.type === '召唤') {
     const sfp = pv.skill.summonFootprint || { width: 1, height: 1 };
     const pt = q.aim;

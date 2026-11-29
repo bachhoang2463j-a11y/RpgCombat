@@ -79,7 +79,7 @@ export const ACTION_COST_DEFAULT = ACTION_COST_MAIN;
 
 // ---------- S14 空间预设（缺显式范围时按伤害类型/标签推导，不按技能名字猜） ----------
 export const S14_RANGE_PRESETS = {
-  单体近战: { type: '单体', castRange: 2 },
+  单体近战: { type: '单体', castRange: 1 },
   单体远程: { type: '单体', castRange: 15 },
   群体近战: { type: '扇形', castRange: 3, angle: 90 },
   群体远程: { type: '爆炸', castRange: 15, radius: 3 },

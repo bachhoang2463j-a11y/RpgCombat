@@ -14,7 +14,7 @@ import { fogAt, fogAffects, createRegion, expireRegions, moveMultiplier } from '
 import { previewBarrier, createBarrier, interception, damageBarrier, expireBarriers, clearBarriers, barrierAt, barrierContact, barrierCrossing } from './barriers.mjs';
 import { canSeePoint, canSeeUnit, sightRadius } from './perception.mjs';
 import { previewGuard } from './guard.mjs';
-import { queryAttack, resolveDefaultRange, spatialAttackModifiers } from './range.mjs';
+import { queryAttack, resolveDefaultRange, spatialAttackModifiers, isMeleeSingleSkill, chargeRange } from './range.mjs';
 import { resolveHit, calculateDamage, computeSegmentRawDamage, applyCollisionDamage } from './damage.mjs';
 import { chooseEnemyAction, fogRouteFilter, selectChargeAim } from './ai.mjs';
 import { skillSlots, sortSlotsForResolve, normalizeEffectTag, effectDefinition } from './effect-definitions.mjs';
@@ -30,7 +30,7 @@ import { normalizeBattleSettings } from './battle-settings.mjs';
 import { formatBattleAction, formatBattleCosts, formatBattleEvent, formatBattlePreparation } from './battle-report.mjs';
 
 export const BASIC_ATTACK = {
-  name: '普通攻击', type: '[伤害]', fxTag: '刀砍', power: 0, hit: 100, cost: 0,
+  name: '普通攻击', isBasicAttack: true, type: '[伤害]', fxTag: '刀砍', power: 0, hit: 100, cost: 0,
   range: { type: '单体', castRange: 2 }, actionCost: { main: 1, aux: 0 },
 };
 
@@ -1768,7 +1768,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       || skill.isReaction || skill.isItem || skill.delay > 0
       || skill.displacements?.some(d => d.type === '冲锋' || d.type === '闪现')) return null;
     const valid = skillStatus(skill);
-    if (!valid.ok) return null;
+    if (!valid.ok || isMeleeSingleSkill(valid.eff) || chargeRange(valid.eff) != null) return null;
     const view = Object.create(ctx);
     view.placementsById = { ...placementsById };
     let best = null;
@@ -2022,7 +2022,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       }
       if (dodged) {
         const tpBefore = responder.ref.tp || 0;
-        responder.ref.tp = Math.min(responder.ref.maxTp || 100, tpBefore + 5);
+        responder.ref.tp = Math.min(responder.ref.maxTp || 100, tpBefore + 5 + (CLASS_PASSIVES[responder.classType]?.dodgeTpBonus || 0));
         addLog(responder.name + ' 反应闪避成功 · TP ' + tpBefore + '→' + responder.ref.tp,
           { kind: 'cast-prevented', casterId: responder.id, targetId: attacker.id, tag: '被闪避' });
       }
@@ -2324,7 +2324,6 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     return { crit, critRate, multiplier: crit ? 2 : 1 };
   }
   function* resolveCharge(caster, skill, query, slots, ledger, canceled, options, skillMultiplier = 1) {
-    const rule = skill.displacements.find(d => d.type === '冲锋');
     const pathQuery = query.chargePath;
     const visited = new Set(), hits = [], hitMap = new Map(), effects = [], path = [pathQuery.from];
     const position = placementsById[caster.id];
@@ -2373,7 +2372,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const end = path[path.length - 1];
     if (end.col !== position.col || end.row !== position.row) path.push({ col: position.col, row: position.row });
     emit('unit-charged', { attackId: currentAttackId(), unitId: caster.id, from: pathQuery.from,
-      to: { col: position.col, row: position.row }, path, requestedDistance: rule.distance,
+      to: { col: position.col, row: position.row }, path, requestedDistance: query.chargeDistance,
       distance: Math.hypot(position.col - pathQuery.from.col, position.row - pathQuery.from.row) });
     return { hits, effects, path };
   }
@@ -2557,7 +2556,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
 
     const isAoE = ['直线', '扇形', '圆形', '全域', '爆炸'].includes(eff.range.type);
-    const isCharge = eff.displacements?.some(d => d.type === '冲锋');
+    const isCharge = !!query.chargePath;
     let concealAtk = 0;
     if (!skill.isReaction && !options.isReactionTrigger && damageSlots.length
       && (isAoE || isCharge || query.barrierTargetIds?.length || damageSlots.some(s => s.targetIds.length))) {
@@ -2701,7 +2700,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
           if (actionRun !== runId) return failAttack('战斗已取消');
           if (!seg) continue;
           seg.aim = { ...activeAim };
-          seg.facing = segFacing;
+          seg.facing ??= segFacing;
           if (activeQuery && Array.isArray(activeQuery.cells)) seg.cells = activeQuery.cells;
           const prev = hitMap.get(seg.targetId);
           if (!prev) {
@@ -2755,7 +2754,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
 
     if (preparing) charge.preparing = null;
-    if (activeCombatant(u) && skill.displacements?.some(d => d.type === '击退' || d.type === '拉近') && !skill.displacements.some(d => d.type === '冲锋')) {
+    if (activeCombatant(u) && !isCharge && skill.displacements?.some(d => d.type === '击退' || d.type === '拉近')) {
       applySkillDisplacements(u, eff, query, hits);
     }
     if (activeCombatant(u) && skill.haste > 0) {
@@ -2794,8 +2793,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (result.broken) removeBarrierResult(result.barrier, 'broken');
     return cache[key];
   }
-  function tacticalModifiers(caster, target, skill) {
-    const { backstab, lowCover } = spatialAttackModifiers(ctx, caster.id, target.id, skill);
+  function tacticalModifiers(caster, target, skill, spatialCtx = ctx) {
+    const { backstab, lowCover } = spatialAttackModifiers(spatialCtx, caster.id, target.id, skill);
     return { backstab, lowCover, evaDelta: backstab ? -20 : 0, damageMultiplier: backstab ? 1.2 : lowCover ? 0.75 : 1 };
   }
   const adjustedRaw = (raw, tactics) => tactics.damageMultiplier === 1 ? raw : Math.floor(raw * tactics.damageMultiplier);
@@ -2880,8 +2879,16 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         addLog(skill.name + ' 后续段目标不合法：' + check.reason);
         return { ...segBase, hit: false, outcome: 'prevented', hpDmg: 0, hpBefore: target.ref.hp, hpAfter: target.ref.hp, down: false, reason: check.reason, logEnd: log.length };
       }
+      if (check.meleeLunge) {
+        const lunge = check.meleeLunge, position = placementsById[caster.id];
+        Object.assign(position, lunge.to);
+        segBase.origin = unitCenter(position, caster.footprint);
+        segBase.facing = aimFacing({ aim, origin: segBase.origin }, position.facing);
+        position.facing = segBase.facing;
+        emit('unit-charged', { attackId: currentAttackId(), unitId: caster.id, meleeLunge: true, shotIndex, facing: segBase.facing, ...lunge });
+      }
     }
-    const guard = skill.displacements?.some(d => d.type === '冲锋') ? null : bdg.barrierTargets?.[target.id] || interception(ctx, caster.id, target.id);
+    const guard = chargeRange(skill) != null ? null : bdg.barrierTargets?.[target.id] || interception(ctx, caster.id, target.id);
     if (guard) {
       const barrierHit = resolveBarrierDamage(caster, guard, slot, segmentIndex, roll, skillMultiplier, incomingType, bdg, segBase.contactPoint);
       segBase.barrierHitId = barrierHit.barrierHitId;
@@ -2905,7 +2912,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       const rawDmg = dodgeRaw(target);
       if (target.side === 'hero') {
         const tpBefore = target.ref.tp || 0;
-        target.ref.tp = Math.min(target.ref.maxTp || 100, tpBefore + 5);
+        target.ref.tp = Math.min(target.ref.maxTp || 100, tpBefore + 5 + (targetPassive?.dodgeTpBonus || 0));
         addLog(target.name + ' 闪避奖励 · TP ' + tpBefore + '→' + target.ref.tp);
       }
       resolveDodgeCounter(target, caster, incomingType);
@@ -2990,7 +2997,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     target.ref.hp = Math.max(0, target.ref.hp - hpDmg);
     if (dealt > 0 || shieldDmg > 0 || baseSkill === OPPORTUNITY_ATTACK) expose(caster, target);
     const targetTpBefore = target.ref.tp || 0;
-    target.ref.tp = Math.min(target.ref.maxTp || 100, targetTpBefore + 10);
+    const damageTp = target.side !== 'hero' ? 10 : dealt * 2 >= maxHp ? 20 : dealt * 10 >= maxHp ? 10 : 5;
+    target.ref.tp = Math.min(target.ref.maxTp || 100, targetTpBefore + damageTp);
     addLog(caster.name + ' · ' + skill.name + ' → ' + target.name + ' -' + dealt + ' HP' + (shieldDmg ? '（破盾' + shieldDmg + '）' : '')
       + ' · HP ' + hpBefore + '/' + maxHp + '→' + target.ref.hp + '/' + maxHp + ' · 护盾 ' + shieldBefore + '→' + shieldAfter
       + ' · TP ' + targetTpBefore + '→' + target.ref.tp + (totalShots > 1 ? ' · 第' + shotIndex + '段' : '')
@@ -3140,7 +3148,9 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
                 guard: guards.reduce((n, b) => n + b.value, 0), tStatsEva: statsOf(target).eva });
             }
             const view = views.get(targetId);
-            const tactics = tacticalModifiers(u, target, eff);
+            const tactics = targetId === query.aim?.targetId && query.meleeLunge
+              ? tacticalModifiers(u, target, eff, { ...ctx, placementsById: { ...placementsById, [u.id]: query.meleeLunge.to } })
+              : tacticalModifiers(u, target, eff);
             const raw = adjustedRaw(computeSegmentRawDamage(cStats, u.ref.atk, s.power, 1, 1, {
               modifyDamageMultiplier: args => (passive && passive.modifyDamageMultiplier ? passive.modifyDamageMultiplier(args.caster, args.target, buffsOf(args.target.id), statsOf(args.caster), statsOf(args.target)) : 0),
               modifyDamageDealt: args => (passive && passive.modifyDamageDealt ? passive.modifyDamageDealt(args.caster, args.skill, statsOf(args.caster)) : 0),

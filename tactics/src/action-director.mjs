@@ -437,7 +437,8 @@ export function createActionDirector(deps) {
     const hits = result.hits || [];
     const byId = new Map(hits.map(h => [h.targetId, h]));
     const moveEvs = (result.events || []).filter(ev => ev.type === 'unit-charged' || ev.type === 'unit-displaced');
-    const charge = moveEvs.find(ev => ev.type === 'unit-charged');
+    const charge = moveEvs.find(ev => ev.type === 'unit-charged' && !ev.meleeLunge);
+    const lunges = new Map(moveEvs.filter(ev => ev.meleeLunge).map(ev => [ev.shotIndex, ev]));
     let chargeStep = 0;
     const audioContext = { category: av.CombatAudioMixer.classify(skill), combat: skillSlots(skill).some(s => s.attack), pan: panOf(result.casterId) };
     const actionId = av.CombatAudioDirector.beginAction();
@@ -489,6 +490,7 @@ export function createActionDirector(deps) {
     guardEvents.forEach(ev => pts.push(ev.startPosition));
     (result.events || []).forEach(ev => { if (ev.type === 'barrier-created') barrierNames.set(ev.barrier.id, skill.name); });
     if (charge) pts.push(unitCenter(charge.from, vd.footprintsById[charge.unitId]));
+    for (const ev of lunges.values()) pts.push(unitCenter(ev.from, vd.footprintsById[ev.unitId]));
     if (result.query && result.query.blastCenter) pts.push(result.query.blastCenter);
     if (!hits.length && result.aim) pts.push({ x: result.aim.x, y: result.aim.y });
     await sandbox.guideTo(pts);
@@ -497,7 +499,7 @@ export function createActionDirector(deps) {
     if ((result.events || []).some(ev => ev.type === 'reaction-damage' && ev.reason !== 'power-counter')) ruleKeys.push('parry_2');
     ruleKeys.push(...new Set([...kill.lethal].map(killSound).filter(Boolean)));
     if (kill.lethal.size) ruleKeys.push('hitDown');
-    if (kill.focus) ruleKeys.push('tackle_start');
+    if (kill.focus || charge || lunges.size) ruleKeys.push('tackle_start');
     if (rangedKillWaves.size) ruleKeys.push('shot');
     if (!isCurrent() || !(await prepareAudio([...(entry.prepareKeys ? entry.prepareKeys({ identity }) : []), ...ruleKeys])) || !isCurrent()) return false;
 
@@ -843,9 +845,18 @@ export function createActionDirector(deps) {
       onReveal?.({ ...r, hit: true, logIndex: ev.logIndex, logEnd: ev.logEnd, down: collision.hpAfter <= 0 }, { result, identity, entryId: entry.id });
     }
 
+    async function playLunge(shotIndex) {
+      const ev = lunges.get(shotIndex);
+      if (!ev) return true;
+      lunges.delete(shotIndex);
+      sandbox.getUnitView().setDisplayFacing(ev.unitId, ev.facing);
+      av.playSound('tackle_start', 0.55, 1, { track: 'skill', category: audioContext.category, pan: panOf(ev.unitId) });
+      return playDisplacement(ev, vd.footprintsById[ev.unitId]);
+    }
+
     const ctx = {
       result, skill, hits, identity, input, casterId: result.casterId, casterEnt, av, avHost, sandbox,
-      charge: charge && { ...charge, footprint: vd.footprintsById[charge.unitId] }, playCharge,
+      charge: charge && { ...charge, footprint: vd.footprintsById[charge.unitId] }, playCharge, playLunge, hasLunge: lunges.size > 0,
       audioContext, outcomeMap: new Map(hits.map(h => [h.targetId, h.hit ? 'hit' : 'dodge'])),
       fx: makeFx(audioContext.category, audioContext),
       wait, tween, awaitHandle, hold, releaseFinisher, finisherWindupMs, launchKillShot,
@@ -862,6 +873,7 @@ export function createActionDirector(deps) {
       regions, unitsInCells, ent: id => avHost.entity(id), centerOf, atmos, cine,
       anchorAt: (x, y) => makeAnchor(x, y), aimAnchor: () => aimAnchor(result.aim), lineEndAnchor: () => lineEndAnchor(result),
     };
+    if (lunges.size && !entry.perShotLunge && !(await playLunge(lunges.keys().next().value))) return false;
     guardEvents.forEach(ev => revealGuard(ev));
     if (!entry.finisherShotCue) launchKillShot();
     const ok = await entry.play(ctx);

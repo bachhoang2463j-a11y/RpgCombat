@@ -77,7 +77,7 @@ if (backend) {
   check('埃利奥特造雾半径5射程12且深潜者不变', fog.range.radius === 5 && fog.range.castRange === 12
     && block.enemies.filter(e => e.name.startsWith('深潜者')).every(e => e.skills.find(s => s.name === '拉莱耶造雾术').range.castRange === 15));
   check('浓雾、冲锋与反应字段实际入包', block.heroes[0].skills.find(s => s.name === '拉莱耶造雾术').regionEffect.type === 'fog'
-    && data.summonProvider('幻梦行军兽').skills.find(s => s.name === '冲撞').displacements.some(d => d.type === '冲锋')
+    && data.summonProvider('幻梦行军兽').skills.some(s => s.name === '冲撞' && s.damageType === '近战' && s.range.type === '直线')
     && block.heroes[0].skills.find(s => s.name === '巫师护盾').isReaction);
   const beast = data.summonProvider('幻梦行军兽');
   const charge = beast.skills.find(s => s.name === '冲撞');
@@ -95,6 +95,35 @@ if (backend) {
     && chargeResult.hits[0]?.hit && chargeResult.hits[0].targetId === 'foe' && chargePath?.some(p => p.col === 8));
   check('产物伤害与击退共用冲锋接触步', chargePath?.[contactStep]?.col === 6
     && chargeResult.events.find(e => e.type === 'unit-displaced')?.chargeStep === contactStep);
+
+  const frank = data.units.find(u => u.name === '弗兰克');
+  const combo = frank.skills.find(s => s.name === '碎骨连打');
+  const match = (name, skill, range) => data.units.find(u => u.name === name).skills.find(s => s.name === skill).range.castRange === range;
+  check('三种实战近战技能射程和逐段演出入包', combo.range.castRange === 3 && match('索恩', '跟腱切割', 2) && match('玛德琳', '关节锁', 2)
+    && ['playLunge', 'dodgeTpBonus', 'meleeLunge'].every(k => html.includes(k)));
+  const comboUser = unit('frank', 'hero', 200);
+  const comboBattle = backend.createBattle({ units: [comboUser, unit('first', 'enemy', 50), unit('second', 'enemy', 50)],
+    placementsById: { frank: { col: 2, row: 3 }, first: { col: 5, row: 3 }, second: { col: 4, row: 6 } },
+    scene: { sceneId: 'lunge-artifact', grid: { columns: 12, rows: 10, metersPerCell: 1 }, objects: [] }, random: () => 0.5 });
+  comboBattle.start();
+  const moveBefore = comboBattle.snapshot().resources.moveRemaining;
+  const firstAim = { x: 5.5, y: 3.5, targetId: 'first' };
+  const comboQ = comboBattle.previewAttack(combo, firstAim);
+  const gen = comboBattle.beginAttack(combo, firstAim, { suppressReactions: true, interactiveRetarget: true });
+  const prompt = gen.next(), end = gen.next({ x: 4.5, y: 6.5, targetId: 'second' });
+  const lunges = end.value?.events?.filter(ev => ev.meleeLunge) || [];
+  check('单文件碎骨连打实结算逐段从新位置突进且不扣移动', comboQ.meleeLunge?.to.col === 4 && prompt.value?.type === 'retarget-request'
+    && end.done && lunges.length === 2 && lunges[0].shotIndex === 1 && lunges[1].shotIndex === 2
+    && lunges[1].from.col === lunges[0].to.col && lunges[1].from.row === lunges[0].to.row
+    && comboBattle.snapshot().resources.moveRemaining === moveBefore && end.value.hits.length === 2);
+  const tpUnit = unit('tank', 'hero', 50);
+  tpUnit.ref.shield = 50;
+  const attacker = unit('attacker', 'enemy', 200);
+  const tpBattle = backend.createBattle({ units: [tpUnit, attacker], placementsById: { tank: { col: 4, row: 3 }, attacker: { col: 3, row: 3 } },
+    scene: { sceneId: 'tp-artifact', grid: { columns: 10, rows: 10, metersPerCell: 1 }, objects: [] }, random: () => 0.5 });
+  tpBattle.start();
+  const tpResult = tpBattle.attack(backend.BASIC_ATTACK, { x: 4.5, y: 3.5, targetId: 'tank' });
+  check('产物普攻全吸收时只给五点受伤 TP，也不触发突进', tpResult.hits[0]?.hpDmg === 0 && tpUnit.ref.tp === 5 && !tpResult.events.some(ev => ev.meleeLunge));
 
   const battle = backend.createBattle({ ...data, scene: backend.scene, random: backend.createSeededRandom(data.seed) });
   const opening = battle.start();

@@ -61,6 +61,7 @@ export function getEffectiveStats(unit, buffs = [], concealAtk = 0) {
 CLASS_PASSIVES['防守者'] = {
   name: '防守者',
   unlimitedOpportunity: true,
+  dodgeTpBonus: 5,
   onBattleInit(unit) {
     const ref = unit.ref;
     ref.baseTauntBonus = 100;

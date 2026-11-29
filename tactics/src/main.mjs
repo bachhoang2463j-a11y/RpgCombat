@@ -1352,6 +1352,7 @@ export function createApp(rootEl, opts = {}) {
       const mechanics = (t0?.backstab ? ' · <b>背袭</b>' : '') + (t0?.lowCover ? ' · <b>低墙掩护</b>' : '');
       html = '<b>' + skill.name + '</b> · ' + (q.disclosureTargetIds.length > 1 ? q.disclosureTargetIds.length + ' 名目标 · ' : '') + summary + mechanics + (segs > 1 ? ' · ' + segs + ' 段' : '') + ammo + (locked ? ' · <b>再点发动</b>' : '');
     } else html = q.ok ? '<b>' + skill.name + '</b> · 范围内无敌人' + (locked ? ' · <b>再点发动</b>' : '') : q.reason;
+    if (q.meleeLunge) html += '<br>突进 <b>' + q.meleeLunge.distance.toFixed(1) + 'm</b> · 不耗移动';
     sandbox.setHint({ x: a.x, y: a.y }, html, q.ok ? (locked ? 'lock' : null) : 'bad');
     return { ok: q.ok, aim: a, query: q, reason: q.reason };
   }

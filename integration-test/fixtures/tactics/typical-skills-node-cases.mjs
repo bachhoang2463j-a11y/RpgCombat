@@ -277,10 +277,10 @@ function run() {
     const fatal = makeInterrupted(counter, 1);
     const fatalStep = fatal.b.beginAttack({ ...suigu, cost: 3, guaranteedHit: true }, north, { autoAnswer: req => req.candidates[0] }).next();
     cases.push(result('TT-SKILL 死于反击中止当前段和余槽', fatalStep.done && fatal.caster.ref.hp === 0 && fatal.first.ref.hp === 500 && fatalStep.value.costSummary.mp === 3 && fatalStep.value.shots.length === 1, JSON.stringify({ done: fatalStep.done, hp: fatal.first.ref.hp, request: fatalStep.value.type })));
-    const grouped = makeInterrupted({ ...counter, range: { type: '单体', castRange: 2 } }, 1);
+    const grouped = makeInterrupted({ ...counter, reactionTarget: '远程', range: { type: '单体', castRange: 2 } }, 1);
     grouped.b.ctx.placementsById.e2.col = 5;
     grouped.b.ctx.placementsById.e2.row = 3;
-    const groupedSkill = { ...suigu, guaranteedHit: true, range: { type: '直线', length: 4, width: 1 } };
+    const groupedSkill = { ...suigu, damageType: '远程', guaranteedHit: true, range: { type: '直线', length: 4, width: 1 } };
     const groupedStep = grouped.b.beginAttack(groupedSkill, north, { autoAnswer: req => req.candidates[0] }).next();
     const groupedResult = groupedStep.done ? groupedStep.value : null;
     cases.push(result('TT-SKILL 群攻反击致死仍完成整发，停止第二发及转火', grouped.caster.ref.hp === 0 && groupedResult?.shots.length === 1 &&

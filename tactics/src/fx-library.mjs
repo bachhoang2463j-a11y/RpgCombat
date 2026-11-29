@@ -543,17 +543,32 @@ export function playScreenBlood(fx, heavy) {
 // 敌方无专属特效的范围攻击按原版 resolveEnemyGroupAttackFx 走兜底群攻（近战/远程/法术）。
 const BASIC_ATTACK_AUDIO = { '近战': 'slash_whoosh_hit_fs434873', '远程': 'swish_3', '法术': 'light_impact' };
 const neutralImpact = {
-  id: 'neutral-impact', grade: 'identity', fallback: true,
+  id: 'neutral-impact', grade: 'identity', fallback: true, perShotLunge: true,
   prepareKeys: () => [...Object.values(BASIC_ATTACK_AUDIO), 'enemyMeleeGroupHit', 'enemyRangedGroupHit', 'atk1'],
   async play(ctx) {
     const sk = ctx.skill || {};
     const wide = !!(sk.range && sk.range.type !== '单体' && sk.range.type !== '自身');
+    if (ctx.charge) return genericCharge(ctx);
+    if (ctx.hasLunge) {
+      for (const shot of attackShots(ctx)) {
+        if (!(await ctx.playLunge(shot.shotIndex))) return false;
+        ctx.fx.sfx(BASIC_ATTACK_AUDIO['近战'], 0.55);
+        shot.impacts.forEach(p => ctx.revealSegment(p.targetId, p.index));
+        if (!(await ctx.awaitShotFeedback())) return false;
+      }
+      return true;
+    }
     if (wide && !sk.fxTag && ctx.hits.length && ctx.casterEnt && ctx.casterEnt.side !== 'hero') return enemyGroupAttack.play(ctx);
     ctx.fx.sfx(BASIC_ATTACK_AUDIO[sk.damageType] || BASIC_ATTACK_AUDIO['近战'], 0.55);
     for (const h of ctx.hits) ctx.reveal(h.targetId);
     return true;
   },
 };
+
+function genericCharge(ctx) {
+  ctx.fx.sfx('tackle_start', 0.75);
+  return ctx.playCharge(() => ctx.fx.sfx(BASIC_ATTACK_AUDIO['近战'], 0.55));
+}
 
 // 敌方兜底群攻（原版 playMeleeGroup / playRangedGroup / playSpellGroup）：350ms 同色蓄势 →
 // 近战：三道血刃自左向右横扫目标区，刃尖掠过即受击（175ms）；远程：14 枚金晶齐射，主晶按目标分组命中；法术：冰蓝法阵与十字棱光同拍爆开。
@@ -564,6 +579,7 @@ const enemyGroupAttack = {
   prepareKeys: () => ['enemyMeleeGroupHit', 'enemyRangedGroupHit', 'atk1'],
   async play(ctx) {
     const { av, hits } = ctx, sk = ctx.skill || {};
+    if (ctx.charge) return genericCharge(ctx);
     const kind = sk.fxTag && sk.fxTag.startsWith('group:') ? sk.fxTag.slice(6) : (GROUP_KIND[sk.damageType] || 'melee');
     const list = hits.map(h => ({ id: h.targetId, p: ctx.centerOf(h.targetId) })).filter(t => t.p).sort((a, b) => a.p.x - b.p.x);
     const play = { melee: av.playMeleeGroup, ranged: av.playRangedGroup, spell: av.playSpellGroup }[kind];
@@ -616,9 +632,10 @@ function attackAreaBounds(result, shot, range) {
 
 function basicAttack(name, { subtype = name, area = false, projectile, directional, gap = 0, fire, impactFx } = {}) {
   return {
-    id: 'basic-' + name, grade: 'identity', fxTags: [name], finisherShotCue: true,
+    id: 'basic-' + name, grade: 'identity', fxTags: [name], finisherShotCue: true, perShotLunge: true,
     prepareKeys: () => PREPARE_KEYS[name] || [],
     async play(ctx) {
+      if (ctx.charge) return genericCharge(ctx);
       const { av, casterEnt, audioContext } = ctx;
       const range = ctx.skill?.range;
       const isArea = ['直线', '扇形', '圆形', '全域', '爆炸'].includes(range?.type);
@@ -635,6 +652,7 @@ function basicAttack(name, { subtype = name, area = false, projectile, direction
           if (impactFx) impactFx(ctx, impact);
         };
         if (i && gap && !(await ctx.wait(gap))) return false;
+        if (ctx.hasLunge && !(await ctx.playLunge(shot.shotIndex))) return false;
         ctx.launchKillShot?.(shot.shotIndex);
         const aimAnchor = () => ctx.anchorAt(aim.x, aim.y);
         const playIdentity = async (...args) => ctx.awaitHandle(identity(...args), scope === 'aoe' ? 1400 : 900);

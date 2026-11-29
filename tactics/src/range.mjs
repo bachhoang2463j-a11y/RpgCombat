@@ -12,7 +12,7 @@ import { skillSlots } from './effect-definitions.mjs';
 import { barrierContact } from './barriers.mjs';
 import { canSeeUnit, canSeePoint, sightRadius } from './perception.mjs';
 import { effectiveCastRange, fogAt, inEnemyFog } from './regions.mjs';
-import { cellsAdjacent, chargePath } from './movement.mjs';
+import { cellsAdjacent, chargePath, findReachable } from './movement.mjs';
 
 const EPS = 1e-9;
 const SAMPLE_STEP = 0.2;
@@ -78,7 +78,7 @@ export function spatialAttackModifiers(ctx, casterId, targetId, skill) {
   const caster = unitById(ctx, casterId), target = unitById(ctx, targetId);
   const type = skill?.range?.type;
   if (!caster || !target || caster.side === target.side || (type !== '单体' && type !== '直线')
-    || skill.displacements?.some(d => d.type === '冲锋') || !skillSlots(skill).some(slot => slot.attack)) return { backstab: false, lowCover: false };
+    || chargeRange(skill) != null || !skillSlots(skill).some(slot => slot.attack)) return { backstab: false, lowCover: false };
   const origin = unitCenter(ctx.placementsById[casterId], footprintOf(ctx, caster));
   const at = ctx.placementsById[targetId], footprint = footprintOf(ctx, target);
   const center = unitCenter(at, footprint);
@@ -202,7 +202,25 @@ function collectLine(ctx, origin, aim, range) {
 
 // 单体重查：调用方传入新 unitCenter 作为 aim；skipSpatialRecheck 供冲锋接触复用，
 // 只验目标身份/可选性，不再按技能射程与线遮挡重查（避免 6m 冲锋接触被射程/墙体误判）。
-function collectSingle(ctx, caster, origin, aim, range, guaranteedHit, includeDowned, skipSpatialRecheck, hostile, passFriendly) {
+export function isMeleeSingleSkill(skill) {
+  return skill.damageType === '近战' && !skill.isBasicAttack && !skill.isItem
+    && skill.range?.type === '单体' && skillSlots(skill).some(slot => slot.attack);
+}
+
+export function chargeRange(skill, range = skill.range) {
+  if (skill.damageType === '近战' && !skill.isItem && range?.type === '直线') return range.length;
+  return skill.displacements?.find(d => d.type === '冲锋')?.distance;
+}
+
+// 用两块占地最近的格心量距：正贴与斜贴均算近身，不量大体型棋子的中心。
+function closestCells(a, afp, b, bfp) {
+  const axis = (x, n, y, m) => x + n <= y ? [x + n - 1, y] : y + m <= x ? [x, y + m - 1] : [Math.max(x, y), Math.max(x, y)];
+  const [ax, bx] = axis(a.col, afp.width, b.col, bfp.width);
+  const [ay, by] = axis(a.row, afp.height, b.row, bfp.height);
+  return { from: { x: ax + 0.5, y: ay + 0.5 }, to: { x: bx + 0.5, y: by + 0.5 } };
+}
+
+function collectSingle(ctx, caster, origin, aim, range, guaranteedHit, includeDowned, skipSpatialRecheck, hostile, passFriendly, melee) {
   if (!aim.targetId) return { ok: false, reason: '单体技能需锁定目标', cells: [], targetIds: [], blockedBy: null };
   const target = unitById(ctx, aim.targetId);
   if (!target) return { ok: false, reason: '目标不存在', cells: [], targetIds: [], blockedBy: null };
@@ -212,14 +230,18 @@ function collectSingle(ctx, caster, origin, aim, range, guaranteedHit, includeDo
   if (skipSpatialRecheck) {
     return { ok: true, cells: occupiedCells(tp, fp), targetIds: [target.id], shape: { type: '单体', from: origin, to: tc, castRange: range.castRange }, collisionPoint: tc };
   }
-  const dist = centerDistance(origin, tc);
-  if (range.castRange !== undefined && dist > range.castRange + EPS) return { ok: false, reason: '目标超出射程', cells: [], targetIds: [], blockedBy: { type: 'range', point: tc } };
-  const wall = rayFirst(ctx, origin.x, origin.y, tc.x, tc.y, {
+  const cp = ctx.placementsById[caster.id], cfp = footprintOf(ctx, caster);
+  const adjacent = cellsAdjacent(cp, cfp, tp, fp);
+  const { from, to } = melee ? closestCells(cp, cfp, tp, fp) : { from: origin, to: tc };
+  const limit = range.castRange ?? (melee ? 1 : Infinity);
+  if (!(melee && adjacent && limit >= 1) && centerDistance(from, to) > limit + EPS) {
+    return { ok: false, reason: '目标超出射程', cells: [], targetIds: [], blockedBy: { type: 'range', point: tc } };
+  }
+  const wall = rayFirst(ctx, from.x, from.y, to.x, to.y, {
     skipUnitIds: [caster.id, target.id], blockUnits: target.side !== caster.side, passSide: passFriendly ? caster.side : null,
   });
   if (wall && wall.type === 'wall') return { ok: false, reason: '视线被墙阻挡', cells: [], targetIds: [], blockedBy: wall };
   if (wall && wall.type === 'boundary') return { ok: false, reason: '目标路径越出地图', cells: [], targetIds: [], blockedBy: wall };
-  const adjacent = cellsAdjacent(ctx.placementsById[caster.id], footprintOf(ctx, caster), tp, fp);
   const fogRestricted = hostile && !adjacent && (inEnemyFog(ctx, caster) || (target.side !== caster.side && inEnemyFog(ctx, caster, target.id)));
   if (fogRestricted && !guaranteedHit) {
     return { ok: false, reason: '无法瞄准：浓雾中只能瞄准相邻目标', cells: [], targetIds: [], blockedBy: { type: 'vision' } };
@@ -230,7 +252,18 @@ function collectSingle(ctx, caster, origin, aim, range, guaranteedHit, includeDo
     return { ok: false, reason: '目标不在本人视野内', cells: [], targetIds: [], blockedBy: { type: 'vision' } };
   }
   if (wall && wall.type === 'unit' && !guaranteedHit) return { ok: false, reason: wall.side === caster.side ? '友方挡弹' : '被其他敌人阻挡', cells: [], targetIds: [], blockedBy: wall };
-  return { ok: true, cells: occupiedCells(tp, fp), targetIds: [target.id], shape: { type: '单体', from: origin, to: tc, castRange: range.castRange }, collisionPoint: tc };
+  let meleeLunge = null;
+  if (melee && target.side !== caster.side && !adjacent) {
+    const landings = findReachable(ctx, caster.id, limit, 1, null, true).cells.filter(c => c.cost && cellsAdjacent(c, cfp, tp, fp));
+    landings.sort((a, b) => a.cost - b.cost || centerDistance(unitCenter(a, cfp), tc) - centerDistance(unitCenter(b, cfp), tc));
+    const landing = landings.find(c => {
+      const edge = closestCells(c, cfp, tp, fp);
+      return !rayFirst(ctx, edge.from.x, edge.from.y, edge.to.x, edge.to.y, { skipUnitIds: [caster.id, target.id], blockUnits: true });
+    });
+    if (!landing) return { ok: false, reason: '没有可突进的落点', cells: [], targetIds: [] };
+    meleeLunge = { from: landing.path[0], to: landing.path.at(-1), path: landing.path, distance: landing.cost, requestedDistance: limit };
+  }
+  return { ok: true, cells: occupiedCells(tp, fp), targetIds: [target.id], shape: { type: '单体', from: origin, to: tc, castRange: range.castRange }, collisionPoint: tc, meleeLunge };
 }
 
 export function classifySlotSide(tag) {
@@ -292,7 +325,7 @@ export function resolveSlotTargets(ctx, casterId, skill, areaTargetIds, aimTarge
 
 // S14 缺省范围预设（缺显式 [范围] 时按槽位与伤害类型推导，不按技能名字猜）：
 // 攻击槽：旧单群写法带 群 前缀 → 群体预设（近战扇形3m/90°、远程法术圆形15m/半径3m）；
-// 其余攻击槽单体预设（近战2m、远程/法术15m）；纯效果槽无攻击段 → 不补（需显式范围，可用第七种「自身」）。
+// 其余攻击槽单体预设（近战1m、远程/法术15m）；纯效果槽无攻击段 → 不补（需显式范围，可用第七种「自身」）。
 export function resolveDefaultRange(skill) {
   if (!skill) return null;
   const dt = skill.damageType || '近战';
@@ -304,7 +337,7 @@ export function resolveDefaultRange(skill) {
   }
   // 纯效果槽（治疗/增益/减益物品等）缺省同样落单体预设（S14 缺省单体技能；自身用 [范围:自身] 显式声明）
   if (!hasAttack) return dt === '近战' ? { type: '单体', castRange: 2 } : { type: '单体', castRange: 15 };
-  return dt === '近战' ? { type: '单体', castRange: 2 } : { type: '单体', castRange: 15 };
+  return dt === '近战' ? { type: '单体', castRange: skill.isItem ? 2 : 1 } : { type: '单体', castRange: 15 };
 }
 
 function empty(reason, origin = null, aim = null) {
@@ -358,19 +391,19 @@ export function queryAttack(ctx, casterId, skill, aim, options = {}) {
     return true;
   };
   const fogFailure = () => fail('无法瞄准：浓雾中只能瞄准一格内', { type: 'vision' });
-  const charge = skill.displacements?.find(d => d.type === '冲锋');
-  if (charge) {
+  const charge = chargeRange(skill, range);
+  if (charge != null) {
     if (!normAim) return fail('缺少瞄准点');
     // 近战冲锋沿方向移动、靠接触命中；带射击的冲锋仍要先通过远程瞄准。
     if ((skill.damageType === '远程' || skill.damageType === '法术') && fogBlocksPoint(normAim, !!skill.guaranteedHit)) return fogFailure();
-    const sweep = chargePath(ctx, casterId, normAim, charge.distance);
+    const sweep = chargePath(ctx, casterId, normAim, charge);
     if (!sweep.ok) return fail(sweep.reason);
     const touched = new Set(sweep.blockingEntries.filter(e => e.type === 'unit' && e.side !== caster.side).map(e => e.unitId));
     const targets = cellsToTargets(ctx, sweep.cells).filter(t => touched.has(t.unitId));
     const shape = { type: '直线', from: origin, dir: Math.atan2(sweep.direction.y, sweep.direction.x), length: sweep.distance };
     const sweptSkill = { ...skill, range: { ...range, type: '直线' } };
     return { ...finishQuery(ctx, caster, sweptSkill, origin, normAim, sweep.cells, targets.map(t => t.unitId), targets,
-      shape, null, null, range, sweep.blockingEntries.find(e => e.type === 'terrain') || null, null), chargePath: sweep };
+      shape, null, null, range, sweep.blockingEntries.find(e => e.type === 'terrain') || null, null), chargePath: sweep, chargeDistance: charge };
   }
   if (aim?.barrierId) {
     const barrier = (ctx.barriers || []).find(b => b.id === aim.barrierId);
@@ -435,11 +468,11 @@ export function queryAttack(ctx, casterId, skill, aim, options = {}) {
   if (!normAim) return fail('缺少瞄准点');
   if (range.type !== '单体' && fogBlocksPoint(normAim, !!skill.guaranteedHit)) return fogFailure();
 
-  let cells = [], targetIds = [], shape = null, collisionPoint = null, contact = null, blockedBy = null, blastCenter = null;
+  let cells = [], targetIds = [], shape = null, collisionPoint = null, contact = null, blockedBy = null, blastCenter = null, meleeLunge = null;
   if (range.type === '单体') {
-    const single = collectSingle(ctx, caster, origin, normAim, range, !!skill.guaranteedHit, includeDowned, skipSpatialRecheck, hostile, hostile && skill.damageType === '远程');
+    const single = collectSingle(ctx, caster, origin, normAim, range, !!skill.guaranteedHit, includeDowned, skipSpatialRecheck, hostile, hostile && skill.damageType === '远程', isMeleeSingleSkill(skill));
     if (!single.ok) return Object.assign(fail(single.reason, single.blockedBy), { range });
-    cells = single.cells; targetIds = single.targetIds; shape = single.shape; collisionPoint = single.collisionPoint;
+    cells = single.cells; targetIds = single.targetIds; shape = single.shape; collisionPoint = single.collisionPoint; meleeLunge = single.meleeLunge;
     if (skill.boostModifiers?.splashMultiplier) {
       const primaryCells = single.cells, keys = new Set(primaryCells.map(c => cellKey(c.col, c.row)));
       const splash = [];
@@ -486,7 +519,8 @@ export function queryAttack(ctx, casterId, skill, aim, options = {}) {
     const cu = unitById(ctx, blastContact.unitId);
     actualTargets.push({ unitId: cu.id, side: cu.side, cells: occupiedCells(ctx.placementsById[cu.id], footprintOf(ctx, cu)) });
   }
-  return finishQuery(ctx, caster, skill, origin, normAim, cells, targetIds, actualTargets, shape, collisionPoint, contact, range, blockedBy, blastCenter);
+  const query = finishQuery(ctx, caster, skill, origin, normAim, cells, targetIds, actualTargets, shape, collisionPoint, contact, range, blockedBy, blastCenter);
+  return meleeLunge ? { ...query, meleeLunge } : query;
 }
 
 // 显式感知视图仍可过滤预览；单房间已知位置不因雾过滤 UI。

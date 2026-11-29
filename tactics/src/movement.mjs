@@ -180,14 +180,16 @@ export function traceDisplacement(ctx, unitId, direction, distance) {
 
 // 可达合法落点：{ cells: [{col,row,cost,path:[{col,row}]}], byKey: Map<cellKey, cell> }
 // cells 只含可站落点（含起点 cost 0）；path 为锚点完整轨迹（友方格可作中途点）。
-export function findReachable(ctx, unitId, budget = Infinity, costMultiplier = 1, canStep = null) {
+export function findReachable(ctx, unitId, budget = Infinity, costMultiplier = 1, canStep = null, skillLunge = false) {
   const unit = findUnit(ctx, unitId);
   const p = ctx.placementsById[unitId];
   if (!p) throw new Error('单位缺少站位: ' + unitId);
   const fp = ctx.footprintsById[unitId] || unit.footprint || { width: 1, height: 1 };
   const flying = hasFlying(ctx, unit);
   const occ = buildLiveOcc(ctx);
-  const enterable = (col, row) => regionEnterable(ctx, col, row, fp, occ, unitId, unit.side, flying);
+  const enterable = (col, row) => skillLunge
+    ? !placementBlocker(ctx, col, row, fp, occ, unitId, flying)
+    : regionEnterable(ctx, col, row, fp, occ, unitId, unit.side, flying);
 
   const dist = new Map();
   const prev = new Map();
@@ -213,7 +215,7 @@ export function findReachable(ctx, unitId, budget = Infinity, costMultiplier = 1
         if (!cellAt(ctx.compiled, nc, nr)) continue; // 界外不可走
         // 两实障夹角禁穿：斜步的两个正交邻格均被移动阻挡（地形或敌方）时禁止斜穿
         if (dc && dr && !enterable(cur.col + dc, cur.row) && !enterable(cur.col, cur.row + dr)) continue;
-        const step = ((dc && dr) ? SQRT2 : 1) * costMultiplier / moveMultiplier(ctx, unitId, cur);
+        const step = ((dc && dr) ? SQRT2 : 1) * costMultiplier / (skillLunge ? 1 : moveMultiplier(ctx, unitId, cur));
         const nCost = cur.cost + step;
         if (nCost > budget + EPS) continue;
         if (!enterable(nc, nr)) continue;

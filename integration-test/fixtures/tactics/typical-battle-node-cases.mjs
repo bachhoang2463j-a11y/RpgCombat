@@ -122,8 +122,8 @@ function run() {
   {
     const step=parseSkill('【折影步】[单避;power:900][MP:4][反应:近战][位移:闪现;距离:2][范围:自身]');
     const h=unit('h','hero',{spd:200});const e=unit('e','enemy',{skills:[step]});
-    const b=make([h,e],{h:{col:2,row:4},e:{col:5,row:4}},{random:()=>0.9});
-    const tri=parseSkill('【三段】[伤害;power:50][伤害;power:50][伤害;power:50][近战][范围:单体;射程:3]');
+    const b=make([h,e],{h:{col:4,row:4},e:{col:5,row:4}},{random:()=>0.9});
+    const tri=parseSkill('【三段】[伤害;power:50][伤害;power:50][伤害;power:50][近战][范围:单体;射程:1]');
     let requests=0;
     const r=drive(b.beginAttack(tri,aim(b,'e')),req=>{if(req.type==='teleport')return {col:5,row:6};requests++;return {skill:req.candidates[0].skill};});
     check('TT-B 单避本段化解后选格闪现2米',r.hits[0].segments[0].hpDmg===0 && r.hits[0].segments[0].reaction.shift?.distance===2);
