@@ -1355,3 +1355,9 @@
   - 兼容修复前序 `5bb2ef8` 遗留：`ui-shell.mjs` `renderStrip` 补 `els.strip.querySelector?.('.t-res-pips')` 空安全；`tactics/tools/extract-rpg-ui.cjs` 补同步技能卡消耗限次行展平补丁。
 - 文件：`tactics/src/{dialogue-bubbles,main,battle-history,ui-shell}.mjs`、`tactics/src/vendor/rpg-ui/rpg-ui.mjs`、`tactics/tactics.css`、`tactics/tools/{build-demo-html,extract-rpg-ui}.cjs`、`integration-test/fixtures/tactics/{battle-dialogue,battle-report}-node-cases.mjs`、`tactics/mvp-standalone.html`。
 - 验证：新增 `BR-25`、`BDLG-18`，相关 `battle-report` 25/25、`battle-dialogue` 18/18、`stealth-threshold` 14/14、`ui-readability` 25/25、`feedback-fixes` 14/14、`p02` 70/70 全过；全量 `--all` 在 `STEALTH-THRESHOLD` 修复前首段 22 组与修复后前 23 组均绿、至基线既有 `FEEDBACK-AV`（`FB-AV09/10`）处中止（未报全绿）。重打 `tactics/mvp-standalone.html`（3,401,302 字节，SHA256 `cc48055f5be986dc44b3cca6bf4e8bdd31bdbcde061c50844ab7b04d5cc0089f`，79 模块 / 151 符号入包断言），`battle-dialogue-artifact` 36/36、`battle-digest-artifact` 15/15、`battle-settings-artifact` 9/9 通过。内置浏览器实测 `http://127.0.0.1:8127/tactics/mvp-standalone.html` 完成【无迹可寻】、移动、【柯尔特三连发】三段攻击、发话气泡定位（`y=626.7` 紧贴 `y=678.7` 卡顶）与【记录】弹窗 DOM/CSS 核验，0 控制台报错，标签页保留供查看。
+
+## 2026-11-30 · 记录卡头完整目标与数值标签微动效（c7cd4c1）
+- 目的：一眼看到群体技能的全部目标，并把效果名和效果值作为一体突出；效果明细的多人缩写、回合数及原始日志保持原样。
+- 变更：`tactics/src/ui-shell.mjs` 与 `tactics/tactics.css` 将卡头目标改为可换行的头像＋姓名；`tactics/src/battle-history.mjs` 使用正式效果表覆盖增益、减益和持续状态数值，补免伤与施法中断的无框前缀，持续伤害数字与关键记录继续使用放大红字。更新 `integration-test/fixtures/tactics/battle-report-node-cases.mjs` 并重打 `tactics/mvp-standalone.html`。
+- 验证：记录专项 26/26，产物单脚本、零外部 import、零裸围栏、记录模块入包与格式行为 5/5。唯一一次全量仍在上轮同样的 `FB-AV09/10` 中止。IAB 真实战斗移动后施展【寂静指令】，确认四名目标完整、明细仍为「等4人」、效果和值共用扫光与呼吸，390px 两行无遮挡；未做真酒馆与安卓复测。
+- 目的 vs 现状：卡头完整名单与标签动效均在本轮单文件上验证；明细缩写保持不变。
