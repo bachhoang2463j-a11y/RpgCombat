@@ -22,7 +22,7 @@ export async function runBattleDialogueCases({ dialogue = { buildDialogueMessage
   const cases = [];
   const { buildDialogueMessages: build, createBattleDialogue: create, parseDialogueReply: parse, fetchDialogueModels: models,
     postBattleDialogue: post, readDialogueContext: read, testDialogueConnection: testConnection } = dialogue;
-  result(cases, 'BDLG-01 仅发送定性快照与事实，用户设置原样传入且不注入写作要求', () => {
+  result(cases, 'BDLG-01 仅发送定性快照与事实，按新顺序组装且不注入否定规则', () => {
     const f = frame(1), config = settings({ systemPrompt: '用户自定义完整要求  保持原样', endInjectionEnabled: true, endInjection: '用户末尾设置原样',
       characterPrompts: [{ id: 'hero-1', name: '甲', prompt: '用户角色设定原样。' }] });
     const facts = ['甲完成行动'];
@@ -30,15 +30,48 @@ export async function runBattleDialogueCases({ dialogue = { buildDialogueMessage
     const content = messages.map(message => message.content).join('\n');
     assert.match(messages[0].content, /用户自定义完整要求  保持原样/);
     assert.doesNotMatch(content, /不可发送的原始战况行|不应传给消息构造器的原文/);
-    assert.doesNotMatch(content, /SYSTEM_START|SYSTEM_END|台词任务|写作要求|HP 8\/10|\(2,3\)/);
-    assert.match(content, /当前战场/);
+    assert.doesNotMatch(content, /SYSTEM_START|SYSTEM_END|台词任务|写作要求|敌方阶位声线锚点|HP 8\/10|\(2,3\)/);
+    assert.doesNotMatch(content, /绝不可|严禁/);
     assert.match(content, /甲 · 我方 · 擦伤\n/);
     assert.doesNotMatch(content, /同处|北侧|近身|远处/);
-    assert.match(content, /本次可发言角色/);
-    assert.match(content, /甲完成行动/);
-    assert.match(content, /既有上下文/);
-    assert.match(content, /用户角色设定原样。/);
+    const markers = ['【全局扮演要求】', '【出战角色补充人设】', '既有上下文', '【当前战场】', '【战况】', '【本次可发言角色】', '【本次发言任务】', '用户末尾设置原样'];
+    let lastPos = -1;
+    for (const marker of markers) {
+      const pos = content.indexOf(marker, lastPos + 1);
+      assert.ok(pos > lastPos, `顺序校验失败: ${marker}`);
+      lastPos = pos;
+    }
+    assert.equal(messages[0].role, 'system');
+    assert.equal(messages[1].content, '既有上下文');
+    assert.equal(messages[2].role, 'user');
     assert.equal(messages.at(-1).content, '用户末尾设置原样');
+  });
+  result(cases, 'BDLG-14 玩家发言与混合敌方携带三档声线锚点且统一在本次发言任务中', () => {
+    const hero = { id: 'h1', name: '索恩', label: '索恩', side: 'hero', hp: 10, maxHp: 10, status: 'active', buffs: [] };
+    const boss = { id: 'e1', name: '眷族', label: '眷族', side: 'enemy', level: '首领', hp: 10, maxHp: 10, status: 'active', buffs: [] };
+    const fodder = { id: 'e2', name: '深潜者', label: '深潜者', side: 'enemy', tier: 'fodder', hp: 10, maxHp: 10, status: 'active', buffs: [] };
+    const messages = build(settings(), { runId: 2, units: [hero, boss, fodder], speakers: [hero, boss, fodder], digest: '战报片段' },
+      { kind: 'player', speaker: { id: 'h0', label: '埃利奥特' }, text: '注意左侧。' });
+    const text = messages.map(m => m.content).join('\n');
+    assert.match(text, /眷族 · 敌方（首领） · 完好/);
+    assert.match(text, /深潜者 · 敌方（杂兵） · 完好/);
+    assert.match(text, /【本次发言任务】[\s\S]*埃利奥特 在战场上开口说道：「注意左侧。」[\s\S]*敌方·杂兵[\s\S]*敌方·首领/);
+  });
+  result(cases, 'BDLG-15 高阶攻击技、稀有物品与同批多高阶技能去重', () => {
+    const ally = { id: 'h1', name: '索恩', label: '索恩', side: 'hero', hp: 10, maxHp: 10, status: 'active', buffs: [] };
+    const boss = { id: 'e1', name: '眷族', label: '眷族', side: 'enemy', tier: 'legend', hp: 10, maxHp: 10, status: 'active', buffs: [] };
+    const atkMsg = build(settings(), { runId: 3, units: [ally, boss], speakers: [ally, boss], digest: '战况' }, {
+      kind: 'auto', facts: [],
+      tierCasts: [
+        { caster: '索恩', skill: '归尘礼赞', tier: '传奇', damageType: '法术', isAttack: true, isItem: false, ally: '索恩', enemies: ['眷族'], enemyRank: 2 },
+        { caster: '索恩', skill: '星尘秘药', tier: '高阶', damageType: '近战', isAttack: false, isItem: true, ally: '索恩', enemies: ['眷族'], enemyRank: 2 },
+      ],
+    }).map(m => m.content).join('\n');
+    assert.match(atkMsg, /施展了【归尘礼赞】（传奇·法术/);
+    assert.match(atkMsg, /使用了【星尘秘药】（高阶级罕见物品/);
+    assert.match(atkMsg, /受此一击后保持淡漠平直/);
+    assert.doesNotMatch(atkMsg, /绝非/);
+    assert.equal(atkMsg.split('索恩（释放者）：').length - 1, 1, '同批多高阶技能不重复输出释放者指引');
   });
   await asyncResult(cases, 'BDLG-02 原生聊天、当前楼和 Combat_block 清理', async () => {
     const host = { getCurrentMessageId: () => 2, SillyTavern: { getContext: () => ({ chat: [

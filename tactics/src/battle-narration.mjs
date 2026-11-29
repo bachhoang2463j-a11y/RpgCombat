@@ -1,18 +1,16 @@
-// 按结算顺序收集当前批次可发言的角色与事实，主动和反应各用独立配额。
-import { describeCast, describeHealing } from './battle-digest.mjs';
-import { injuryOf } from './battle-narrative.mjs';
-
-const tierRank = { '精英': 1, '首领': 2 };
+// 按结算顺序收集当前批次可发言的角色与简洁动向，主动回合开始和反应各用独立配额。
+import { enemyRankOf, injuryOf } from './battle-narrative.mjs';
 
 export function collectBattleNarration({ units, playerId, events, reports, allyAutoSpeak, enemyAutoSpeak, state = { spoken: new Set() }, trace }) {
   const byId = new Map(units.map(unit => [unit.id, unit]));
   const alive = units.filter(u => u.hp > 0 && (!u.status || u.status === 'active'));
   const friends = alive.filter(u => u.side === 'hero' && !u.isSummon);
   const wise = alive.filter(u => u.side === 'enemy' && u.isWise);
-  const strongest = Math.max(0, ...wise.map(u => tierRank[u.level] || 0));
-  const adverse = enemyAutoSpeak ? wise.filter(u => (tierRank[u.level] || 0) === strongest) : [];
+  const strongest = Math.max(0, ...wise.map(enemyRankOf));
+  const adverse = enemyAutoSpeak ? wise.filter(u => enemyRankOf(u) === strongest) : [];
   const speakerIds = new Set(), facts = new Set(), tierCasts = [];
   const nameOf = id => byId.get(id)?.label || '一名战斗者';
+  const sideOf = u => u?.side === 'hero' ? '我方' : '敌方';
   const enabled = u => u && (u.side === 'hero' ? allyAutoSpeak && !u.isSummon : enemyAutoSpeak && u.isWise);
   const regular = u => enabled(u) && u.hp > 0 && (u.side !== 'hero' || u.id !== playerId);
   function add(text, candidates) {
@@ -27,6 +25,14 @@ export function collectBattleNarration({ units, playerId, events, reports, allyA
     state.spoken.add(key);
     return true;
   }
+  function describeDown(unit, ev) {
+    const dead = ev.status === 'dead' || unit.status === 'dead' || unit.side === 'enemy';
+    const killer = ev.sourceId && ev.sourceId !== unit.id ? byId.get(ev.sourceId) : null;
+    const victim = sideOf(unit) + ' ' + unit.label;
+    if (killer) return victim + ' 刚刚被 ' + sideOf(killer) + ' ' + killer.label + (dead ? ' 击杀' : ' 击倒');
+    const reason = ev.cause === 'dot' ? '因持续毒燃伤势' : ev.cause === 'selfdestruct' ? '被自爆余波波及' : '伤重';
+    return victim + ' 刚才' + reason + (dead ? '阵亡' : '倒下');
+  }
   const entries = [...events.map(ev => ({ order: ev.seq, actionId: ev.actionId, ev })), ...reports].sort((a, b) => a.order - b.order);
   const kanpoByReaction = new Map(events.filter(e => e.type === 'kanpo-resolved' && e.reactionUsed)
     .map(e => [e.reactionUsed.eventId, e]));
@@ -38,10 +44,11 @@ export function collectBattleNarration({ units, playerId, events, reports, allyA
     }
     if (ev) {
       const unit = byId.get(ev.unitId);
-      if (ev.type === 'main-point-received' && ev.natural) {
+      if (ev.type === 'main-point-received') {
         state.actorId = ev.unitId;
+        if (ev.natural && regular(unit)) add('轮到' + sideOf(unit) + ' ' + unit.label + ' 行动（回合开始）', [unit]);
       } else if (ev.type === 'unit-down' && unit?.side === 'hero' && enabled(unit)) {
-        add(unit.label + (ev.status === 'dead' ? ' 阵亡' : ' 倒下'), [unit, ...friends.filter(u => u.id !== unit.id)]);
+        add(describeDown(unit, ev), [unit, ...friends.filter(u => u.id !== unit.id)]);
       } else if (ev.type === 'unit-subdued' && unit?.side === 'enemy') {
         trace?.({ event: '敌方制服', target: unit.label, decision: '制服不是击杀，不触发死亡旁白' });
       } else if (ev.type === 'unit-down' && unit?.side === 'enemy') {
@@ -49,13 +56,14 @@ export function collectBattleNarration({ units, playerId, events, reports, allyA
         trace?.({ event: '敌方击杀', target: unit.label, source: ev.sourceId ? nameOf(ev.sourceId) : null,
           targetIsWise: Boolean(unit.isWise), decision: !enemyAutoSpeak ? '敌方旁白不可用' : !unit.isWise ? '死者无智慧标签'
             : !speakers.length ? '无存活智慧队友' : '选中发言者', candidates: speakers.map(u => u.label) });
-        if (unit.isWise && enemyAutoSpeak) add(unit.label + ' 阵亡', speakers);
+        if (unit.isWise && enemyAutoSpeak) add(describeDown(unit, ev), speakers);
       } else if (ev.type === 'fatal-prevented' && unit?.side === 'hero' && enabled(unit)) {
-        add(unit.label + ' 躲过致命伤', [unit]);
+        add(sideOf(unit) + ' ' + unit.label + ' 刚才从致命一击中撑住了', [unit]);
       } else if (ev.type === 'effect-resolved' && ev.kind === 'heal' && ev.value > 0 && ev.casterId !== ev.targetId) {
         const healer = byId.get(ev.casterId), target = byId.get(ev.targetId);
         if (healer?.side === 'hero' && target?.side === 'hero' && enabled(target)) {
-          add(describeHealing(nameOf, healer.id, target.id, true, ev.overheal > 0), [regular(healer) ? healer : null, target]);
+          add('我方 ' + healer.label + ' 刚才治疗了 ' + target.label + (ev.overheal > 0 ? '并附加上护盾' : ''),
+            [regular(healer) ? healer : null, target]);
         }
       }
       continue;
@@ -73,16 +81,15 @@ export function collectBattleNarration({ units, playerId, events, reports, allyA
         trace({ event: '我方施术', caster: caster.label, skill: fact.skillName, tier: fact.tier, phase: fact.phase,
           decision, candidates: adverse.map(u => u.label) });
       }
-      const text = describeCast(fact, nameOf);
       if (fact.tier && fact.phase !== '反应' && caster.side === 'hero' && adverse.length) {
         const highlighted = state.highlighted ||= new Set();
         const key = JSON.stringify([caster.id, fact.skillKey]);
         if (!highlighted.has(key)) {
           highlighted.add(key);
-          const ally = regular(caster) && (fact.phase === '准备' || !fact.isAttack || fact.isItem || first('attack', caster)) ? caster : null;
-          add(text, [ally, ...adverse]);
+          const ally = regular(caster) ? caster : null;
+          for (const speaker of [ally, ...adverse]) if (speaker) speakerIds.add(speaker.id);
           tierCasts.push({ caster: caster.label, skill: fact.skillName, tier: fact.tier, damageType: fact.damageType,
-            preparing: fact.phase === '准备', isItem: fact.isItem, ally: ally?.label, enemies: adverse.map(u => u.label), enemyRank: strongest });
+            preparing: fact.phase === '准备', isAttack: Boolean(fact.isAttack), isItem: fact.isItem, ally: ally?.label, enemies: adverse.map(u => u.label), enemyRank: strongest });
           continue;
         }
       }
@@ -90,15 +97,16 @@ export function collectBattleNarration({ units, playerId, events, reports, allyA
       if (fact.phase === '反应') {
         const kanpo = kanpoByReaction.get(reactionId), attacker = byId.get(kanpo?.casterId);
         const reacts = caster.side === 'hero' && byId.get(state.actorId)?.side === 'enemy' && enabled(caster) && first('reaction', caster);
-        if (reacts) add(text, [caster]);
-        if (kanpo && attacker) add(caster.label + ' 看破了 ' + attacker.label + ' 的术式',
-          [reacts ? caster : null, enabled(attacker) ? attacker : null]);
-      } else if (fact.isAttack && !fact.isItem && regular(caster) && first('attack', caster)) {
-        add(text, [caster]);
+        if (kanpo && attacker) {
+          add(sideOf(caster) + ' ' + caster.label + ' 用【' + fact.skillName + '】看破并化解了' + sideOf(attacker) + ' ' + attacker.label + ' 的攻势',
+            [reacts ? caster : null, enabled(attacker) ? attacker : null]);
+        } else if (reacts) {
+          add(sideOf(caster) + ' ' + caster.label + ' 触发反应技【' + fact.skillName + '】应对来袭', [caster]);
+        }
       }
     } else if (fact.kind === 'fatal-prevented') {
       const unit = byId.get(fact.targetId);
-      if (unit?.side === 'hero' && enabled(unit)) add(unit.label + ' 躲过致命伤', [unit]);
+      if (unit?.side === 'hero' && enabled(unit)) add(sideOf(unit) + ' ' + unit.label + ' 刚才从致命一击中撑住了', [unit]);
     }
     const v = fact.vitals, unit = byId.get(fact.targetId);
     if (v && unit?.side === 'enemy' && enabled(unit) && unit.hp > 0 && v.maxHp > 0 && v.hpAfter > 0
@@ -106,7 +114,7 @@ export function collectBattleNarration({ units, playerId, events, reports, allyA
       const warned = state.wounded ||= new Set();
       if (!warned.has(unit.id)) {
         warned.add(unit.id);
-        add(unit.label + ' 伤势恶化：' + injuryOf(v.hpAfter, v.maxHp), [unit]);
+        add('敌方 ' + unit.label + ' 伤势恶化至' + injuryOf(v.hpAfter, v.maxHp), [unit]);
       }
     }
   }

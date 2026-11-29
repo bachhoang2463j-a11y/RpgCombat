@@ -45,7 +45,7 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     try { await fn(); cases.push({ id, pass: true }); }
     catch (error) { cases.push({ id, pass: false, detail: error.stack || String(error) }); }
   }
-  await check('N-01 高阶多段输出定性事实和发言人，不返回写作任务', () => {
+  await check('N-01 高阶多段输出发言人且不重复粘贴施展战报', () => {
     const b = make(Battle, [unit('a', 'hero', { spd: 120 }), unit('e', 'enemy', { isWise: true, name: '同名' }),
       unit('f', 'enemy', { name: '同名' })], { a: point(2), e: point(6), f: point(8) });
     const hit = b.attack(strike, aim('e', 6));
@@ -54,7 +54,8 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     const r = read(b, narration);
     assert.equal(r.kind, 'auto');
     assert.deepEqual([...r.speakerIds].sort(), ['a', 'e']);
-    assert.ok(r.facts.length > 0);
+    assert.equal(r.tierCasts.length, 1);
+    assert.doesNotMatch(r.facts.join('\n'), /施展【带事实的三发】/);
     assert.equal(r.tasks, undefined);
     assert.equal(read(b, narration, { allyAutoSpeak: false, enemyAutoSpeak: false }), null);
   });
@@ -98,10 +99,19 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
       const dialogue = Dialogue({ host, config, runId: () => runId, present: (_, lines) => { said = lines[0]; }, thinking: () => {}, failure: assert.fail });
       await dialogue.send({ runId, units, speakers: units.filter(u => u.id === 'boss'), playerId: 'a', digest: b.getBattleDigest() }, request);
       const text = sent.map(row => row.content).join('\n');
-      assert.match(text, delay ? /索恩 正在对【生体流转】（高阶·法术）进行「开始蓄力\/凝聚力量」/ : /索恩 刚刚施展了【生体流转】（高阶·法术/);
-      assert.match(text, /最高阶位智慧敌方（伊塔库亚的眷族，判定为首领\/传奇）各说一句/);
-      assert.match(text, /审视[、/].*亢奋/);
+      assert.match(text, delay ? /我方 索恩 正在为【生体流转】（高阶·法术）凝聚蓄势/ : /我方 索恩 刚刚动用了【生体流转】（高阶·法术/);
+      assert.match(text, /伊塔库亚的眷族（敌方最高阶位 · 首领\/传奇）/);
+      assert.doesNotMatch(text, /审视|亢奋|小东西|绝不可|严禁|受此一击/);
       assert.doesNotMatch(text, /深潜者A|左翼|右翼|同处|附近|远处|冲刺|\(\d+,\d+\)/);
+      const orderMarkers = ['【全局扮演要求】', '【当前战场】', '【战况】', '【本次可发言角色】', '【本次发言任务】'];
+      let cursor = -1;
+      for (const m of orderMarkers) {
+        const idx = text.indexOf(m, cursor + 1);
+        assert.ok(idx > cursor, `缺少或乱序: ${m}`);
+        cursor = idx;
+      }
+      const taskSection = text.slice(text.indexOf('【本次发言任务】'));
+      assert.equal(taskSection.split('生体流转').length - 1, 1, '本次发言任务只描述一次，不重复粘贴战报');
       assert.equal(said.id, 'boss');
       if (delay) {
         const released = input.reports.filter(r => r.fact.kind === 'cast').map(r => ({ ...r, fact: { ...r.fact, phase: '释放' } }));
@@ -125,13 +135,13 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     assert.deepEqual(labeled[0].openingPosition, { col: 3, row: 5 });
     assert.equal(labeled[0].label, '单名');
   });
-  await check('N-03 倒下者和队友身份分离，原文可供后续摘要，重置隔离', () => {
+  await check('N-03 倒下者明确区分阵亡方与击杀方，原文可供后续摘要，重置隔离', () => {
     const b = make(Battle, [unit('e', 'enemy', { spd: 200 }), unit('p', 'hero', { hp: 1, name: '同名' }),
       unit('a', 'hero', { name: '同名' })], { e: point(2), p: point(6), a: point(7, 4) });
     assert.ok(b.attack(strike, aim('p', 6)).ok);
     const r = read(b, narration);
     assert.deepEqual([...r.speakerIds].sort(), ['a', 'p']);
-    assert.match(r.facts.join('\n'), /同名（1） 倒下/);
+    assert.match(r.facts.join('\n'), /我方 同名（1） 刚刚被 敌方 e 击倒/);
     const run = b.getRunId();
     assert.equal(b.appendBattleDialogue(run, [{ id: 'p', raw: '同名：「我还能听见。」' }]), true);
     assert.match(b.getBattleDigest(), /\[对话\] 同名（1）：「我还能听见。」/);
@@ -139,44 +149,114 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     assert.equal(b.appendBattleDialogue(run, ['旧局内容']), false);
     assert.doesNotMatch(b.getBattleDigest(), /旧局内容|我还能听见/);
   });
-  await check('N-04 实际治疗事实按目标实例且不重复旧友方行动话题', () => {
+  await check('N-13 敌方阵亡区分击杀方，非单体来源按死因兜底', () => {
+    const lethal = { name: '必杀击', type: '[伤害]', power: 200, guaranteedHit: true, range: { type: '单体', castRange: 9 } };
+    const b = make(Battle, [unit('a', 'hero', { name: '索恩', spd: 200 }), unit('e1', 'enemy', { name: '深潜者', isWise: true, hp: 1 }),
+      unit('e2', 'enemy', { name: '眷族', isWise: true, hp: 100 })], { a: point(2), e1: point(6), e2: point(8) });
+    const before = b.snapshot().events.length;
+    assert.ok(b.attack(lethal, aim('e1', 6)).ok);
+    const r = narration(dialogueInput(b, before, 0, { allyAutoSpeak: false }));
+    assert.deepEqual(Array.from(r.speakerIds), ['e2']);
+    assert.match(r.facts.join('\n'), /敌方 深潜者 刚刚被 我方 索恩 击杀/);
+    const synthetic = narration({
+      units: [unit('e2', 'enemy', { name: '眷族', isWise: true, hp: 100, ref: { maxHp: 100 } })].map(u => ({ ...u, label: u.name })),
+      playerId: 'p', allyAutoSpeak: false, enemyAutoSpeak: true,
+      events: [{ seq: 1, actionId: 'a1', type: 'unit-down', unitId: 'h1', cause: 'dot' }],
+      reports: [],
+    });
+    assert.equal(synthetic, null);
+    const dotHero = narration({
+      units: [{ id: 'h1', name: '弗兰克', label: '弗兰克', side: 'hero', hp: 0, maxHp: 100, status: 'down', isWise: false },
+        { id: 'h2', name: '玛德琳', label: '玛德琳', side: 'hero', hp: 100, maxHp: 100, status: 'active', isWise: false }],
+      playerId: 'p', allyAutoSpeak: true, enemyAutoSpeak: false,
+      events: [{ seq: 1, actionId: 'a1', type: 'unit-down', unitId: 'h1', cause: 'dot' }],
+      reports: [],
+    });
+    assert.match(dotHero.facts.join('\n'), /我方 弗兰克 刚才因持续毒燃伤势倒下/);
+  });
+  await check('N-04 实际治疗事实按目标实例且不重复战报模板', () => {
     const heal = { name: '回疗', type: '[回复]', power: 20, range: { type: '单体', castRange: 9 } };
     const b = make(Battle, [unit('a', 'hero', { spd: 120, skills: [heal] }), unit('t', 'hero', { hp: 50 }), unit('e', 'enemy')],
       { a: point(2), t: point(3), e: point(8) });
+    const before = b.snapshot().events.length;
     assert.ok(b.attack(heal, aim('t', 3)).ok);
-    const r = read(b, narration);
+    const r = narration(dialogueInput(b, before, 0));
     assert.ok(r);
-    assert.match(r.facts.join('\n'), /a 治疗 t/);
-    assert.doesNotMatch(r.facts.join('\n'), /施展/);
+    assert.match(r.facts.join('\n'), /我方 a 刚才治疗了 t/);
+    assert.doesNotMatch(r.facts.join('\n'), /施展|a 治疗 t/);
     assert.equal(r.tasks, undefined);
   });
-  await check('N-05 智慧敌方自然行动无开场台词且攻击能触发', () => {
+  await check('N-05 智慧敌方在回合开始说一句，普通攻击不额外触发', () => {
     const attack = { name: '智慧敌击', type: '[伤害]', power: 10, guaranteedHit: true, range: { type: '单体', castRange: 9 } };
     const b = make(Battle, [unit('e', 'enemy', { isWise: true, spd: 200, skills: [attack] }), unit('p', 'hero')], { e: point(2), p: point(6) });
     const state = { spoken: new Set() };
     const openingCount = b.snapshot().events.length;
     const opening = collectIncrement(narration, dialogueInput(b, 0), state);
-    assert.equal(opening, null);
+    assert.ok(opening);
+    assert.deepEqual([...opening.speakerIds], ['e']);
+    assert.match(opening.facts.join('\n'), /轮到敌方 e 行动（回合开始）/);
+    assert.equal(opening.tasks, undefined);
     const turn = b.beginEnemyTurn();
     let step = turn.next();
     while (!step.done && step.value?.type !== 'reaction') step = turn.next(null);
     if (!step.done) step = turn.next(null);
     assert.ok(step.done);
-    const r = collectIncrement(narration, dialogueInput(b, openingCount), state);
-    assert.ok(r);
-    assert.deepEqual([...r.speakerIds], ['e']);
-    assert.equal(r.tasks, undefined);
+    const afterAttack = collectIncrement(narration, dialogueInput(b, openingCount), state);
+    assert.equal(afterAttack, null);
   });
-  await check('N-08 首次普通攻击能触发，同动作增量重放不重复', () => {
-    const b = make(Battle, [unit('a', 'hero', { spd: 120 }), unit('e', 'enemy')], { a: point(2), e: point(6) });
+  await check('N-08 我方常规队友在自然回合开始说一句，普通攻击与再动不触发，高阶仍可触发', () => {
+    const b = make(Battle, [unit('a', 'hero', { spd: 120, skills: [strike] }), unit('e', 'enemy', { isWise: true })], { a: point(2), e: point(6) });
     const state = { spoken: new Set() };
-    const before = b.snapshot().events.length;
+    const startNarr = collectIncrement(narration, dialogueInput(b, 0), state);
+    assert.ok(startNarr);
+    assert.deepEqual([...startNarr.speakerIds], ['a']);
+    assert.match(startNarr.facts.join('\n'), /轮到我方 a 行动（回合开始）/);
+    assert.equal(collectIncrement(narration, dialogueInput(b, 0), state), null);
+    const beforeAtk = b.snapshot().events.length;
+    const beforeRep = b.dialogueFacts(0).length;
     assert.ok(b.attack({ name: '普通攻击', type: '[伤害]', guaranteedHit: true, range: { type: '单体', castRange: 9 } }, aim('e', 6)).ok);
-    const first = collectIncrement(narration, dialogueInput(b, before), state);
-    assert.ok(first);
-    assert.deepEqual([...first.speakerIds], ['a']);
-    assert.equal(first.facts.length, 1);
-    assert.equal(collectIncrement(narration, dialogueInput(b, before), state), null);
+    assert.equal(collectIncrement(narration, dialogueInput(b, beforeAtk, beforeRep), state), null);
+    const nonNatural = narration({
+      units: [{ id: 'a', name: '索恩', label: '索恩', side: 'hero', hp: 100, maxHp: 100, status: 'active' }],
+      playerId: 'p', allyAutoSpeak: true, enemyAutoSpeak: true,
+      events: [{ seq: 9, actionId: 'a1', type: 'main-point-received', unitId: 'a', natural: false }],
+      reports: [],
+    });
+    assert.equal(nonNatural, null);
+    b.battleState.combatState.clock.currentAction.resources.main = 1;
+    const beforeHigh = b.snapshot().events.length;
+    const beforeHighRep = b.dialogueFacts(0).length;
+    assert.ok(b.attack(strike, aim('e', 6)).ok);
+    const high = narration({ ...dialogueInput(b, beforeHigh, beforeHighRep), state });
+    assert.ok(high);
+    assert.deepEqual([...high.speakerIds].sort(), ['a', 'e']);
+    assert.equal(high.tierCasts.length, 1);
+    assert.equal(high.tierCasts[0].isAttack, true);
+    const silenced = narration({
+      units: [
+        { id: 'p', name: '埃利奥特', label: '埃利奥特', side: 'hero', hp: 100, maxHp: 100, status: 'active', isSummon: false },
+        { id: 's', name: '化尘者', label: '化尘者', side: 'hero', hp: 50, maxHp: 50, status: 'active', isSummon: true },
+      ],
+      playerId: 'p', allyAutoSpeak: true, enemyAutoSpeak: true,
+      events: [
+        { seq: 1, actionId: 'a1', type: 'main-point-received', unitId: 'p', natural: true },
+        { seq: 2, actionId: 'a2', type: 'main-point-received', unitId: 's', natural: true },
+      ],
+      reports: [],
+    });
+    assert.equal(silenced, null, '玩家首位与召唤物回合开始不触发自动发言');
+  });
+  await check('N-14 仅凭 unitStyles.tier（无中文 level）也能正确筛选最高阶智慧敌方', () => {
+    const b = make(Battle, [unit('a', 'hero', { name: '索恩', spd: 150 }), unit('boss', 'enemy', { name: '眷族', isWise: true }),
+      unit('f', 'enemy', { name: '深潜者', isWise: true })], { a: point(2), boss: point(6), f: point(8) });
+    const before = b.snapshot().events.length;
+    const beforeRep = b.dialogueFacts(0).length;
+    assert.ok(b.attack(strike, aim('boss', 6)).ok);
+    const input = dialogueInput(b, before, beforeRep, { allyAutoSpeak: false });
+    const units = input.units.map(u => ({ ...u, level: undefined, tier: u.id === 'boss' ? 'legend' : 'fodder' }));
+    const r = narration({ ...input, units });
+    assert.deepEqual(Array.from(r.speakerIds), ['boss']);
+    assert.equal(r.tierCasts[0].enemyRank, 2);
   });
   await check('N-09 我方敌回合反应技可发言且不消耗主动发言配额', () => {
     const reaction = { name: '反击', type: '[伤害]', isReaction: true, reactionTarget: '近战', guaranteedHit: true,
@@ -202,7 +282,7 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     assert.ok(response, 'playerId 不得禁止我方敌回合反应发言');
     assert.ok(response.facts.length);
   });
-  await check('N-10 实际给队友回血才抑制普通施展话题并生成治疗事实', () => {
+  await check('N-10 实际给队友回血才生成简洁治疗动向，不重复施展战报', () => {
     const heal = { name: '队友回复', type: '[回复]', power: 20, range: { type: '单体', castRange: 9 } };
     const b = make(Battle, [unit('a', 'hero', { spd: 120, hp: 75, skills: [heal] }), unit('t', 'hero', { hp: 50 }), unit('e', 'enemy')],
       { a: point(2), t: point(3), e: point(8) });
@@ -211,8 +291,8 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     const input = dialogueInput(b, before, 0);
     const r = narration(input);
     assert.ok(r);
-    assert.match(r.facts.join('\n'), /治疗/);
-    assert.doesNotMatch(r.facts.join('\n'), /施展/);
+    assert.match(r.facts.join('\n'), /我方 a 刚才治疗了 t/);
+    assert.doesNotMatch(r.facts.join('\n'), /施展|a 治疗 t/);
     assert.ok(b.snapshot().events.slice(before).some(ev => ev.type === 'effect-resolved' && ev.kind === 'heal' && ev.value > 0));
   });
   await check('N-06 character 存储优先，保留回合制键，只替换战棋配置', async () => {

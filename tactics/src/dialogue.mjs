@@ -1,5 +1,5 @@
 // 只编排台词；请求及其返回不参与战斗规则。
-import { createNarrativeNames, narrativeHealth } from './battle-narrative.mjs';
+import { createNarrativeNames, enemyRankOf, narrativeHealth } from './battle-narrative.mjs';
 import { narrativeStatusName } from './battle-digest.mjs';
 const COMBAT_OPEN = /<Combat_block>/i;
 const COMBAT_BLOCK = /<Combat_block>[\s\S]*?(?:<\/Combat_block>|$)/gi;
@@ -45,47 +45,162 @@ export function labelDialogueUnits(units) {
   return createNarrativeNames(units).roster;
 }
 
-// 回合制原版的高阶／传奇首秀触发词。
-function highTierTrigger({ caster, skill, tier, damageType = '近战', preparing, isItem, ally, enemies, enemyRank }) {
-  const rarity = isItem && !preparing ? `${tier}级罕见物品` : `${tier}·${damageType}`;
-  const tierName = ['杂兵/炮灰', '精英', '首领/传奇'][enemyRank];
-  const instruction = (preparing ? [
-    `严格定位：你是${tierName}，面对该${rarity}必须表现出恐慌、溃散、颤抖，绝不可从容审视/点评。`,
-    `严格定位：你是${tierName}，对该${rarity}感到忌惮但强行稳住阵脚、凝重审视，以术式对撞口吻回应，绝不可恐慌溃散也不可无畏俯视。`,
-    `严格定位：你是${tierName}（区域威胁/法则级），面对该${rarity}只是转为审视/亢奋/点评、语气无畏甚至欣赏，绝不可恐慌颤抖。`,
-  ] : [
-    `严格定位：你是${tierName}，面对该${rarity}必须表现出恐慌、溃散、颤抖、后退半步、语无伦次，绝不可装作精英或首领的从容/审视/点评、无畏俯视。`,
-    `严格定位：你是久经沙场的${tierName}，对该${rarity}感到忌惮、瞳孔骤缩但强行稳住阵脚、凝重审视，以术式/战技对撞口吻回应，绝不可恐慌溃散，也绝不可如首领般无畏俯视/点评。`,
-    `严格定位：你是${tierName}存在（区域威胁/法则级），面对该${rarity}也只是收起漫不经心、转为审视、亢奋、点评、战意，语气无畏甚至欣赏，绝不可恐慌、颤抖或溃散。`,
-  ])[enemyRank];
-  const enemyPart = `最高阶位智慧敌方（${enemies.join('、')}，判定为${tierName}）各说一句：${instruction}`;
-  const format = '\n格式：角色名：「台词」，每人单独一行。严禁添加任何其他内容。]';
-  if (preparing) {
-    const allyPart = ally ? `释放者 ${ally} 基于当前蓄力阶段说一句；` : '';
-    return `[系统指令：我方角色 ${caster} 正在对【${skill}】（${rarity}）进行「开始蓄力/凝聚力量」阶段。请让以下角色各说一句符合当前阶段的简短台词：${allyPart}${enemyPart} 均需体现「${rarity}」差异。` + format;
+const DEFAULT_SYSTEM_PROMPT = '按各角色身份与当下局势自然开口，每人说1~2句贴合处境的口语短话。';
+const TIER_LABELS = ['杂兵', '精英', '首领'];
+const TIER_FULL_LABELS = ['杂兵/炮灰', '精英', '首领/传奇'];
+const TIER_ANCHORS = [
+  '只顾眼前痛感与自身安危的被动应激反应，句式短促零碎；有神智者显露急躁、推诿、找退路或慌乱呼喝，低智或异类存在吐出感官碎词与本能嘶鸣。',
+  '重局部战术交换的冷静判断，紧盯掩体死角、喘气间隙、伤势代价与配合走位；人型老手直接报出对策与压迫点，非人异类流露掠食者式的冰冷观测。',
+  '极简、冷漠、抽离的绝对主场感，把眼前的拼死反抗当成既定损耗或环境杂音；人型高位者像在淡漠确认进度或下达清场指令，非人或神魔存在则只对温度、声响、血肉与消亡本身吐出极短的客观陈述。',
+];
+const REGULAR_ENEMY_EXAMPLES = [
+  '例：「后面那个也倒了？！往后缩、快让开——！」',
+  '例：「……伤口比预想深。换一侧兜住，压住它的空档。」',
+  '例：「……血流出去了。这具壳比料想的脆一点。」',
+];
+const HIGH_TIER_GUIDANCE = {
+  prep: [
+    '感受到这等压迫立刻惊慌失措，发出催促打断、慌乱呼救或本能畏缩的破碎短句。例：「……那是什么东西？！快打断它——！」',
+    '一眼识破这手蓄势的凶险，立刻发出规避、抢攻打断或变阵的紧绷指令。例：「这种蓄势吃不得——全部压过去打断！」',
+    '面对这等蓄势保持绝对抽离与冷漠，只用一两句极简陈述点出对方押上的代价或既定处置。例：「把全部力气都押在这一手上了——然后呢？」',
+  ],
+  attack: [
+    '正面撞上这等威势后立刻溃乱，喊出保命、逃窜或刺痛本能的短促反应。例：「拦不住了……散开、快退！」',
+    '正面承压后神色凝重但稳住阵脚，直白点出这一击的危险并紧跟下一步战术应对。例：「硬吃这一下太亏了——换方向绕，留心对面下一手。」',
+    '受此一击后保持淡漠平直与掌控感，只对伤损、代价或眼前结果做极简、平直的客观陈述。例：「……连骨头都在响。原来这具壳还能痛到这种程度。」',
+  ],
+  support: [
+    '见对面动用这等非常手段后心慌发毛，发出惊疑、催促或本能退缩的破碎短句。例：「……那又是什么鬼名堂？！快退开点！」',
+    '见对面动用这等手段后神色凝重，立刻看清局面变动并给出战术应对。例：「把压箱底的东西都亮出来了——盯紧它下一步动作。」',
+    '面对对面动用此等非常手段，保持淡漠平直与掌控感，只对对方付出的代价或场上异动做极简、平直的客观陈述。例：「拿这种代价换一次喘息——倒也算干脆。」',
+  ],
+};
+const HIGH_TIER_SAMPLES = {
+  prep: ['……那是什么东西？！快打断它——！', '这种蓄势吃不得——全部压过去打断！', '把全部力气都押在这一手上了——然后呢？'],
+  attack: ['拦不住了……散开、快退！', '硬吃这一下太亏了——换方向绕，留心对面下一手。', '……连骨头都在响。原来这具壳还能痛到这种程度。'],
+  support: ['……那又是什么鬼名堂？！快退开点！', '把压箱底的东西都亮出来了——盯紧它下一步动作。', '拿这种代价换一次喘息——倒也算干脆。'],
+};
+
+function enemyCueLines(enemiesByRank, withExample) {
+  return [0, 1, 2].filter(rank => enemiesByRank[rank].length).map(rank => {
+    const names = enemiesByRank[rank].join('、');
+    const tail = withExample ? ' ' + REGULAR_ENEMY_EXAMPLES[rank] : '';
+    return `- 敌方·${TIER_LABELS[rank]}（${names}）：${TIER_ANCHORS[rank]}${tail}`;
+  });
+}
+
+function highTierSummary({ caster, skill, tier, damageType = '近战', preparing, isAttack, isItem }) {
+  if (preparing) return `我方 ${caster} 正在为【${skill}】（${tier}·${damageType}）凝聚蓄势，场上异动已经显现。`;
+  const rarity = isItem ? `${tier}级罕见物品` : `${tier}·${damageType}`;
+  const rarityDesc = isItem
+    ? (tier === '传奇' ? '世间罕有的奇物重器，来历与威能均远超寻常器械' : '来头极大的稀有器物，远胜普通制式装备')
+    : (tier === '传奇' ? '世所罕见的压箱底秘术或神迹级别力量，在场众人一眼便能觉察其异常分量' : '足以拉开凡俗与精锐差距的高阶手段，一出手便改变局部威胁尺度');
+  const dmgDesc = { 法术: '异象显化、咒文律动或超常能量倾泻', 远程: '远程弹道、火器射击或高速投射压制' }[damageType] || '贴身短兵交锋、拳脚重击或近距扑杀';
+  const actionVerb = isItem ? '使用了' : isAttack ? '施展了' : '动用了';
+  return `我方 ${caster} 刚刚${actionVerb}【${skill}】（${rarity}${isItem ? '' : '，' + dmgDesc}）。${rarityDesc}。`;
+}
+
+function buildTaskSection(request, speakers) {
+  const uniqueNames = list => [...new Set(list)];
+  const allyNames = uniqueNames(speakers.filter(u => u.side === 'hero').map(u => u.label));
+  const enemiesByRank = [0, 1, 2].map(rank => uniqueNames(speakers.filter(u => u.side === 'enemy' && enemyRankOf(u) === rank).map(u => u.label)));
+  const formatHead = '输出格式参照（使用「本次可发言角色」中的完整名称，每人单独一行，直接输出台词本体）：';
+
+  if (request.kind === 'player') {
+    const cues = [
+      allyNames.length && `- 我方角色（${allyNames.join('、')}）：按各自人设口吻自然回应队友的话，贴合当下局势与伤势处境。`,
+      ...enemyCueLines(enemiesByRank, false),
+    ].filter(Boolean);
+    const sample = allyNames.length && enemiesByRank.some(list => list.length)
+      ? '角色甲：「听见了，你盯着左边那只就行。」\n角色乙：「……动静真大。」'
+      : allyNames.length ? '角色甲：「听见了，你盯着左边那只就行。」' : '角色乙：「……动静真大。」';
+    return [
+      `刚才发生的事：${request.speaker.label} 在战场上开口说道：「${request.text}」`,
+      '请让「本次可发言角色」结合当前战况与各自立场接话回应（每人1~2句）：\n' + cues.join('\n'),
+      formatHead + '\n' + sample,
+    ].join('\n\n');
   }
-  const rarityDesc = isItem ? (tier === '传奇' ? '神话级稀有物品，世间罕有，识货者寥寥无几' : '高稀有度物品，绝非凡品，来头极大')
-    : (tier === '传奇' ? '神话级技能，极少有人见过；若为魔法，可能是神明亲自赐予的神术' : '高稀有度技能，小人物与精英的分水岭；若为魔法，施法者即为高阶巫师');
-  const dmgDesc = { 法术: '法术/咒文/魔力涌动/神术赐福', 远程: '远程/枪火/弹道/狙击' }[damageType] || '近战/刀锋/体术/近身搏杀';
-  const allyPart = ally ? `释放者 ${ally} 基于刚才的行动说一句（体现${rarity}的${isItem ? '使用心境与底气' : '施术心境'}）；` : '';
-  return `[系统指令：我方角色 ${caster} 刚刚${isItem ? '使用了' : '施展了'}【${skill}】（${rarity}${isItem ? '' : '，' + dmgDesc}）。${rarityDesc}。请让以下角色各说一句符合身份的简短台词：${allyPart}${enemyPart} 均需体现「${rarity}」${isItem ? '的稀有度差异' : '的稀有度与伤害类型差异'}。` + format;
+
+  const facts = (request.facts || []).filter(Boolean);
+  const tierCasts = request.tierCasts || [];
+  if (tierCasts.length) {
+    const covered = new Set();
+    const eventLines = [...facts.map(f => '- ' + f), ...tierCasts.map(c => '- ' + highTierSummary(c))];
+    const cues = [], guidedModes = new Set();
+    for (const cast of tierCasts) {
+      if (cast.ally && !covered.has(cast.ally)) {
+        covered.add(cast.ally);
+        const desc = cast.preparing
+          ? '以自身口吻说一句蓄势待发时的简短台词，体现准备此类重手时的凝聚感、代价消耗或战场提醒'
+          : '以自身口吻说一句刚出手后的真实反应，体现动用此类压箱底手段或罕见器物时的底气、代价感或紧绷直觉';
+        cues.push(`- ${cast.ally}（释放者）：${desc}。`);
+      }
+      const mode = cast.preparing ? 'prep' : (cast.isAttack && !cast.isItem ? 'attack' : 'support');
+      const modeKey = `${mode}:${cast.enemyRank}`;
+      const freshEnemies = cast.enemies.filter(name => !covered.has(name));
+      freshEnemies.forEach(name => covered.add(name));
+      if (freshEnemies.length || !guidedModes.has(modeKey)) {
+        const group = freshEnemies.length ? freshEnemies : cast.enemies;
+        if (!guidedModes.has(modeKey)) {
+          guidedModes.add(modeKey);
+          cues.push(`- ${group.join('、')}（敌方最高阶位 · ${TIER_FULL_LABELS[cast.enemyRank]}）：${TIER_ANCHORS[cast.enemyRank]} ${HIGH_TIER_GUIDANCE[mode][cast.enemyRank]}`);
+        }
+      }
+    }
+    const extraAllies = allyNames.filter(name => !covered.has(name));
+    if (extraAllies.length) cues.push(`- 我方角色（${extraAllies.join('、')}）：按各自人设口吻基于此刻局势直接作出临场反应。`);
+    const extraEnemies = enemiesByRank.map(list => list.filter(name => !covered.has(name)));
+    cues.push(...enemyCueLines(extraEnemies, true));
+    const first = tierCasts[0];
+    const mode = first.preparing ? 'prep' : (first.isAttack && !first.isItem ? 'attack' : 'support');
+    const enemySample = `角色乙：「${HIGH_TIER_SAMPLES[mode][first.enemyRank]}」`;
+    const allySample = first.ally ? (first.preparing ? '角色甲：「护住前面，给我两息时间。」\n' : '角色甲：「底匣子清空了。换你补上去。」\n') : '';
+    return [
+      '刚才发生的事：\n' + eventLines.join('\n'),
+      '请让「本次可发言角色」各自说一句贴合当前处境的简短台词（每人1~2句）：\n' + cues.join('\n'),
+      formatHead + '\n' + allySample + enemySample,
+    ].join('\n\n');
+  }
+
+  const eventLines = facts.length ? facts.map(f => '- ' + f).join('\n') : '- 战局继续推进。';
+  const cues = [
+    allyNames.length && `- 我方角色（${allyNames.join('、')}）：按各自人设口吻自然开口（回合开启时自然表露当下的判断或状态，突发事件时直接作出临场反应）。`,
+    ...enemyCueLines(enemiesByRank, true),
+  ].filter(Boolean);
+  const firstEnemyRank = enemiesByRank.findIndex(l => l.length);
+  const enemySample = firstEnemyRank >= 0 ? `角色乙：「${REGULAR_ENEMY_EXAMPLES[firstEnemyRank].replace(/^例：「|」$/g, '')}」` : '';
+  const sample = allyNames.length && enemySample
+    ? '角色甲：「喘口气，我还能站住。」\n' + enemySample
+    : allyNames.length ? '角色甲：「喘口气，我还能站住。」' : (enemySample || '角色甲：「……」');
+  return [
+    '刚才发生的事：\n' + eventLines,
+    '请让「本次可发言角色」基于此刻局势与身份各自说一句贴合当下处境的台词（每人1~2句）：\n' + cues.join('\n'),
+    formatHead + '\n' + sample,
+  ].join('\n\n');
 }
 
 export function buildDialogueMessages(config, frame, request, context = []) {
   const { units, speakers } = frame;
   const field = units.map(u => {
     const buffs = [...new Set((u.buffs || []).map(narrativeStatusName).filter(Boolean))];
-    return [u.label, u.side === 'hero' ? '我方' : '敌方', narrativeHealth(u), u.shield > 0 ? '有护盾' : '', ...buffs].filter(Boolean).join(' · ');
+    const side = u.side === 'hero' ? '我方' : '敌方（' + TIER_LABELS[enemyRankOf(u)] + '）';
+    return [u.label, side, narrativeHealth(u), u.shield > 0 ? '有护盾' : '', ...buffs].filter(Boolean).join(' · ');
   });
   const personas = units.flatMap(unit => (config.characterPrompts || [])
-    .filter(p => p.prompt.trim() && ((p.id && p.id === unit.id) || (!p.id && (p.name === unit.name || p.name === unit.label || p.name === unit.name + '（' + unit.id + '）'))))
-    .map(p => unit.label + '：' + p.prompt));
-  const system = ['【当前战场】\n' + field.join('\n'), '【本次可发言角色】\n' + [...new Set(speakers.map(u => u.label))].join('、'),
-    config.systemPrompt?.trim() && '【全局扮演要求】\n' + config.systemPrompt,
-    personas.length && '【出战角色补充人设】\n' + personas.join('\n')].filter(Boolean).join('\n\n');
-  const last = request.kind === 'player' ? '【玩家发言】\n' + request.speaker.label + '：「' + request.text + '」'
-    : '【本次已发生的事件】\n' + [...request.facts, ...(request.tierCasts || []).map(highTierTrigger)].join('\n');
-  const messages = [{ role: 'system', content: system }, ...context, { role: 'user', content: '【战况】\n' + (frame.digest || '') + '\n\n' + last }];
+    .filter(p => p?.prompt?.trim() && ((p.id && p.id === unit.id) || (!p.id && (p.name === unit.name || p.name === unit.label || p.name === unit.name + '（' + unit.id + '）'))))
+    .map(p => unit.label + '：' + p.prompt.trim()));
+  const system = [
+    '【全局扮演要求】\n' + (config.systemPrompt?.trim() || DEFAULT_SYSTEM_PROMPT),
+    personas.length && '【出战角色补充人设】\n' + personas.join('\n'),
+  ].filter(Boolean).join('\n\n');
+  const speakerList = [...new Set(speakers.map(u => u.label))].join('、');
+  const user = [
+    '【当前战场】\n' + field.join('\n'),
+    '【战况】\n' + ((frame.digest || '').trim() || '刚进入交战。'),
+    '【本次可发言角色】\n' + speakerList,
+    '【本次发言任务】\n' + buildTaskSection(request, speakers),
+  ].join('\n\n');
+  const messages = [{ role: 'system', content: system }, ...context, { role: 'user', content: user }];
   if (config.endInjectionEnabled && config.endInjection?.trim()) messages.push({ role: 'user', content: config.endInjection });
   return messages;
 }

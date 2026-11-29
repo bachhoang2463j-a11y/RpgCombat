@@ -54,3 +54,6 @@ export function narrativeHealth(unit) {
   if (unit.status && unit.status !== 'active') return statusText[unit.status] || '已离场';
   return injuryOf(unit.hp, unit.maxHp);
 }
+
+const TIER_LEVEL = { '杂兵': 0, fodder: 0, '精英': 1, elite: 1, '首领': 2, legend: 2 };
+export const enemyRankOf = unit => TIER_LEVEL[unit?.level] ?? TIER_LEVEL[unit?.tier] ?? 0;

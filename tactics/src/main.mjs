@@ -535,13 +535,14 @@ export function createApp(rootEl, opts = {}) {
   const dialogueBubbles = createDialogueBubbles(rootEl, id => shell.cardOf(id) || sandbox.getUnitView().getEntitySpriteDom(id), { unitOf: id => unitById(id) });
   const dialogue = createBattleDialogue({ host: dialogueHost, config: dialogueSettings.config, runId: () => battle?.getRunId(),
     present: presentDialogue, thinking: dialogueBubbles.thinking, failure: text => shell.showLog(text, 'warn') });
-  let narrationRun = null, narrationEvent = 0, narrationLog = 0, narrationState;
+  let narrationRun = null, narrationEvent = 0, narrationLog = 0, narrationState, settingsLoaded = false, narrationDeferred = false;
+  const settingsReady = dialogueSettings.load().finally(() => { settingsLoaded = true; });
 
   function dialogueUnits(snap) {
     const names = new Map(battle.narrativeUnits().map(u => [u.id, u.narrativeLabel]));
     return labelDialogueUnits(snap.units.map(u => {
       const source = battle.ctx.units.find(entry => entry.id === u.id);
-      return { ...u, maxHp: source.ref.maxHp, isSummon: !!source.isSummon, level: source.level,
+      return { ...u, maxHp: source.ref.maxHp, isSummon: !!source.isSummon, level: source.level, tier: unitStyles[u.id]?.tier,
         isWise: !!(source.isWise || source.ref.isWise), narrativeLabel: names.get(u.id) };
     }));
   }
@@ -576,6 +577,13 @@ export function createApp(rootEl, opts = {}) {
       narrationRun = snap.runId; narrationEvent = narrationLog = 0;
       narrationState = { spoken: new Set(), actionId: snap.runId + ':action:' + snap.actionSerial, actorId: snap.currentId };
     }
+    if (!settingsLoaded) {
+      if (!narrationDeferred) {
+        narrationDeferred = true;
+        void settingsReady.then(() => { narrationDeferred = false; if (battle && battle.getRunId() === snap.runId) pumpBattleNarration(battle.snapshot()); });
+      }
+      return;
+    }
     if (battle.isAttackResolving() || (narrationEvent === snap.events.length && narrationLog === snap.log.length)) return;
     const events = snap.events.slice(narrationEvent), reports = battle.dialogueFacts(narrationLog);
     narrationEvent = snap.events.length; narrationLog = snap.log.length;
@@ -593,7 +601,7 @@ export function createApp(rootEl, opts = {}) {
   shell.dialogue = {
     async open() {
       shell.openPanel('💬 对话', '', 't-panel-dialogue');
-      await dialogueSettings.load();
+      await settingsReady;
       if (shell.els.overlay.style.display !== 'flex' || !shell.els.panelBox.classList.contains('t-panel-dialogue')) return;
       const names = battle ? dialogueUnits(battle.snapshot()).map(u => u.label) : [];
       dialogueSettings.mount(shell.els.panelBody, { names, close: shell.closePanel });
@@ -605,7 +613,6 @@ export function createApp(rootEl, opts = {}) {
       return true;
     },
   };
-  void dialogueSettings.load();
   let aim = null;            // 瞄准模式 { key, skill }；null = 自由模式（点地面移动、点敌人攻击）
   let aimHit = null;
   let boostOwner = null;
