@@ -96,7 +96,23 @@ export async function postBattleDialogue(fetch, config, messages, signal) {
   return { raw, usage: data.usage, finishReason: choice?.finish_reason };
 }
 
+export async function fetchDialogueModels(fetch, config, signal) {
+  const endpoint = config.apiUrl.replace(/\/+$/, '') + '/models';
+  const resp = await fetch(endpoint, { method: 'GET', headers: { Authorization: 'Bearer ' + config.apiKey }, signal });
+  if (!resp.ok) throw new Error('拉取模型失败（HTTP ' + resp.status + '）');
+  const { data } = await resp.json();
+  if (!Array.isArray(data)) throw new Error('API 未返回模型列表。');
+  return [...new Set(data.map(model => model?.id).filter(id => typeof id === 'string' && id.trim()))].sort();
+}
+
+export async function testDialogueConnection(fetch, config, signal) {
+  const { raw } = await postBattleDialogue(fetch, { ...config, maxTokens: 128 }, [{ role: 'user', content: '请只回复 OK。' }], signal);
+  if (!raw) throw new Error('模型已响应，但没有返回文本。');
+}
+
 export function createBattleDialogue({ host = globalThis, config, runId, present, thinking, failure }) {
+  let debug = false;
+  try { debug = host.localStorage?.getItem('rpg_llm_debug') === '1'; } catch { /* iframe 存储不可用 */ }
   let epoch = { queue: [], controller: null };
   const configured = settings => settings.apiUrl && settings.apiKey && settings.model;
   const current = (owner, frame) => owner === epoch && frame.runId === runId();
@@ -116,6 +132,7 @@ export function createBattleDialogue({ host = globalThis, config, runId, present
         }
         if (!current(owner, frame)) { done(null); continue; }
         const messages = buildDialogueMessages(settings, frame, request, context);
+        if (debug) host.console.log('[LLM Chat Debug] Final Messages List sent to LLM:\n', JSON.stringify(messages, null, 2));
         const result = await postBattleDialogue((...args) => host.fetch(...args), settings, messages, controller.signal);
         if (!current(owner, frame)) { done(null); continue; }
         thinking(null);

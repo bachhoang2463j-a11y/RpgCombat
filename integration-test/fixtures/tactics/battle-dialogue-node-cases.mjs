@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { buildDialogueMessages, createBattleDialogue, parseDialogueReply, postBattleDialogue, readDialogueContext } from '../../../tactics/src/dialogue.mjs';
+import { buildDialogueMessages, createBattleDialogue, fetchDialogueModels, parseDialogueReply, postBattleDialogue, readDialogueContext, testDialogueConnection } from '../../../tactics/src/dialogue.mjs';
 
 function result(cases, id, fn) {
   try { fn(); cases.push({ id, pass: true }); }
@@ -17,10 +17,11 @@ const request = { kind: 'auto', facts: ['已发生的行动'], tasks: ['旧格�
 const settings = extra => ({ apiUrl: 'https://unit.invalid/v1', apiKey: 'secret', model: 'dialogue-test', digestBattle: true,
   characterPrompts: [], sendContext: false, ...extra });
 
-export async function runBattleDialogueCases({ dialogue = { buildDialogueMessages, createBattleDialogue, parseDialogueReply, postBattleDialogue, readDialogueContext } } = {}) {
+export async function runBattleDialogueCases({ dialogue = { buildDialogueMessages, createBattleDialogue, fetchDialogueModels, parseDialogueReply,
+  postBattleDialogue, readDialogueContext, testDialogueConnection } } = {}) {
   const cases = [];
-  const { buildDialogueMessages: build, createBattleDialogue: create, parseDialogueReply: parse,
-    postBattleDialogue: post, readDialogueContext: read } = dialogue;
+  const { buildDialogueMessages: build, createBattleDialogue: create, parseDialogueReply: parse, fetchDialogueModels: models,
+    postBattleDialogue: post, readDialogueContext: read, testDialogueConnection: testConnection } = dialogue;
   result(cases, 'BDLG-01 仅发送定性快照与事实，用户设置原样传入且不注入写作要求', () => {
     const f = frame(1), config = settings({ systemPrompt: '用户自定义完整要求  保持原样', endInjectionEnabled: true, endInjection: '用户末尾设置原样',
       characterPrompts: [{ id: 'hero-1', name: '甲', prompt: '用户角色设定原样。' }] });
@@ -118,6 +119,49 @@ export async function runBattleDialogueCases({ dialogue = { buildDialogueMessage
     const got = await post(async () => ({ ok: true, json: async () => ({ choices: [{ message: { reasoning_content: '仅思考' } }] }) }),
       settings(), [], undefined);
     assert.equal(got.raw, undefined);
+  });
+  await asyncResult(cases, 'BDLG-11 模型拉取使用当前 URL 和鉴权、去重并保留 HTTP 错误', async () => {
+    const config = settings({ apiUrl: 'https://draft.invalid/v1///', apiKey: 'draft-key' });
+    const signal = new AbortController().signal;
+    const list = await models(async (url, init) => {
+      assert.equal(url, 'https://draft.invalid/v1/models');
+      assert.equal(init.method, 'GET'); assert.equal(init.headers.Authorization, 'Bearer draft-key'); assert.equal(init.signal, signal);
+      return { ok: true, json: async () => ({ data: [{ id: 'beta' }, { id: 'alpha' }, { id: 'beta' }, {}] }) };
+    }, config, signal);
+    assert.deepEqual(Array.from(list), ['alpha', 'beta']);
+    await assert.rejects(models(async () => ({ ok: false, status: 401 }), config), /HTTP 401/);
+    await assert.rejects(models(async () => ({ ok: true, json: async () => ({ error: {} }) }), config), /未返回模型列表/);
+  });
+  await asyncResult(cases, 'BDLG-12 连接测试只发送诊断消息，复用所选模型和关闭思考设置', async () => {
+    const config = settings({ model: 'deepseek-test', maxTokens: 4096, disableThinking: true, systemPrompt: '私有设定', endInjectionEnabled: true, endInjection: '末尾' });
+    let posts = 0;
+    await testConnection(async (url, init) => {
+      posts++;
+      assert.equal(url, 'https://unit.invalid/v1/chat/completions');
+      const body = JSON.parse(init.body);
+      assert.equal(body.model, 'deepseek-test'); assert.equal(body.max_tokens, 128);
+      assert.deepEqual(body.thinking, { type: 'disabled' });
+      assert.deepEqual(body.messages, [{ role: 'user', content: '请只回复 OK。' }]);
+      return { ok: true, json: async () => ({ choices: [{ message: { content: '模型正常' } }] }) };
+    }, config);
+    assert.equal(posts, 1); assert.equal(config.maxTokens, 4096);
+    await assert.rejects(testConnection(async () => ({ ok: true, json: async () => ({}) }), config), /没有返回文本/);
+    await assert.rejects(testConnection(async () => ({ ok: false, status: 404 }), config), /HTTP 404/);
+  });
+  await asyncResult(cases, 'BDLG-13 日志默认关闭，打开后完整记录正式请求 messages，不记录鉴权', async () => {
+    const logs = [], bodies = [];
+    const host = { console: { log: (...args) => logs.push(args) }, getChatMessages: async () => [{ role: 'user', content: '聊天原文' }],
+      fetch: async (_, init) => { bodies.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ content: '甲：好' }) }; } };
+    const config = () => settings({ apiKey: 'not-in-console', sendContext: true, systemPrompt: '完整设定', endInjectionEnabled: true, endInjection: '末尾注入' });
+    const createEngine = () => create({ host, config, runId: () => 12, present: () => {}, thinking: () => {}, failure: assert.fail });
+    await createEngine().send(frame(12), request);
+    assert.equal(logs.length, 0);
+    host.localStorage = { getItem: key => key === 'rpg_llm_debug' ? '1' : null };
+    await createEngine().send(frame(12), request);
+    assert.equal(logs.length, 1); assert.match(logs[0][0], /^\[LLM Chat Debug\]/);
+    assert.deepEqual(JSON.parse(logs[0][1]), bodies[1].messages);
+    assert.match(logs[0][1], /聊天原文/); assert.equal(JSON.parse(logs[0][1]).at(-1).content, '末尾注入');
+    assert.doesNotMatch(logs[0].join(' '), /not-in-console|Authorization/);
   });
   return cases;
 }

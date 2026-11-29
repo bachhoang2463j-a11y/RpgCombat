@@ -1,3 +1,5 @@
+import { fetchDialogueModels, testDialogueConnection } from './dialogue.mjs';
+
 export const DIALOGUE_SETTINGS_KEY = 'rpg_tactics_llm_settings';
 
 const DEFAULT_PRESET = Object.freeze({
@@ -159,9 +161,74 @@ export function createDialogueSettings({ host = globalThis, onChange = () => {} 
     addSetting(secApi, 'Base URL', 'apiUrl', 'text', false, 'https://api.openai.com/v1');
     addSetting(apiPair, 'API Key', 'apiKey', 'password', false, 'sk-...');
     addSetting(apiPair, '模型名称', 'model', 'text', false, 'gpt-4o');
+    const apiActions = make('div', null, secApi, 't-dlg-api-actions');
+    const pull = make('button', '拉取模型', apiActions, 't-dlg-btn-cancel'); pull.type = 'button';
+    const test = make('button', '测试连接', apiActions, 't-dlg-btn-cancel'); test.type = 'button';
+    const models = make('select', null, secApi, 't-dlg-models');
+    models.setAttribute('aria-label', '已拉取的模型');
+    models.hidden = true;
+    const status = make('div', '', secApi, 't-dlg-api-status'); status.setAttribute('role', 'status');
     const modelRow = make('div', null, secApi, 't-dlg-pair t-dlg-pair-center');
     addSetting(modelRow, '最大输出 tokens', 'maxTokens', 'number', false, '4096');
     addSetting(modelRow, '关闭思考', 'disableThinking', 'checkbox');
+
+    let apiRequest = null;
+    const showStatus = (text, failed = false) => {
+      status.textContent = text;
+      status.toggleAttribute('data-error', failed);
+    };
+    const resetApiRequest = (clearModels = false) => {
+      apiRequest?.abort(); apiRequest = null;
+      pull.disabled = test.disabled = false;
+      showStatus('');
+      if (clearModels) { models.replaceChildren(); models.hidden = true; }
+    };
+    const fetchApi = (...args) => doc.defaultView.fetch(...args);
+    const runApiAction = async pulling => {
+      collect();
+      const p = presetData();
+      if (!p.apiUrl || !p.apiKey) {
+        showStatus('请先填写 Base URL 和 API Key。', true);
+        return;
+      }
+      const controller = apiRequest = new AbortController();
+      pull.disabled = test.disabled = true;
+      showStatus(pulling ? '正在拉取模型…' : '正在测试连接…');
+      try {
+        if (pulling) {
+          const ids = await fetchDialogueModels(fetchApi, p, controller.signal);
+          if (apiRequest !== controller || !root.isConnected) return;
+          models.replaceChildren();
+          models.hidden = !ids.length;
+          if (ids.length) {
+            make('option', '选择已拉取的模型', models).value = '';
+            for (const id of ids) make('option', id, models).value = id;
+            models.value = ids.includes(p.model) ? p.model : '';
+          }
+          showStatus(ids.length ? '已拉取 ' + ids.length + ' 个模型。' : '接口未列出模型，可手动填写模型名称。');
+        } else {
+          await testDialogueConnection(fetchApi, p, controller.signal);
+          if (apiRequest === controller && root.isConnected) showStatus('连接测试成功，模型已返回文本。');
+        }
+      } catch (error) {
+        if (apiRequest === controller && root.isConnected) {
+          showStatus(error.name === 'TypeError' ? '请求失败，请检查地址、网络与 API 跨域设置。'
+            : error.name === 'SyntaxError' ? 'API 未返回有效的 JSON。' : error.message, true);
+        }
+      } finally {
+        if (apiRequest === controller) { apiRequest = null; pull.disabled = test.disabled = false; }
+      }
+    };
+    pull.addEventListener('click', () => runApiAction(true));
+    test.addEventListener('click', () => runApiAction(false));
+    models.addEventListener('change', () => {
+      if (!models.value) return;
+      controls.model.value = models.value;
+      resetApiRequest();
+    });
+    for (const key of ['apiUrl', 'apiKey']) controls[key].addEventListener('input', () => resetApiRequest(true));
+    controls.model.addEventListener('input', () => { models.value = ''; resetApiRequest(); });
+    controls.disableThinking.addEventListener('change', () => resetApiRequest());
 
     const secCtx = make('section', null, grid, 't-dlg-card');
     make('h4', '战况与上下文策略', secCtx);
@@ -205,7 +272,9 @@ export function createDialogueSettings({ host = globalThis, onChange = () => {} 
     root.appendChild(suggestions);
 
     function showPreset(index, saveCurrent = true) {
+      if (saveCurrent && index === active) return;
       if (saveCurrent) collect();
+      resetApiRequest(true);
       active = index; draft.activePreset = index;
       const p = presetData();
       Object.entries(controls).forEach(([key, el]) => {
@@ -225,9 +294,10 @@ export function createDialogueSettings({ host = globalThis, onChange = () => {} 
     const actions = make('div', null, footer, 't-dlg-actions');
     const cancel = make('button', '取消', actions, 't-dlg-btn-cancel'); cancel.type = 'button';
     const save = make('button', '保存配置', actions, 't-dlg-btn-save'); save.type = 'button';
-    const discard = () => { root.remove(); close(); };
+    const discard = () => { resetApiRequest(); root.remove(); close(); };
     cancel.addEventListener('click', discard);
     save.addEventListener('click', async () => {
+      resetApiRequest();
       collect(); draft.activePreset = active;
       draft.allyAutoSpeak = state.allyAutoSpeak; draft.enemyAutoSpeak = state.enemyAutoSpeak;
       save.disabled = true;
