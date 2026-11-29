@@ -1,4 +1,4 @@
-// 叙事称谓独立于地图标签；用出场站位辨认同类，不能辨认时只说种类。
+// 同名单位按出场顺序区分，不用站位作称谓。
 const marker = /^(.*[\p{Script=Han}](?:\s*[-·]?\s*))([A-ZＡ-Ｚ])$/u;
 const fallbackName = '一名战斗者';
 const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -15,22 +15,7 @@ export function createNarrativeNames(units) {
     groups.get(u.kind).push(u);
   }
   for (const group of groups.values()) {
-    if (group.length < 2) continue;
-    const xs = [...new Set(group.flatMap(u => u.openingPosition ? [u.openingPosition.col] : []))].sort((a, b) => a - b);
-    const ys = [...new Set(group.flatMap(u => u.openingPosition ? [u.openingPosition.row] : []))].sort((a, b) => a - b);
-    const flank = (values, value, low, high, middle) => values.length < 2 ? ''
-      : value === values[0] ? low : value === values.at(-1) ? high : middle;
-    const sides = new Set(group.map(u => u.side));
-    const proposed = group.map(u => {
-      const p = u.openingPosition;
-      const x = p && flank(xs, p.col, '左翼', '右翼', '中路');
-      const y = p && flank(ys, p.row, '北侧', '南侧', '中段');
-      const area = x && group.filter(v => v.openingPosition?.col !== undefined && flank(xs, v.openingPosition.col, '左翼', '右翼', '中路') === x).length === 1
-        ? x : [x, y].filter(Boolean).join('');
-      const side = sides.size > 1 ? (u.side === 'hero' ? '我方' : '敌方') : '';
-      return side + (area ? area + '的' : '') + u.kind;
-    });
-    group.forEach((u, i) => { if (proposed.indexOf(proposed[i]) === proposed.lastIndexOf(proposed[i])) u.label = proposed[i]; });
+    if (group.length > 1) group.forEach((u, i) => { u.label = u.kind + '（' + (i + 1) + '）'; });
   }
   for (const u of roster) if (u.narrativeLabel) u.label = u.narrativeLabel;
   const byId = new Map(roster.map(u => [u.id, u]));
@@ -68,14 +53,4 @@ export function woundOf(loss, maxHp) {
 export function narrativeHealth(unit) {
   if (unit.status && unit.status !== 'active') return statusText[unit.status] || '已离场';
   return injuryOf(unit.hp, unit.maxHp);
-}
-
-export function relativePosition(origin, position) {
-  if (!origin || !position) return '';
-  const x = position.col - origin.col, y = position.row - origin.row;
-  const distance = Math.hypot(x, y);
-  if (!distance) return '同处';
-  const direction = (Math.abs(y) >= Math.abs(x) / 2 ? (y < 0 ? '北' : '南') : '')
-    + (Math.abs(x) >= Math.abs(y) / 2 ? (x < 0 ? '西' : '东') : '');
-  return direction + '侧' + (distance <= Math.SQRT2 ? '近身' : distance <= 6 ? '附近' : '远处');
 }

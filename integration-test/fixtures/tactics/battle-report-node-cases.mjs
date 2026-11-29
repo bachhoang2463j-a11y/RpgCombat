@@ -171,7 +171,7 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
     assert.match(text(direct), /胜利：/);
   });
 
-  check('BR-10 普通走格不入记录，行动与跳跃照常结算', () => {
+  check('BR-10 走格、冲刺与跳跃照常结算但不写记录', () => {
     const b = make(Battle, [unit('h', 'hero'), unit('e', 'enemy')], { h: at(2), e: at(12) });
     const before = text(b);
     const move = b.move(3, 3);
@@ -181,8 +181,7 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
     assert.equal(text(b), before);
     assert.ok(b.jump(4, 3).ok);
     b.endAction();
-    assert.match(text(b), /跳跃 1\.00m.*\(3,3\)→\(4,3\)/);
-    assert.match(text(b), /【跳跃】消耗：辅助行动-1/);
+    assert.doesNotMatch(text(b), /跳跃|冲刺|移动|\(\d+,\d+\)/);
     assert.match(text(b), /t=.*h 行动结束/);
     assert.doesNotMatch(text(b), /=== 第\d+回合/);
   });
@@ -196,7 +195,7 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
     assert.ok(r.ok);
     assert.equal(r.collision.hpDmg, 7);
     assert.equal(r.collision.shieldDmg, 3);
-    assert.match(text(b), /推动.*\(3,3\)→\(4,3\).*碰撞-7 HP · 破盾3/);
+    assert.match(text(b), /推动.*碰撞-7 HP · 破盾3/);
     assert.match(text(b), /地形破坏.*碰撞/);
     assert.match(text(b), /【推动】消耗：辅助行动-1/);
   });
@@ -267,7 +266,8 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
     const blast = { ...strike, name: '破坏', power: 200, range: { type: '爆炸', castRange: 12, radius: 2 } };
     assert.ok(b.attack(blast, aim(b, 'e')).ok);
     assert.equal(b.ctx.scene.objects.length, 0);
-    assert.match(text(b), /地形破坏.*攻击.*\(4,3\)/);
+    assert.match(text(b), /地形破坏 · 攻击/);
+    assert.doesNotMatch(text(b), /\(4,3\)/);
     const buff = { name: '短增攻', type: '[增攻]', power: 10, turns: 1, cooldownTurns: 1, range: { type: '自身' } };
     const status = make(Battle, [unit('h', 'hero'), unit('e', 'enemy')]);
     assert.ok(status.attack(buff).ok);
@@ -302,7 +302,7 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
     assert.ok(r.ok);
     assert.equal(h.ref.hp, 1000);
     assert.equal(g.ref.mp, 38);
-    assert.match(text(b), /g 舍身保护 h.*\(4,3\)→\(3,3\).*h 让位/);
+    assert.match(text(b), /g 舍身保护 h/);
     const shield = { name: '免伤反应', type: '[免伤]', power: 100, cost: 1, isReaction: true, reactionTarget: 'all', range: { type: '自身' } };
     const protectedUnit = unit('h', 'hero', { skills: [shield] });
     const guarded = make(Battle, [protectedUnit, unit('e', 'enemy', { spd: 300 })]);
@@ -375,7 +375,7 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
     assert.match(text(bound), /施展材料：法粉（道具·使用1次，剩1）/);
   });
 
-  check('BR-22 背负步行照扣移动额度，放下记录真实位置', () => {
+  check('BR-22 背负步行照扣额度，放下只记救援动作', () => {
     const b = make(Battle, [unit('h', 'hero'), unit('c', 'hero', { hp: 0, maxHp: 100 }), unit('e', 'enemy')],
       { h: at(2), c: at(2, 4), e: at(12) });
     assert.ok(b.carry('c').ok);
@@ -386,7 +386,8 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
     assert.match(text(b), /【背起】消耗：主行动-1/);
     const dropped = b.drop();
     assert.ok(dropped.ok);
-    assert.match(text(b), /放下 c · 位置\(3,4\)/);
+    assert.match(text(b), /放下 c/);
+    assert.doesNotMatch(text(b), /位置|\(\d+,\d+\)/);
   });
 
   check('BR-23 虚拟轮次含同刻两次行动，关键筛选与原文互不影响', () => {

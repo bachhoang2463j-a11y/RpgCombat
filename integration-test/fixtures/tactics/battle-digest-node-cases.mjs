@@ -65,7 +65,7 @@ function runPureBehaviorCases(cases) {
     const input = { log: ['t=2.00 · 甲 行动', '甲 移动 1.00m · (2,3)→(3,3)', '乙 · 借机攻击截停 甲 的步行', '甲 已撤离'],
       refs: [{}, {}, {}, { fact: { kind: 'evacuated', targetId: 'a' } }],
       units: [{ id: 'a', name: '甲' }], terminal: { type: 'retreat', outcome: 'evacuated' } };
-    assert.equal(buildBattleDigest(input, { final: true }), '乙 截停 甲 的移动\n甲 已撤离\n【结局】撤离成功');
+    assert.equal(buildBattleDigest(input, { final: true }), '乙 以借机攻击截停 甲\n甲 已撤离\n【结局】撤离成功');
   });
 }
 
@@ -103,9 +103,7 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
     const attack = act(b, hitSkill, 'h');
     assert.ok(attack.ok, attack.reason);
     const regular = digest(b);
-    assert.match(regular, /h 行动结束/);
-    assert.match(regular, /h 跳跃/);
-    assert.doesNotMatch(regular, /h 移动|t=|虚拟时间/);
+    assert.doesNotMatch(regular, /行动|移动|跳跃|冲刺|t=|虚拟时间/);
     const final = digest(b, true);
     assert.doesNotMatch(final, /行动|移动|跳跃|冲刺/);
     assert.match(final, /e 施展【摘要直击】 → h\ne 命中 h/);
@@ -140,7 +138,7 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
     assert.ok(act(b, strike, 'e1').ok);
     const text = digest(b);
     assert.match(text, /同名定位/);
-    assert.match(text, /左翼的同名/);
+    assert.match(text, /同名（1）/);
   });
 
   result(cases, 'BD-15 同伴字母不从列表和模型旧对白回流，原文逐字保留', () => {
@@ -151,7 +149,7 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
     b.appendBattleDialogue(b.getRunId(), [{ id: 'e1', raw }]);
     for (const compact of [true, false]) {
       const text = b.getBattleDigest({ compact });
-      assert.match(text, /左翼的深潜者：「右翼的深潜者……血的气味不对。护住食尸鬼！/);
+      assert.match(text, /深潜者（1）：「深潜者（2）……血的气味不对。护住食尸鬼！/);
       assert.doesNotMatch(text, /深潜者[AB]|食尸鬼B|B……|\d+ HP|t=/);
     }
     assert.ok(b.snapshot().log.includes('[对话] ' + raw));
@@ -228,7 +226,7 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
     const second = make(Battle, [unit('h', 'hero'), unit('e', 'enemy')]);
     const text = digest(second);
     assert.doesNotMatch(text, /前局/);
-    assert.match(text, /h 行动/);
+    assert.equal(text, '');
     assert.doesNotMatch(text, /t=/);
   });
 

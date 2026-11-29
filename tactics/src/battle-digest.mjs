@@ -1,5 +1,5 @@
 // 从原始事实战报生成只读摘要。原文索引决定时序，事件和实例 ID 决定归属。
-import { createNarrativeNames, injuryOf, relativePosition, woundOf } from './battle-narrative.mjs';
+import { createNarrativeNames, injuryOf, woundOf } from './battle-narrative.mjs';
 
 const shieldTier = ratio => ratio <= 0 ? '破碎' : ratio < 0.25 ? '告急' : ratio < 0.4 ? '削薄' : ratio < 0.75 ? '有磨损' : '完好';
 const ending = { victory: '胜利', defeat: '失败', retreat: '撤离', ended: '战斗结束', destroyed: '已清场',
@@ -15,10 +15,10 @@ const signature = values => JSON.stringify([...new Set(values)].sort());
 const skill = name => name ? '【' + name + '】' : '';
 
 export function describeCast(fact, nameOf) {
-  const { casterId, phase, skillName, targetIds = [], tier, boostTier, aimKey } = fact;
+  const { casterId, phase, skillName, targetIds = [], tier, boostTier } = fact;
   const target = targetIds.map(nameOf).join('、');
   return nameOf(casterId) + ' ' + phase + skill(skillName) + (tier ? ' · ' + tier : '')
-    + (boostTier > 0 ? ' · 强化施放' : '') + (target ? ' → ' + target : aimKey ? ' · 指向场上' : '');
+    + (boostTier > 0 ? ' · 强化施放' : '') + (target ? ' → ' + target : '');
 }
 
 export function describeHealing(nameOf, casterId, targetId, healed, shielded) {
@@ -40,22 +40,16 @@ function describeEvent(event, nameOf) {
     case 'barrier-blocked': return ward + ' 为 ' + nameOf(event.targetId) + ' 拦截' + (event.blockedTag === 'fog' ? '浓雾' : '来袭效果');
     case 'status-removed': return nameOf(event.unitId) + ' 的' + skill(event.variant || statusNames[event.kind]) + (statusEnd[event.reason] || '结束');
     case 'guard-committed': return nameOf(event.guardianId) + ' 舍身保护 ' + nameOf(event.originalTargetId);
-    case 'unit-charged': return nameOf(event.unitId) + ' 冲锋';
     case 'obstacle-destroyed': return '地形遭' + ({ attack: '攻击', landing: '落地冲击', collision: '碰撞' }[event.cause] || '冲击') + '破坏';
     default: return '';
   }
 }
 
 // 尚未带边车的旧模板只提取已知语义；不以原文作为兜底。
-const actionBoundary = /^t=[\d.]+ · (.+?) (行动(?:结束)?)$/;
-const routineMovement = /^.+? (?:(?:免费)?跳跃 [\d.]+m|移动 [\d.]+m|冲刺，移动额度)/;
 const legacyRules = [
-  [actionBoundary, '$1 $2'],
-  [/^(.+?) (?:免费)?跳跃 [\d.]+m/, '$1 跳跃'], [/^(.+?) 移动 [\d.]+m/, '$1 移动'], [/^(.+?) 冲刺，/, '$1 冲刺'],
-  [/^(.+?) · (.+?) 闪现 [\d.]+m/, '$1 以【$2】闪现'], [/^(.+?) 对 (.+?) 施加【([^】]+)】 · 位移/, '$1 对 $2 施加【$3】'],
   [/^(.+?) (传令集火|背起|放下|扶起|召唤了|推动) (.+?)(?= · |$)/, '$1 $2 $3'],
-  [/^(.+?) 对 (.+?) 发动借机攻击$/, '$1 对 $2 发动借机攻击'], [/^(.+?) · 借机攻击截停 (.+?) 的步行$/, '$1 截停 $2 的移动'],
-  [/^(.+?) · 借机打断原移动$/, '$1 移动被打断'],
+  [/^(.+?) 对 (.+?) 发动借机攻击$/, '$1 对 $2 发动借机攻击'],
+  [/^(.+?) · 借机攻击截停 (.+?) 的步行$/, '$1 以借机攻击截停 $2'], [/^(.+?) 以借机攻击截停 (.+)$/, '$1 以借机攻击截停 $2'],
   [/^☠️ (.+?) 触发【(自爆[^】]*)】/, '$1 触发【$2】'], [/^(.+?) 闪避了自爆$/, '$1 闪避自爆'],
   [/^(.+?) 被【(自爆[^】]*)】(灼烧|毒素侵蚀)/, '$1 受【$2】波及：$3'],
   [/^(.+?) 自爆敏捷对抗：.+ · (自爆被阻止|未能阻止自爆)$/, '$1 · $2'],
@@ -89,8 +83,7 @@ function describeReport(text, fact, event, names) {
   const v = fact?.vitals;
   switch (fact?.kind) {
     case 'cast': return describeCast(fact, nameOf);
-    case 'action-start': return to + ' 行动';
-    case 'action-end': return to + ' 行动结束';
+    case 'action-start': case 'action-end': case 'move': return '';
     case 'materials': return [...text.matchAll(/(?:^施展材料：|、)([^（]+)（(道具|消耗品|弹药)·[^，]+，剩0(?:发|个)?）/g)]
       .map(([, name, type]) => skill(name) + (type === '道具' ? '本场用尽' : '耗尽')).join('；');
     case 'cost': return (fact.exhausted || []).map(({ name, limited }) => (from ? from + ' · ' : '') + skill(name) + (limited ? '本场用尽' : '耗尽')).join('；');
@@ -110,7 +103,6 @@ function describeReport(text, fact, event, names) {
     case 'regen': return to + ' 恢复伤势';
     case 'leech': return to + ' 以【吸血】恢复伤势';
     case 'dodge': return to + ' 闪避' + (from ? '了 ' + from + ' 的攻击' : '');
-    case 'move': return to + ' ' + fact.verb + (fact.from && fact.to ? ' · 转向' + relativePosition(fact.from, fact.to) : '');
     case 'hit': case 'counter-hit': case 'status-damage': case 'self-destruct-hit': case 'thorn': case 'displacement': {
       const loss = v ? v.hpBefore - v.hpAfter : 0;
       const shieldHit = (v?.shieldBefore || 0) > (v?.shieldAfter || 0);
@@ -120,8 +112,9 @@ function describeReport(text, fact, event, names) {
         : fact.kind === 'displacement' ? from + ' 对 ' + to + ' 施加' + skill(fact.tag) + (v ? ' · 发生碰撞' : '')
         : fact.kind === 'thorn' ? to + ' 受到【荆棘】反伤'
         : to + (/ · 中毒/.test(text) ? ' 毒伤发作' : ' 灼伤发作');
-      return [prefix, fact.backstab || / · 背袭/.test(text) ? '背袭' : '', fact.lowCover || / · 低墙掩护/.test(text) ? '低墙掩护' : '',
-        shieldHit ? (v.shieldAfter ? '护盾承伤' : '破盾') : '', loss > 0 ? '造成' + woundOf(loss, v.maxHp) : fact.kind === 'displacement' && !v ? '' : '未伤及本体'].filter(Boolean).join(' · ');
+      if (fact.kind === 'displacement' && !v) return '';
+      return [prefix,
+        shieldHit ? (v.shieldAfter ? '护盾承伤' : '破盾') : '', loss > 0 ? '造成' + woundOf(loss, v.maxHp) : '未伤及本体'].filter(Boolean).join(' · ');
     }
   }
   for (const [pattern, output] of legacyRules) {
@@ -238,8 +231,6 @@ export function buildBattleDigest({ log, refs = [], events = [], units = [], ter
     const event = events[ref?.eventIndex];
     const fact = ref?.fact;
     const raw = log[i];
-    if (final && (fact?.kind === 'action-start' || fact?.kind === 'action-end'
-      || (!fact && !event && (actionBoundary.test(raw) || routineMovement.test(raw))))) continue;
     const isDialogue = raw.startsWith('[对话]');
     const { at, actionId } = ref || {};
     const scope = ref?.reactionId || ref?.attackId || actionId;

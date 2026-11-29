@@ -152,7 +152,8 @@ export function phase3Groups({ createBattle, parseSkill }) {
         const result = b.runEnemyTurn();
         assert.equal(result.currentId, 'h');
         assert.equal(b.ctx.placementsById.e.col, 4);
-        assert.equal(result.log.filter(text => text.includes('冲刺，移动额度')).length, 1);
+        assert.ok(result.events.some(event => event.type === 'unit-moved' && event.unitId === 'e'));
+        assert.ok(!result.log.some(text => text.includes('冲刺，移动额度')));
         assert.equal(result.units.find(u => u.id === 'h').hp, 500);
       });
       test('在正常移动范围内有合法攻击就保留主行动出手', () => {

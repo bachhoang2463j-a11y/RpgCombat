@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createBattle } from '../../../tactics/src/battle.mjs';
-import { labelDialogueUnits } from '../../../tactics/src/dialogue.mjs';
+import { createBattleDialogue, labelDialogueUnits } from '../../../tactics/src/dialogue.mjs';
 import { collectBattleNarration } from '../../../tactics/src/battle-narration.mjs';
 import { createDialogueSettings, DIALOGUE_SETTINGS_KEY } from '../../../tactics/src/dialogue-settings.mjs';
 
@@ -39,7 +39,7 @@ function collectIncrement(narration, input, state) {
   return fresh.length ? { ...result, facts: fresh } : null;
 }
 
-export async function runBattleNarrationCases({ Battle = createBattle, narration = collectBattleNarration, Settings = createDialogueSettings } = {}) {
+export async function runBattleNarrationCases({ Battle = createBattle, narration = collectBattleNarration, Settings = createDialogueSettings, Dialogue = createBattleDialogue } = {}) {
   const cases = [];
   async function check(id, fn) {
     try { await fn(); cases.push({ id, pass: true }); }
@@ -75,6 +75,40 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     assert.equal(narration({ ...input, enemyAutoSpeak: false }), null);
     assert.ok(trace.every(entry => entry.decision === '敌方旁白不可用'));
   });
+  await check('N-12 生体流转首秀向最高阶智慧敌方发送原版完整反应指令', async () => {
+    const skill = { name: '生体流转', type: '[再动]', power: 1, isHighTier: true, damageType: '法术', range: { type: '自身' } };
+    for (const delay of [0, 1]) {
+      const b = make(Battle, [unit('a', 'hero', { name: '索恩', spd: 150 }), unit('boss', 'enemy', { name: '伊塔库亚的眷族', isWise: true }),
+        unit('f', 'enemy', { name: '深潜者A', isWise: true })], { a: point(2), boss: point(6), f: point(8) });
+      assert.ok(b.sprint().ok);
+      b.battleState.combatState.clock.currentAction.resources.main = 1;
+      const cast = b.attack({ ...skill, delay });
+      assert.ok(cast.ok, cast.reason);
+      if (delay) assert.ok(cast.preparing);
+      const input = dialogueInput(b, 0, 0, { allyAutoSpeak: false });
+      const units = Array.from(input.units, u => ({ ...u, level: u.id === 'boss' ? '首领' : '杂兵', position: point(3) }));
+      const state = { spoken: new Set() };
+      const request = narration({ ...input, units, state });
+      assert.deepEqual(Array.from(request.speakerIds), ['boss']);
+      let sent, said;
+      const host = { fetch: async (_, init) => { sent = JSON.parse(init.body).messages;
+        return { ok: true, json: async () => ({ content: '伊塔库亚的眷族：「你把自己的血肉变成了祭品？」' }) }; } };
+      const config = () => ({ apiUrl: 'https://unit.invalid/v1', apiKey: 'test', model: 'test' });
+      const runId = b.getRunId();
+      const dialogue = Dialogue({ host, config, runId: () => runId, present: (_, lines) => { said = lines[0]; }, thinking: () => {}, failure: assert.fail });
+      await dialogue.send({ runId, units, speakers: units.filter(u => u.id === 'boss'), playerId: 'a', digest: b.getBattleDigest() }, request);
+      const text = sent.map(row => row.content).join('\n');
+      assert.match(text, delay ? /索恩 正在对【生体流转】（高阶·法术）进行「开始蓄力\/凝聚力量」/ : /索恩 刚刚施展了【生体流转】（高阶·法术/);
+      assert.match(text, /最高阶位智慧敌方（伊塔库亚的眷族，判定为首领\/传奇）各说一句/);
+      assert.match(text, /审视[、/].*亢奋/);
+      assert.doesNotMatch(text, /深潜者A|左翼|右翼|同处|附近|远处|冲刺|\(\d+,\d+\)/);
+      assert.equal(said.id, 'boss');
+      if (delay) {
+        const released = input.reports.filter(r => r.fact.kind === 'cast').map(r => ({ ...r, fact: { ...r.fact, phase: '释放' } }));
+        assert.equal(narration({ ...input, units, events: [], reports: released, state }), null);
+      }
+    }
+  });
   await check('N-02 事实保持结构化 {fact,order,attackId}，不带 text，快照定性', () => {
     const b = make(Battle, [unit('a', 'hero', { spd: 120 }), unit('e', 'enemy', { isWise: true })], { a: point(2), e: point(6) });
     assert.ok(b.attack(strike, aim('e', 6)).ok);
@@ -97,10 +131,10 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     assert.ok(b.attack(strike, aim('p', 6)).ok);
     const r = read(b, narration);
     assert.deepEqual([...r.speakerIds].sort(), ['a', 'p']);
-    assert.match(r.facts.join('\n'), /同名 倒下/);
+    assert.match(r.facts.join('\n'), /同名（1） 倒下/);
     const run = b.getRunId();
     assert.equal(b.appendBattleDialogue(run, [{ id: 'p', raw: '同名：「我还能听见。」' }]), true);
-    assert.match(b.getBattleDigest(), /\[对话\] (?:左翼的)?同名：「我还能听见。」/);
+    assert.match(b.getBattleDigest(), /\[对话\] 同名（1）：「我还能听见。」/);
     b.reset();
     assert.equal(b.appendBattleDialogue(run, ['旧局内容']), false);
     assert.doesNotMatch(b.getBattleDigest(), /旧局内容|我还能听见/);

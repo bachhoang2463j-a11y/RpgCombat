@@ -3,15 +3,10 @@ import { ROUND_TIME } from './scheduler.mjs';
 
 const num = value => String(Math.round(value * 100) / 100);
 
-export function formatBattlePosition(position) {
-  return '(' + num(position.col ?? position.x) + ',' + num(position.row ?? position.y) + ')';
-}
-
-export function formatBattleAction(caster, skill, targets, { phase = '施展', aim = null } = {}) {
+export function formatBattleAction(caster, skill, targets, { phase = '施展' } = {}) {
   const tier = skill.isLegendary ? ' · 传奇' : skill.isHighTier ? ' · 高阶' : ' · 普通';
-  const target = targets.length ? targets.join('、') : aim ? '落点' + formatBattlePosition(aim) : '目标待定';
   const action = phase === '反应' ? '反应 · ' + skill.name : phase + '【' + skill.name + '】';
-  return caster.name + ' ' + action + tier + (skill.boostTier ? ' · Boost ' + skill.boostTier : '') + ' → ' + target;
+  return caster.name + ' ' + action + tier + (skill.boostTier ? ' · Boost ' + skill.boostTier : '') + (targets.length ? ' → ' + targets.join('、') : '');
 }
 
 export function formatBattleCosts(caster, skill, payment, costs = {}) {
@@ -39,7 +34,6 @@ export function formatBattleField(field, casterName, action, now) {
   const type = barrier ? '结界' : { fog: '浓雾领域', fire: '火焰领域', poison: '中毒领域' }[field.type];
   let text = casterName + ' 的' + type + '【' + field.skillName + '】' + action;
   if (action === '创建') {
-    text += ' · 中心' + formatBattlePosition(field.center) + ' · 半径' + num(field.radius) + 'm';
     if (barrier) text += ' · 完整度' + field.integrity + '/' + field.maxIntegrity + ' · 护甲' + field.armor;
     else text += ' · 强度' + field.strength;
     text += field.endAt == null ? ' · 永久' : ' · 持续' + num((field.endAt - now) / ROUND_TIME) + '回';
@@ -84,13 +78,9 @@ export function formatBattleEvent(event, nameOf) {
     case 'status-removed':
       return formatBattleStatusEnd(nameOf(event.unitId), { type: event.kind, variant: event.variant, value: event.value }, event.reason);
     case 'guard-committed':
-      return nameOf(event.guardianId) + ' 舍身保护 ' + nameOf(event.originalTargetId) + ' · ' + formatBattlePosition(event.from) + '→' + formatBattlePosition(event.to)
-        + (event.targetShift ? ' · ' + nameOf(event.targetShift.unitId) + ' 让位 ' + formatBattlePosition(event.targetShift.from) + '→' + formatBattlePosition(event.targetShift.to) : '');
-    case 'unit-charged':
-      return nameOf(event.unitId) + ' 冲锋 · 净位移 ' + num(event.distance) + 'm · ' + formatBattlePosition(event.from) + '→' + formatBattlePosition(event.to);
+      return nameOf(event.guardianId) + ' 舍身保护 ' + nameOf(event.originalTargetId);
     case 'obstacle-destroyed':
-      return '地形破坏 · ' + { attack: '攻击', landing: '落地', collision: '碰撞' }[event.cause] + ' · ' + event.cells.length + '格 · '
-        + event.cells.map(cell => formatBattlePosition(cell)).join('、');
+      return '地形破坏 · ' + { attack: '攻击', landing: '落地冲击', collision: '碰撞' }[event.cause];
     default:
       return null;
   }

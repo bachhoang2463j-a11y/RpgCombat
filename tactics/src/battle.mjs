@@ -27,7 +27,7 @@ import { applyBoostSkill, boostAffordable, nextBoostTier } from './boost.mjs';
 import { buildBattleDigest } from './battle-digest.mjs';
 import { createNarrativeNames } from './battle-narrative.mjs';
 import { normalizeBattleSettings } from './battle-settings.mjs';
-import { formatBattleAction, formatBattleCosts, formatBattlePosition, formatBattleEvent, formatBattlePreparation } from './battle-report.mjs';
+import { formatBattleAction, formatBattleCosts, formatBattleEvent, formatBattlePreparation } from './battle-report.mjs';
 
 export const BASIC_ATTACK = {
   name: '普通攻击', type: '[伤害]', fxTag: '刀砍', power: 0, hit: 100, cost: 0,
@@ -203,12 +203,11 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   function reportCast(caster, skill, targetIds, phase, aim, barrierId, isAttack = false) {
     const tier = skill.isLegendary ? '传奇' : skill.isHighTier ? '高阶' : null;
     const aimKey = barrierId || (!targetIds.length && aim ? JSON.stringify([aim.x ?? aim.col, aim.y ?? aim.row]) : null);
-    addLog(formatBattleAction(caster, skill, targetIds.map(id => byId.get(id).name), { phase, aim }),
+    addLog(formatBattleAction(caster, skill, targetIds.map(id => byId.get(id).name), { phase }),
       { kind: 'cast', casterId: caster.id, skillKey: skillKey(skill), skillName: skill.name, phase, targetIds, aimKey, tier,
-        boostTier: skill.boostTier || 0, isAttack, isItem: Boolean(skill.isItem) });
+        boostTier: skill.boostTier || 0, isAttack, isItem: Boolean(skill.isItem), damageType: skill.damageType || '近战' });
   }
-  const narrativeSource = () => units.map(u => ({ id: u.id, name: u.name, side: u.side,
-    openingPosition: opening.positions[u.id] || u.narrativeArrival }));
+  const narrativeSource = () => units.map(u => ({ id: u.id, name: u.name, side: u.side }));
   const openingLabels = new Map(createNarrativeNames(narrativeSource()).roster.map(u => [u.id, u.label]));
   const narrativeUnits = () => narrativeSource().map(u => ({ ...u, narrativeLabel: openingLabels.get(u.id) }));
   function reportEntries(from = 0, to = reportRefs.length) {
@@ -960,7 +959,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     resources.moveRemaining = resources.sprintRemaining = 0;
     resources.stationaryUsed = true;
     investDelay(prep, 1);
-    addLog(u.name + ' · 【驻足咏唱】消耗 ' + spent.toFixed(1) + 'm 移动 · 蓄力−1');
+    addLog(u.name + ' · 【驻足咏唱】蓄力−1');
     emit('preparation-invested', { unitId: u.id, preparationId: prep.id, source: 'stationary', movement: spent, remaining: prep.remaining });
     return spent;
   }
@@ -1226,7 +1225,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
           if (moveRun !== runId) return { ok: false, reason: '战斗已取消' };
           if (stopsMove && result.hits.some(hit => hit.targetId === u.id && hit.hit)) {
             r.moveRemaining = r.sprintRemaining = 0;
-            addLog(attacker.name + ' · 借机攻击截停 ' + u.name + ' 的步行');
+            addLog(attacker.name + ' 以借机攻击截停 ' + u.name);
             emit('movement-stopped', { unitId: u.id, attackerId: id, reason: 'opportunity' });
           }
           opportunities.push(result);
@@ -1252,7 +1251,6 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
     const stopped = path.length < cell.path.length;
     const displayMove = closeLeg();
-    if (stopped && opportunities.length) addLog(u.name + ' · 借机打断原移动');
     return { ok: true, stopped, stoppedOnDiscovery: false, discoveredIds: [], displayMove, opportunities,
       events: opportunities.flatMap(result => result.events),
       cell: { ...path.at(-1), cost: travel, budgetCost: travel * multiplier, path }, from, unitId: u.id,
@@ -1272,8 +1270,6 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     resources.moveRemaining += moveDistanceOf(actor());
     resources.moveMultiplier = 1;
     resources.sprintRemaining = (resources.sprintRemaining || 0) + moveDistanceOf(actor());
-    addLog(actor().name + ' 冲刺，移动额度 +' + moveDistanceOf(actor()) + 'm');
-    addLog(formatBattleCosts(actor(), { name: '冲刺' }, payment));
     return { ok: true, moveRemaining: resources.moveRemaining, sprintRemaining: resources.sprintRemaining };
   }
   function previewJump(col, row) {
@@ -1298,8 +1294,6 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     r.jumpsRemaining--;
     r.freeJumpAvailable = elite && r.jumpsRemaining === 1;
     emit('unit-jumped', { unitId: u.id, from, to: { col, row }, distance: q.distance, free });
-    addLog(u.name + (free ? ' 免费跳跃 ' : ' 跳跃 ') + q.distance.toFixed(2) + 'm · ' + formatBattlePosition(from) + '→' + formatBattlePosition({ col, row }));
-    addLog(formatBattleCosts(u, { name: '跳跃' }, payment));
     const berserker = passiveOf(u)?.landingPush;
     let breaks = [];
     if (elite) {
@@ -1443,7 +1437,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     releasePassenger(targetId);
     Object.assign(placementsById[targetId], place);
     if (target.ref.hp > 0) wakeAlly(target);
-    addLog(u.name + ' 放下 ' + target.name + ' · 位置' + formatBattlePosition(place));
+    addLog(u.name + ' 放下 ' + target.name);
     return { ok: true, carrierId: u.id, targetId, placement: place };
   }
   function settleFallenCarriers() {
@@ -1676,7 +1670,6 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   function commitTeleport(unit, teleport, skill, reaction = false) {
     Object.assign(placementsById[unit.id], teleport.to);
     emit('unit-teleported', { unitId: unit.id, skillName: skill.name, reaction, ...teleport });
-    addLog(unit.name + ' · ' + skill.name + ' 闪现 ' + teleport.distance.toFixed(1) + 'm · ' + formatBattlePosition(teleport.from) + '→' + formatBattlePosition(teleport.to));
     return teleport;
   }
 
@@ -2141,7 +2134,6 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         const selected = query.summonPlacements?.[created.length] || query.summonPlacement || query.summon?.anchor || { col: Math.floor(query.aim.x), row: Math.floor(query.aim.y) };
         placementsById[id] = { ...selected, facing: placementsById[caster.id].facing };
         dispatchBattleClock({ type: 'registerUnit', unit: { id, side: unit.side, name: unit.name, baseSpd: unit.ref.spd } });
-        unit.narrativeArrival = { ...placementsById[id] };
         openingLabels.set(id, createNarrativeNames(narrativeUnits()).nameOf(id));
         emit('unit-summoned', { unitId: id, casterId: caster.id, placement: { ...placementsById[id] } });
         addLog(caster.name + ' 召唤了 ' + unit.name);
@@ -2241,8 +2233,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       collision.hpAfter = target.ref.hp;
       collision.shieldAfter = target.ref.shield;
     }
-    addLog(caster.name + ' 对 ' + target.name + ' 施加【' + rule.type + '】 · 位移 ' + traced.distance.toFixed(2) + 'm · ' + formatBattlePosition(from) + '→' + formatBattlePosition(p)
-      + (collision ? ' · 碰撞-' + Math.min(collision.hpBefore, collision.hpDmg) + ' HP · 破盾' + Math.min(collision.shieldBefore, collision.shieldDmg) : ''),
+    if (collision) addLog(caster.name + ' 对 ' + target.name + ' 施加【' + rule.type + '】 · 碰撞-'
+      + Math.min(collision.hpBefore, collision.hpDmg) + ' HP · 破盾' + Math.min(collision.shieldBefore, collision.shieldDmg),
       { kind: 'displacement', casterId: caster.id, targetId: target.id, tag: rule.type, vitals: collision });
     const move = emit('unit-displaced', { attackId: currentAttackId(), casterId: caster.id, unitId: target.id, mode: rule.type,
       from, to: { col: p.col, row: p.row }, requestedDistance: distance, distance: traced.distance, path: traced.path,
@@ -2940,7 +2932,6 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const targetTpBefore = target.ref.tp || 0;
     target.ref.tp = Math.min(target.ref.maxTp || 100, targetTpBefore + 10);
     addLog(caster.name + ' · ' + skill.name + ' → ' + target.name + ' -' + dealt + ' HP' + (shieldDmg ? '（破盾' + shieldDmg + '）' : '')
-      + (tactics.backstab ? ' · 背袭' : tactics.lowCover ? ' · 低墙掩护' : '')
       + ' · HP ' + hpBefore + '/' + maxHp + '→' + target.ref.hp + '/' + maxHp + ' · 护盾 ' + shieldBefore + '→' + shieldAfter
       + ' · TP ' + targetTpBefore + '→' + target.ref.tp + (totalShots > 1 ? ' · 第' + shotIndex + '段' : '')
       + (raw0 !== raw ? ' · 抗性减伤' + (raw0 - raw) : ''),

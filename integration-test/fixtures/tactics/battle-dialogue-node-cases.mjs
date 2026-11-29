@@ -32,7 +32,8 @@ export async function runBattleDialogueCases({ dialogue = { buildDialogueMessage
     assert.doesNotMatch(content, /不可发送的原始战况行|不应传给消息构造器的原文/);
     assert.doesNotMatch(content, /SYSTEM_START|SYSTEM_END|台词任务|写作要求|HP 8\/10|\(2,3\)/);
     assert.match(content, /当前战场/);
-    assert.match(content, /甲 · 我方 · 擦伤 · 同处/);
+    assert.match(content, /甲 · 我方 · 擦伤\n/);
+    assert.doesNotMatch(content, /同处|北侧|近身|远处/);
     assert.match(content, /本次可发言角色/);
     assert.match(content, /甲完成行动/);
     assert.match(content, /既有上下文/);

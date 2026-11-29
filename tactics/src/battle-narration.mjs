@@ -11,7 +11,7 @@ export function collectBattleNarration({ units, playerId, events, reports, allyA
   const wise = alive.filter(u => u.side === 'enemy' && u.isWise);
   const strongest = Math.max(0, ...wise.map(u => tierRank[u.level] || 0));
   const adverse = enemyAutoSpeak ? wise.filter(u => (tierRank[u.level] || 0) === strongest) : [];
-  const speakerIds = new Set(), facts = new Set();
+  const speakerIds = new Set(), facts = new Set(), tierCasts = [];
   const nameOf = id => byId.get(id)?.label || '一名战斗者';
   const enabled = u => u && (u.side === 'hero' ? allyAutoSpeak && !u.isSummon : enemyAutoSpeak && u.isWise);
   const regular = u => enabled(u) && u.hp > 0 && (u.side !== 'hero' || u.id !== playerId);
@@ -67,30 +67,34 @@ export function collectBattleNarration({ units, playerId, events, reports, allyA
       if (!caster) continue;
       if (caster.side === 'hero' && fact.phase !== '反应' && trace) {
         const key = JSON.stringify([caster.id, fact.skillKey]);
-        const decision = !fact.tier ? '技能没有高阶／传奇标签' : fact.phase === '准备' ? '仅准备，尚未释放'
+        const decision = !fact.tier ? '技能没有高阶／传奇标签'
           : !enemyAutoSpeak ? '敌方旁白不可用' : !adverse.length ? '无存活智慧敌人'
             : state.highlighted?.has(key) ? '本场同一术式已触发' : '选中发言者';
         trace({ event: '我方施术', caster: caster.label, skill: fact.skillName, tier: fact.tier, phase: fact.phase,
           decision, candidates: adverse.map(u => u.label) });
       }
-      if (fact.phase === '准备') continue;
       const text = describeCast(fact, nameOf);
+      if (fact.tier && fact.phase !== '反应' && caster.side === 'hero' && adverse.length) {
+        const highlighted = state.highlighted ||= new Set();
+        const key = JSON.stringify([caster.id, fact.skillKey]);
+        if (!highlighted.has(key)) {
+          highlighted.add(key);
+          const ally = regular(caster) && (fact.phase === '准备' || !fact.isAttack || fact.isItem || first('attack', caster)) ? caster : null;
+          add(text, [ally, ...adverse]);
+          tierCasts.push({ caster: caster.label, skill: fact.skillName, tier: fact.tier, damageType: fact.damageType,
+            preparing: fact.phase === '准备', isItem: fact.isItem, ally: ally?.label, enemies: adverse.map(u => u.label), enemyRank: strongest });
+          continue;
+        }
+      }
+      if (fact.phase === '准备') continue;
       if (fact.phase === '反应') {
         const kanpo = kanpoByReaction.get(reactionId), attacker = byId.get(kanpo?.casterId);
         const reacts = caster.side === 'hero' && byId.get(state.actorId)?.side === 'enemy' && enabled(caster) && first('reaction', caster);
         if (reacts) add(text, [caster]);
         if (kanpo && attacker) add(caster.label + ' 看破了 ' + attacker.label + ' 的术式',
           [reacts ? caster : null, enabled(attacker) ? attacker : null]);
-      } else {
-        if (fact.isAttack && !fact.isItem && regular(caster) && first('attack', caster)) add(text, [caster]);
-        if (fact.tier && caster.side === 'hero' && adverse.length) {
-          const highlighted = state.highlighted ||= new Set();
-          const key = JSON.stringify([caster.id, fact.skillKey]);
-          if (!highlighted.has(key)) {
-            highlighted.add(key);
-            add(text, adverse);
-          }
-        }
+      } else if (fact.isAttack && !fact.isItem && regular(caster) && first('attack', caster)) {
+        add(text, [caster]);
       }
     } else if (fact.kind === 'fatal-prevented') {
       const unit = byId.get(fact.targetId);
@@ -106,5 +110,5 @@ export function collectBattleNarration({ units, playerId, events, reports, allyA
       }
     }
   }
-  return speakerIds.size ? { kind: 'auto', speakerIds: [...speakerIds], facts: [...facts] } : null;
+  return speakerIds.size ? { kind: 'auto', speakerIds: [...speakerIds], facts: [...facts], ...(tierCasts.length ? { tierCasts } : {}) } : null;
 }

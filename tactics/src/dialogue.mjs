@@ -1,5 +1,5 @@
 // 只编排台词；请求及其返回不参与战斗规则。
-import { createNarrativeNames, narrativeHealth, relativePosition } from './battle-narrative.mjs';
+import { createNarrativeNames, narrativeHealth } from './battle-narrative.mjs';
 import { narrativeStatusName } from './battle-digest.mjs';
 const COMBAT_OPEN = /<Combat_block>/i;
 const COMBAT_BLOCK = /<Combat_block>[\s\S]*?(?:<\/Combat_block>|$)/gi;
@@ -45,13 +45,37 @@ export function labelDialogueUnits(units) {
   return createNarrativeNames(units).roster;
 }
 
+// 回合制原版的高阶／传奇首秀触发词。
+function highTierTrigger({ caster, skill, tier, damageType = '近战', preparing, isItem, ally, enemies, enemyRank }) {
+  const rarity = isItem && !preparing ? `${tier}级罕见物品` : `${tier}·${damageType}`;
+  const tierName = ['杂兵/炮灰', '精英', '首领/传奇'][enemyRank];
+  const instruction = (preparing ? [
+    `严格定位：你是${tierName}，面对该${rarity}必须表现出恐慌、溃散、颤抖，绝不可从容审视/点评。`,
+    `严格定位：你是${tierName}，对该${rarity}感到忌惮但强行稳住阵脚、凝重审视，以术式对撞口吻回应，绝不可恐慌溃散也不可无畏俯视。`,
+    `严格定位：你是${tierName}（区域威胁/法则级），面对该${rarity}只是转为审视/亢奋/点评、语气无畏甚至欣赏，绝不可恐慌颤抖。`,
+  ] : [
+    `严格定位：你是${tierName}，面对该${rarity}必须表现出恐慌、溃散、颤抖、后退半步、语无伦次，绝不可装作精英或首领的从容/审视/点评、无畏俯视。`,
+    `严格定位：你是久经沙场的${tierName}，对该${rarity}感到忌惮、瞳孔骤缩但强行稳住阵脚、凝重审视，以术式/战技对撞口吻回应，绝不可恐慌溃散，也绝不可如首领般无畏俯视/点评。`,
+    `严格定位：你是${tierName}存在（区域威胁/法则级），面对该${rarity}也只是收起漫不经心、转为审视、亢奋、点评、战意，语气无畏甚至欣赏，绝不可恐慌、颤抖或溃散。`,
+  ])[enemyRank];
+  const enemyPart = `最高阶位智慧敌方（${enemies.join('、')}，判定为${tierName}）各说一句：${instruction}`;
+  const format = '\n格式：角色名：「台词」，每人单独一行。严禁添加任何其他内容。]';
+  if (preparing) {
+    const allyPart = ally ? `释放者 ${ally} 基于当前蓄力阶段说一句；` : '';
+    return `[系统指令：我方角色 ${caster} 正在对【${skill}】（${rarity}）进行「开始蓄力/凝聚力量」阶段。请让以下角色各说一句符合当前阶段的简短台词：${allyPart}${enemyPart} 均需体现「${rarity}」差异。` + format;
+  }
+  const rarityDesc = isItem ? (tier === '传奇' ? '神话级稀有物品，世间罕有，识货者寥寥无几' : '高稀有度物品，绝非凡品，来头极大')
+    : (tier === '传奇' ? '神话级技能，极少有人见过；若为魔法，可能是神明亲自赐予的神术' : '高稀有度技能，小人物与精英的分水岭；若为魔法，施法者即为高阶巫师');
+  const dmgDesc = { 法术: '法术/咒文/魔力涌动/神术赐福', 远程: '远程/枪火/弹道/狙击' }[damageType] || '近战/刀锋/体术/近身搏杀';
+  const allyPart = ally ? `释放者 ${ally} 基于刚才的行动说一句（体现${rarity}的${isItem ? '使用心境与底气' : '施术心境'}）；` : '';
+  return `[系统指令：我方角色 ${caster} 刚刚${isItem ? '使用了' : '施展了'}【${skill}】（${rarity}${isItem ? '' : '，' + dmgDesc}）。${rarityDesc}。请让以下角色各说一句符合身份的简短台词：${allyPart}${enemyPart} 均需体现「${rarity}」${isItem ? '的稀有度差异' : '的稀有度与伤害类型差异'}。` + format;
+}
+
 export function buildDialogueMessages(config, frame, request, context = []) {
   const { units, speakers } = frame;
-  const origin = units.find(u => u.id === frame.playerId)?.position;
   const field = units.map(u => {
-    const position = u.status === 'active' || u.status === 'down' ? relativePosition(origin, u.position) : '';
     const buffs = [...new Set((u.buffs || []).map(narrativeStatusName).filter(Boolean))];
-    return [u.label, u.side === 'hero' ? '我方' : '敌方', narrativeHealth(u), position, u.shield > 0 ? '有护盾' : '', ...buffs].filter(Boolean).join(' · ');
+    return [u.label, u.side === 'hero' ? '我方' : '敌方', narrativeHealth(u), u.shield > 0 ? '有护盾' : '', ...buffs].filter(Boolean).join(' · ');
   });
   const personas = units.flatMap(unit => (config.characterPrompts || [])
     .filter(p => p.prompt.trim() && ((p.id && p.id === unit.id) || (!p.id && (p.name === unit.name || p.name === unit.label || p.name === unit.name + '（' + unit.id + '）'))))
@@ -60,7 +84,7 @@ export function buildDialogueMessages(config, frame, request, context = []) {
     config.systemPrompt?.trim() && '【全局扮演要求】\n' + config.systemPrompt,
     personas.length && '【出战角色补充人设】\n' + personas.join('\n')].filter(Boolean).join('\n\n');
   const last = request.kind === 'player' ? '【玩家发言】\n' + request.speaker.label + '：「' + request.text + '」'
-    : '【本次已发生的事件】\n' + request.facts.join('\n');
+    : '【本次已发生的事件】\n' + [...request.facts, ...(request.tierCasts || []).map(highTierTrigger)].join('\n');
   const messages = [{ role: 'system', content: system }, ...context, { role: 'user', content: '【战况】\n' + (frame.digest || '') + '\n\n' + last }];
   if (config.endInjectionEnabled && config.endInjection?.trim()) messages.push({ role: 'user', content: config.endInjection });
   return messages;

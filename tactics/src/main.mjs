@@ -538,11 +538,11 @@ export function createApp(rootEl, opts = {}) {
   let narrationRun = null, narrationEvent = 0, narrationLog = 0, narrationState;
 
   function dialogueUnits(snap) {
-    const arrival = new Map(battle.narrativeUnits().map(u => [u.id, u]));
+    const names = new Map(battle.narrativeUnits().map(u => [u.id, u.narrativeLabel]));
     return labelDialogueUnits(snap.units.map(u => {
       const source = battle.ctx.units.find(entry => entry.id === u.id);
       return { ...u, maxHp: source.ref.maxHp, isSummon: !!source.isSummon, level: source.level,
-        isWise: !!(source.isWise || source.ref.isWise), position: snap.positions[u.id], openingPosition: arrival.get(u.id)?.openingPosition, narrativeLabel: arrival.get(u.id)?.narrativeLabel };
+        isWise: !!(source.isWise || source.ref.isWise), narrativeLabel: names.get(u.id) };
     }));
   }
   const playerSpeaker = units => units.find(u => u.side === 'hero' && isPlayerUnit(u) && !u.isSummon);
