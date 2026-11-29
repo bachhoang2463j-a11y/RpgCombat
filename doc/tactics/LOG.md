@@ -1239,3 +1239,9 @@
 - 文件：`tactics/src/{fx-library,action-director,main,map-art,ui-shell,dialogue-settings,editor-panel,battle-history,dialogue-bubbles}.mjs`、`tactics/tactics.css`、`integration-test/fixtures/tactics/{counter-av,audio-gait-passive}-node-cases.mjs`、`tactics/mvp-standalone.html`。
 - 验证：定向组 `battle-dialogue` (10/10)、`battle-report` (23/23)、`counter-av` (14/14)、`audio-gait-passive` (7/7)、`rescue-evacuation` (11/11) 与 `--self-check` 全绿；唯一全量除 `stealth-threshold`（已修复 `renderStrip` 作用域并复跑 14/14 通过）外全部通过；打包产物 `mvp-standalone.html`（3317443 字节，SHA256 `6391e10d03e0af4036cb094aa1393655c28037151dc451b2f0a81be6cd3b67b3`，79 模块 / 60 断言 / 149 符号 / 零外链）。
 - IAB 单文件实页：HTTP 200 无控制台报错；撤离区暗金折角/铭牌、非致命切换 `.t-nonlethal-on`、索恩三连发命中食尸鬼B无 `.t-log-hit` 红窗、记录窗（758.7px，`ROUND` 分隔线与子行）、对话设置暗金分组卡、技能编辑器暗金直角风均实机验证通过。
+
+## 2026-11-29 · 非致命按钮缩小与 LLM 连接诊断（408f451）
+- 目的与实现：缩小行动条非致命按钮，保留原位置与逻辑；在对话设置的 API 卡使用未保存草稿手动拉取 `/models`、选择或手填模型，并用一次独立的 `/chat/completions` 短请求测试连接。沿用回合制 `rpg_llm_debug=1`，发送正式对白前打印完整 `messages`，不记录鉴权头。
+- 文件：`tactics/src/{dialogue-settings,dialogue}.mjs`、`tactics/tactics.css`、`integration-test/fixtures/tactics/battle-dialogue-node-cases.mjs`、`tactics/mvp-standalone.html`。
+- 验证：语法及相关源码 31/31，产物对话及旁白 20/20、救援撤离 10/10、典型战局后端 63/63，关键模块入包、零外部业务 import、一个脚本闭合。唯一全量停在既有 `FEEDBACK-AV` 的 `FB-AV09`、`FB-AV10`：`8aa211b` 已取消被动嘲讽音效，两条断言仍期望播放；本轮未改旧行为或重跑全量。
+- IAB 单文件：非致命按钮 60×16、开关跨刷新保留；模拟 API 拉取、选填、手填、测试成功与 HTTP 404、切换预设隔离均验证。仅在测试页跳过被 IAB 节流的开场镜头后，实点防御主行动 −1、TP +25 并入战报。未使用外部 LLM 或进行安卓验证。
