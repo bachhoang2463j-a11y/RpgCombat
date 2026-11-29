@@ -279,32 +279,38 @@ export async function runBgmCases({ tracks = BGM_TRACKS, pools = BGM_POOLS, come
     h2.director.destroy();
   });
 
-  await check('BGM-07 起播即从 cueIn 交接，低通暗化与过渡重音随 0.40s 淡化', async () => {
-    const { director, calls, advance } = audioHarness(Director, { random: () => 0.99 });
+  await check('BGM-07 拍点量化后温和远景退场（2200Hz），无合成 Stinger，新轨从 cueIn 15ms 干切满拍直入', async () => {
+    const { director, calls, decks, advance } = audioHarness(Director, { random: () => 0.99 });
     director.startBattle(calm);
     await director.unlock(); await flush();
     assert.equal(calls.find(([k]) => k === 'play')[2], 0);
     assert.equal(director.sampleSpectrum(24).length, 24);
 
+    // 设旧轨当前播放到 0.20s（bpm=107.61, anchor=0.0635, halfBar=1.115s -> 需等待至半小节拍点）
+    decks[0].timeupdate(0.20);
+    const medFrom = calls.length;
     director.syncBattle(frame([100, 100, 100, 70]), 1, calm);
     await flush();
+    await advance(1.3);
     const medTrack = themes.octopath.tracks.find(t => t.id === pools.medium.at(-1));
     assert.equal(director.state().track.id, medTrack.id);
     assert.equal(calls.filter(([k]) => k === 'play').at(-1)[2], medTrack.cueIn);
-    assert.ok(calls.some(([k, v, t]) => k === 'framp' && v === 420 && t === 0.40));
-    assert.ok(calls.some(([k]) => k === 'stinger-noise'));
-    assert.ok(calls.some(([k]) => k === 'stinger-osc'));
-    await advance(1.1);
+    assert.ok(calls.slice(medFrom).some(([k, v]) => k === 'framp' && v === 2200));
+    assert.ok(!calls.slice(medFrom).some(([k]) => k.startsWith('stinger-')));
+    assert.ok(calls.slice(medFrom).some(([k, vals]) => k === 'curve' && vals.at(-1) === 0));
+    assert.ok(calls.slice(medFrom).some(([k, v]) => k === 'linear' && Math.abs(v - medTrack.gain) < 1e-6));
 
-    // 手动点名从 0s 起播，只做 0.30s 交叉淡化。
+    // 手动点名从 0s 起播，走 0.30s 双轨等功率余弦/正弦交叉淡化，无低通与 stinger。
     const from = calls.length;
     director.selectTrack(pools.medium[0]);
     await flush();
+    const selTrack = themes.octopath.tracks.find(t => t.id === pools.medium[0]);
     assert.equal(director.state().track.id, pools.medium[0]);
     assert.equal(calls.filter(([k]) => k === 'play').at(-1)[2], 0);
-    assert.ok(calls.slice(from).some(([k, v, t]) => k === 'linear' && v === 0 && Math.abs(t - 1.40) < 1e-6));
+    assert.ok(calls.slice(from).some(([k, vals, , dur]) => k === 'curve' && vals.at(-1) === 0 && Math.abs(dur - 0.30) < 1e-6));
+    assert.ok(calls.slice(from).some(([k, vals, , dur]) => k === 'curve' && Math.abs(vals.at(-1) - selTrack.gain) < 1e-6 && Math.abs(dur - 0.30) < 1e-6));
     assert.ok(!calls.slice(from).some(([k]) => k === 'framp' || k.startsWith('stinger-')));
-    await advance(1.7);
+    await advance(1.9);
     director.togglePause();
     assert.equal(director.sampleSpectrum(24), null);
     director.destroy();
@@ -373,7 +379,7 @@ export async function runBgmCases({ tracks = BGM_TRACKS, pools = BGM_POOLS, come
     h3.director.startBattle(calm);
     await h3.director.unlock(); await flush();
     h3.director.syncBattle(frame([100, 100, 100, 70]), 1, calm);
-    await flush();
+    await flush(); await h3.advance(0.4);
     assert.equal(h3.director.state().level, 'medium');
     assert.ok(pools.medium.includes(h3.director.state().track.id));
     h3.director.destroy();
@@ -389,20 +395,22 @@ export async function runBgmCases({ tracks = BGM_TRACKS, pools = BGM_POOLS, come
       const from = h.calls.length;
       d.syncBattle(frame([100, 100, 100, 70]), 1, calm); await flush();
       await h.advance(2);
-      assert.equal(old.paused, false);
-      assert.equal(d.state().track, oldTrack);
-      assert.ok(!h.calls.slice(from).some(([kind, value]) => kind === 'framp' || (kind === 'linear' && value === 0)));
       if (hold === 'seek') {
+        assert.equal(old.paused, false);
+        assert.equal(d.state().track, oldTrack);
+        assert.ok(!h.calls.slice(from).some(([kind, value]) => kind === 'framp' || (kind === 'curve' && value.at(-1) === 0)));
         assert.equal(h.pendingSeeks.length, 1);
         h.pendingSeeks[0].releaseSeek();
+        await flush(); await h.advance(2.35);
       } else {
+        assert.equal(old.paused, false);
+        assert.equal(d.state().track, oldTrack);
         assert.equal(h.pendingPlays.length, 1);
         h.pendingPlays[0].audio.releasePlay();
+        await flush(); await h.advance(2.35);
       }
-      await flush();
       assert.ok(pools.medium.includes(d.state().track.id));
-      assert.ok(h.calls.slice(from).some(([kind, value, at]) => kind === 'linear' && value === 0 && at === 2.40));
-      await h.advance(2.40);
+      assert.ok(h.calls.slice(from).some(([kind, vals]) => kind === 'curve' && vals.at(-1) === 0));
       assert.equal(old.paused, true);
       d.destroy();
     }
@@ -427,7 +435,7 @@ export async function runBgmCases({ tracks = BGM_TRACKS, pools = BGM_POOLS, come
     const medium = frame([100, 100, 100, 70]);
     d2.syncBattle(base, 1, calm);
     const before = h2.calls.filter(([kind]) => kind === 'play').length;
-    d2.syncBattle(medium, 2, base); await flush();
+    d2.syncBattle(medium, 2, base); await flush(); await h2.advance(0.4);
     assert.ok(pools.medium.includes(d2.state().track.id));
     assert.equal(h2.calls.filter(([kind]) => kind === 'play').length, before + 1);
     d2.destroy();
@@ -435,12 +443,12 @@ export async function runBgmCases({ tracks = BGM_TRACKS, pools = BGM_POOLS, come
     const h3 = audioHarness(Director, { random: () => 0 });
     const d3 = h3.director;
     d3.startBattle(calm); await d3.unlock(); await flush();
-    d3.syncBattle(medium, 1, calm); await flush(); await h3.advance(0.4);
+    d3.syncBattle(medium, 1, calm); await flush(); await h3.advance(0.5);
     const turning = frame([100, 100, 100, 65], [enemy(0), unit('survivor', 'enemy', 100)]);
-    d3.syncBattle(turning, 2, medium); await flush();
+    d3.syncBattle(turning, 2, medium); await flush(); await h3.advance(1.2);
     assert.ok(comeback.includes(d3.state().track.id));
     assert.equal(h3.calls.filter(([kind]) => kind === 'play').length, 3);
-    await h3.advance(0.8);
+    await h3.advance(1.5);
     assert.ok(comeback.includes(d3.state().track.id));
     d3.destroy();
   });
@@ -454,6 +462,7 @@ export async function runBgmCases({ tracks = BGM_TRACKS, pools = BGM_POOLS, come
         if (hold === 'play') { h.pendingPlays[0].audio.releasePlay(); await flush(); }
         const track = d.state().track, standby = h.decks.find(deck => deck !== h.active());
         d.syncBattle(frame([100, 100, 100, 70]), 1, calm); await flush();
+        if (hold === 'play') await h.advance(0.4);
         assert.equal((hold === 'seek' ? h.pendingSeeks : h.pendingPlays).length, 1);
         stop(d);
         assert.ok(standby.paused && !standby.src);
@@ -473,15 +482,17 @@ export async function runBgmCases({ tracks = BGM_TRACKS, pools = BGM_POOLS, come
     h.pendingPlays[0].audio.releasePlay(); await flush();
     const track = d.state().track;
     d.syncBattle(frame([100, 100, 100, 70]), 1, calm); await flush();
+    await h.advance(0.4);
     const standby = h.pendingPlays[0].audio;
     d.selectTrack(pools.high[0]);
     assert.ok(standby.paused);
     await flush();
     assert.equal(h.pendingPlays.length, 2);
     assert.equal(h.pendingPlays[1].audio, standby);
+    const afterReplace = h.calls.length;
     standby.releasePlay(); await flush();
     assert.equal(d.state().track, track);
-    assert.ok(!h.calls.some(([kind, value]) => kind === 'linear' && value === 0));
+    assert.ok(!h.calls.slice(afterReplace).some(([kind, vals]) => kind === 'curve' && vals.at(-1) === 0));
     standby.releasePlay(); await flush();
     assert.equal(d.state().track.id, pools.high[0]);
     d.destroy();
@@ -506,7 +517,7 @@ export async function runBgmCases({ tracks = BGM_TRACKS, pools = BGM_POOLS, come
       assert.equal(director.state().level, 'low');
       assert.equal(tracker(contact, c), true);
       director.syncBattle(calm, 1, calm, { chargeThreat: true });
-      await flush();
+      await flush(); await h.advance(0.4);
       assert.equal(director.state().level, 'high');
       assert.ok(pools.high.includes(director.state().track.id)); // 无需行动横幅
       assert.equal(tracker(contact, d), false);
@@ -536,6 +547,100 @@ export async function runBgmCases({ tracks = BGM_TRACKS, pools = BGM_POOLS, come
       assert.equal(result.level, hp.every(h => h === 70) ? 'high' : 'medium');
       before = after;
     }
+  });
+
+  await check('BGM-17 分级拍点量化：普通升温对齐半小节，紧急/反击对齐下一拍，刚过拍零等待', async () => {
+    // ot1-for-revenge: bpm=107.61 (ibi≈0.5576s, halfBar≈1.1151s, anchor=0.0635s)
+    // 在 0.25s 处：距下一半小节 0.9286s；距下一拍 0.3711s
+    const h1 = audioHarness(Director, { random: () => 0 });
+    h1.director.startBattle(calm); await h1.director.unlock(); await flush();
+    h1.decks[0].timeupdate(0.25);
+    h1.director.syncBattle(frame([100, 100, 100, 70]), 1, calm);
+    await flush();
+    await h1.advance(0.80);
+    assert.equal(h1.director.state().level, 'medium');
+    assert.equal(h1.director.state().track.id, pools.low[0]); // 仍在等半小节拍点
+    await h1.advance(1.25);
+    assert.equal(h1.director.state().track.id, pools.medium[0]);
+    h1.director.destroy();
+
+    const h2 = audioHarness(Director, { random: () => 0 });
+    h2.director.startBattle(calm); await h2.director.unlock(); await flush();
+    h2.decks[0].timeupdate(0.25);
+    h2.director.syncBattle(frame([20, 20, 20, 20]), 1, calm); // 紧急危机 -> 仅等下一拍 (~0.37s)
+    await flush();
+    await h2.advance(0.25);
+    assert.equal(h2.director.state().track.id, pools.low[0]);
+    await h2.advance(0.65);
+    assert.equal(h2.director.state().track.id, pools.high[0]);
+    h2.director.destroy();
+
+    // 刚过半小节拍点 <35ms（0.0635 + 1.1151 + 0.015 = 1.1936s）-> 零等待立即开始退场
+    const h3 = audioHarness(Director, { random: () => 0 });
+    h3.director.startBattle(calm); await h3.director.unlock(); await flush();
+    h3.decks[0].timeupdate(1.1936);
+    h3.director.syncBattle(frame([100, 100, 100, 70]), 1, calm);
+    await flush();
+    await h3.advance(0.21);
+    assert.equal(h3.director.state().track.id, pools.medium[0]);
+    h3.director.destroy();
+  });
+
+  await check('BGM-18 散板/未标定曲走 AnalyserNode 换气谷值检测，无谷值超时保底放行', async () => {
+    const h = audioHarness(Director, { random: () => 0, initialTheme: 'e33' });
+    h.director.startBattle(calm); await h.director.unlock(); await flush();
+    // 切到散板曲 normal-skirmish-02 (bpm=0)
+    h.director.selectTrack('normal-skirmish-02');
+    await flush(); await h.advance(0.4);
+    h.director.resumeAuto(); await flush();
+    const d = h.director;
+    assert.equal(d.state().track.id, 'normal-skirmish-02');
+    // 无谷值（audioHarness 默认常值 160）-> 0.65s 上限 + 0.36s 人声退场 = 1.01s（绝对时钟 1.41s）
+    d.syncBattle(frame([100, 100, 100, 70]), 1, calm);
+    await flush();
+    await h.advance(1.10);
+    assert.equal(d.state().track.id, 'normal-skirmish-02');
+    await h.advance(1.80);
+    assert.ok(themes.e33.pools.medium.includes(d.state().track.id));
+    d.destroy();
+  });
+
+  await check('BGM-19 人声旧轨退场保留 0.34s 淡出与 0.02s 换气空拍，单曲 gain 生效', async () => {
+    // random=0.4 会在 high 池（3首）选中第 2 首 ot1-dark-god (vocal='chant', gain=0.78)
+    const h = audioHarness(Director, { random: () => 0.4 });
+    h.director.startBattle(frame([20, 20, 20, 20])); await h.director.unlock(); await flush();
+    const darkDeck = h.active();
+    assert.equal(h.director.state().track.id, 'ot1-dark-god');
+    const anchor = themes.octopath.tracks.find(t => t.id === 'ot1-dark-god').barAnchor;
+    darkDeck.timeupdate(anchor + 0.01); // 落在锚点内免额外拍点等待
+    const from = h.calls.length;
+    h.director.syncBattle(frame([20, 20, 20, 20], [enemy(0)]), 1, frame([20, 20, 20, 20]));
+    await flush();
+    // 0.34s 退场 + 0.02s 换气 = 0.36s 后才起播新轨
+    await h.advance(0.25);
+    assert.equal(h.director.state().track.id, 'ot1-dark-god');
+    await h.advance(0.50);
+    const comebackTrack = themes.octopath.tracks.find(t => t.id === comeback[0]);
+    assert.equal(h.director.state().track.id, comebackTrack.id);
+    assert.ok(h.calls.slice(from).some(([k, vals, , dur]) => k === 'curve' && vals.at(-1) === 0 && Math.abs(dur - 0.34) < 1e-6));
+    assert.ok(h.calls.slice(from).some(([k, v]) => k === 'linear' && Math.abs(v - comebackTrack.gain) < 1e-6));
+    h.director.destroy();
+  });
+
+  await check('BGM-20 拍点等待窗口期中断可安全取消并恢复旧轨全频与增益', async () => {
+    const h = audioHarness(Director, { random: () => 0 });
+    h.director.startBattle(calm); await h.director.unlock(); await flush();
+    const lowTrack = h.director.state().track;
+    h.decks[0].timeupdate(0.25); // 触发 ~0.93s 半小节等待
+    const from = h.calls.length;
+    h.director.syncBattle(frame([100, 100, 100, 70]), 1, calm);
+    await flush();
+    await h.advance(0.20); // 仍在等待期，未开始退场
+    h.director.togglePause();
+    await h.advance(1.5);
+    assert.equal(h.director.state().track.id, lowTrack.id);
+    assert.ok(!h.calls.slice(from).some(([k, vals]) => k === 'curve' && vals.at(-1) === 0));
+    h.director.destroy();
   });
 
   return { cases };

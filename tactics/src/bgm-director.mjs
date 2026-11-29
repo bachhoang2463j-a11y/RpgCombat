@@ -9,7 +9,16 @@ const VOLUME_KEY = 'tactics.bgm.volume';
 const THEME_KEY = 'tactics.bgm.theme';
 const NEXT_TRACK_LEAD = 1.2;
 const CROSSFADE = 0.30;
-const DRAMATIC_CROSSFADE = 0.40;
+const EXIT_FADE_INSTR = 0.26;
+const EXIT_FADE_VOCAL = 0.34;
+const VOCAL_BREATH_GAP = 0.02;
+const INSTR_OVERLAP_LEAD = 0.20;
+const ATTACK_RAMP = 0.015;
+const EXIT_FILTER_HZ = 2200;
+const trackGain = track => (Number.isFinite(track?.gain) && track.gain > 0) ? track.gain : 1;
+const trackBpm = track => (Number.isFinite(track?.bpm) && track.bpm > 0) ? track.bpm : 0;
+const trackAnchor = track => Number.isFinite(track?.barAnchor) ? track.barAnchor : 0;
+const isVocalTrack = track => Boolean(track && track.vocal && track.vocal !== 'instrumental');
 const hpRatio = unit => unit.status === 'active' ? unit.hp / unit.maxHp : 0;
 
 function partyState(frame) {
@@ -169,8 +178,30 @@ export function createBgmDirector({ assetBase, context, output = null, createAud
     if (!pool.includes(standby.track?.id) || recent.includes(standby.track?.id)) load(standby, draw(level));
   }
 
+  function cosineCurve(from, to, steps = 16) {
+    const out = new Float32Array(steps);
+    for (let i = 0; i < steps; i++) {
+      if (i === steps - 1) { out[i] = to; continue; }
+      const phase = (i / (steps - 1)) * Math.PI * 0.5;
+      out[i] = to === 0 ? from * Math.cos(phase) : from + (to - from) * Math.sin(phase);
+    }
+    return out;
+  }
+
+  function rampCurve(deck, from, to, start, duration) {
+    const g = deck.gain.gain;
+    g.cancelScheduledValues(deck.curveFrom ?? start);
+    if (typeof g.setValueCurveAtTime === 'function' && duration > 0.02) {
+      deck.curveFrom = start;
+      g.setValueCurveAtTime(cosineCurve(from, to), start, duration);
+    } else {
+      deck.curveFrom = null;
+      g.setValueAtTime(from, start);
+      g.linearRampToValueAtTime(to, start + duration);
+    }
+  }
+
   function cancelJob() {
-    stopStingers();
     if (!job) return;
     const oldJob = job;
     job = null;
@@ -179,7 +210,7 @@ export function createBgmDirector({ assetBase, context, output = null, createAud
     for (const deck of decks) if (deck !== current && deck.track) clear(deck);
     if (current) {
       resetFilter(current);
-      gain(current, 1);
+      gain(current, trackGain(current.track));
     }
   }
 
@@ -227,59 +258,42 @@ export function createBgmDirector({ assetBase, context, output = null, createAud
     notify();
   }
 
-  let stingerNoise = null;
-  const stingerNodes = new Set();
-  function stopStingers() {
-    for (const item of [...stingerNodes]) {
-      stingerNodes.delete(item);
-      try { item.src.onended = null; item.src.stop?.(); } catch (_) {}
-      for (const n of item.nodes) try { n.disconnect?.(); } catch (_) {}
-    }
+  function resolveGridDelay(track, pos, urgent) {
+    const bpm = trackBpm(track);
+    if (!bpm) return null;
+    const ibi = 60 / bpm;
+    const step = urgent ? ibi : ibi * 2;
+    const cap = urgent ? 0.55 : 1.10;
+    const phase = (((pos - trackAnchor(track)) % step) + step) % step;
+    if (phase < 0.035) return 0;
+    return Math.min(cap, step - phase);
   }
-  function playTransitionStinger(at) {
-    if (typeof ctx?.createOscillator !== 'function' || typeof ctx?.createBiquadFilter !== 'function') return;
-    try {
-      stopStingers();
-      const rate = ctx.sampleRate || 48000;
-      const len = Math.max(1, Math.floor(rate * 0.55));
-      if (!stingerNoise || stingerNoise.length !== len) {
-        stingerNoise = ctx.createBuffer(1, len, rate);
-        const ch = stingerNoise.getChannelData?.(0);
-        if (ch) for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
-      }
-      const noise = ctx.createBufferSource();
-      noise.buffer = stingerNoise;
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.Q.value = 1.6;
-      bp.frequency.setValueAtTime(600, at);
-      bp.frequency.exponentialRampToValueAtTime(3200, at + 0.52);
-      const ng = ctx.createGain();
-      ng.gain.setValueAtTime(0.001, at);
-      ng.gain.exponentialRampToValueAtTime(0.11, at + 0.46);
-      ng.gain.exponentialRampToValueAtTime(0.001, at + 0.55);
-      noise.connect(bp); bp.connect(ng); ng.connect(master);
-      const nEntry = { src: noise, nodes: [noise, bp, ng] };
-      stingerNodes.add(nEntry);
-      noise.onended = () => { stingerNodes.delete(nEntry); for (const n of nEntry.nodes) n.disconnect?.(); };
-      noise.start(at);
-      noise.stop(at + 0.55);
 
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(108, at + 0.48);
-      osc.frequency.exponentialRampToValueAtTime(44, at + 0.90);
-      const og = ctx.createGain();
-      og.gain.setValueAtTime(0.001, at + 0.48);
-      og.gain.linearRampToValueAtTime(0.20, at + 0.51);
-      og.gain.exponentialRampToValueAtTime(0.001, at + 0.92);
-      osc.connect(og); og.connect(master);
-      const oEntry = { src: osc, nodes: [osc, og] };
-      stingerNodes.add(oEntry);
-      osc.onended = () => { stingerNodes.delete(oEntry); for (const n of oEntry.nodes) n.disconnect?.(); };
-      osc.start(at + 0.48);
-      osc.stop(at + 0.92);
-    } catch (_) { /* 过渡音合成失败不阻塞切歌 */ }
+  async function waitForExitCue(op) {
+    const out = op.outgoing;
+    if (!op.dramatic || !out || out.audio.paused || out.audio.ended || out === op.incoming) return true;
+    const gridDelay = resolveGridDelay(out.track, Number(out.audio.currentTime) || 0, op.urgent);
+    if (gridDelay != null) {
+      if (gridDelay <= 0.01) return true;
+      return await audioTime(op, ctx.currentTime + gridDelay) && job === op;
+    }
+    if (!analyser || !freqBuf || typeof analyser.getByteFrequencyData !== 'function') return true;
+    const sampleEnergy = () => {
+      analyser.getByteFrequencyData(freqBuf);
+      let sum = 0;
+      for (let i = 0; i < freqBuf.length; i++) sum += freqBuf[i];
+      return sum / Math.max(1, freqBuf.length);
+    };
+    const startT = ctx.currentTime;
+    const maxWait = op.urgent ? 0.35 : 0.65;
+    let peak = sampleEnergy();
+    while (ctx.currentTime - startT < maxWait - 0.02) {
+      if (!await audioTime(op, ctx.currentTime + 0.035) || job !== op) return false;
+      const cur = sampleEnergy();
+      if (cur > peak) peak = cur;
+      if (peak > 8 && cur <= peak * 0.75) break;
+    }
+    return job === op;
   }
 
   function startOffset(audio, track) {
@@ -298,33 +312,53 @@ export function createBgmDirector({ assetBase, context, output = null, createAud
         if (audio.currentTime !== offset) audio.currentTime = offset;
       }
       if (!await mediaReady(op, a => a.readyState >= 3 && !a.seeking, 'canplay', 'seeked') || job !== op) return;
-      resetFilter(incoming);
-      gain(incoming, 0);
-      // play() 确认入轨已起播；在此之前不碰旧轨的增益或滤波。
-      await audio.play();
-      if (job !== op) return;
+      if (!await waitForExitCue(op) || job !== op) return;
       const overlap = outgoing && !outgoing.audio.paused && !outgoing.audio.ended && outgoing !== incoming;
+      const gOut = trackGain(outgoing?.track), gIn = trackGain(track);
       if (overlap) {
-        op.fading = true;
         const t0 = ctx.currentTime;
-        const end = t0 + (dramatic ? DRAMATIC_CROSSFADE : CROSSFADE);
         if (dramatic) {
-          playTransitionStinger(t0);
+          const vocalOut = isVocalTrack(outgoing.track);
+          const exitDur = vocalOut ? EXIT_FADE_VOCAL : EXIT_FADE_INSTR;
+          const inDelay = vocalOut ? exitDur + VOCAL_BREATH_GAP : INSTR_OVERLAP_LEAD;
+          const tIn = t0 + inDelay;
           if (outgoing.filter) {
             resetFilter(outgoing, t0);
-            outgoing.filter.frequency.exponentialRampToValueAtTime?.(420, end);
+            outgoing.filter.frequency.exponentialRampToValueAtTime?.(EXIT_FILTER_HZ, t0 + exitDur);
           }
+          rampCurve(outgoing, gOut, 0, t0, exitDur);
+          if (inDelay > 0 && (!await audioTime(op, tIn) || job !== op)) return;
+          resetFilter(incoming);
+          gain(incoming, 0);
+          await audio.play();
+          if (job !== op) return;
+          op.fading = true;
+          const playAt = ctx.currentTime;
+          gain(incoming, 0, playAt);
+          incoming.gain.gain.linearRampToValueAtTime(gIn, playAt + ATTACK_RAMP);
+          markStarted(incoming);
+          const endAt = Math.max(t0 + exitDur, playAt + ATTACK_RAMP);
+          if (ctx.currentTime < endAt && (!await audioTime(op, endAt) || job !== op)) return;
+          clear(outgoing);
+        } else {
+          resetFilter(incoming);
+          gain(incoming, 0);
+          await audio.play();
+          if (job !== op) return;
+          op.fading = true;
+          const end = t0 + CROSSFADE;
+          rampCurve(outgoing, gOut, 0, t0, CROSSFADE);
+          rampCurve(incoming, 0, gIn, t0, CROSSFADE);
+          markStarted(incoming);
+          if (!await audioTime(op, end) || job !== op) return;
+          clear(outgoing);
         }
-        gain(outgoing, 1, t0);
-        outgoing.gain.gain.linearRampToValueAtTime(0, end);
-        gain(incoming, 0, t0);
-        incoming.gain.gain.linearRampToValueAtTime(1, end);
-        markStarted(incoming);
-        if (!await audioTime(op, end) || job !== op) return;
-        clear(outgoing);
       } else {
+        resetFilter(incoming);
+        gain(incoming, gIn);
+        await audio.play();
+        if (job !== op) return;
         if (outgoing && outgoing !== incoming) clear(outgoing);
-        gain(incoming, 1);
         markStarted(incoming);
       }
     } catch (_) {
@@ -355,6 +389,7 @@ export function createBgmDirector({ assetBase, context, output = null, createAud
     if (!track || (current?.track === track && !current.audio.ended && !current.audio.paused)) return;
     load(standby, track);
     job = { incoming: standby, outgoing: current, track, dramatic: Boolean(intent.dramatic),
+      urgent: Boolean(intent.urgent || intent.comeback),
       useCue: Boolean(intent.dramatic || intent.useCue), fading: false, cancelWait: null };
     void switchTrack(job);
   }
@@ -467,8 +502,8 @@ export function createBgmDirector({ assetBase, context, output = null, createAud
     if (mode === 'auto' && !paused) {
       const special = isComeback(current?.track) || isComeback(job?.track) || queued?.comeback;
       if (!special) {
-        if (result.urgent) enqueue(result.comeback ? { comeback: true, dramatic: true } : { level: result.level, dramatic: true });
-        else if (result.upgraded) enqueue({ level: result.level, dramatic: true });
+        if (result.urgent) enqueue(result.comeback ? { comeback: true, dramatic: true, urgent: true } : { level: result.level, dramatic: true, urgent: true });
+        else if (result.upgraded) enqueue({ level: result.level, dramatic: true, urgent: false });
       }
     }
     notify();
