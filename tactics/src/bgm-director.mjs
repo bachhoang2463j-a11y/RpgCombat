@@ -416,13 +416,16 @@ export function createBgmDirector({ assetBase, context, output = null, createAud
   }
 
   async function unlock() {
-    if (destroyed || unlocked) return;
+    if (destroyed) return;
+    if (ctx?.state === 'closed') releaseAudio();
+    if (unlocked) return;
     ctx ||= context();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') {
-      try { await ctx.resume(); } catch (_) { return; }
+    const audioCtx = ctx;
+    if (!audioCtx) return;
+    if (audioCtx.state === 'suspended') {
+      try { await audioCtx.resume(); } catch (_) { return; }
     }
-    if (destroyed || unlocked) return;
+    if (destroyed || unlocked || ctx !== audioCtx) return;
     unlocked = true;
     master = ctx.createGain();
     master.gain.value = volume;
@@ -480,6 +483,8 @@ export function createBgmDirector({ assetBase, context, output = null, createAud
     battle = settledFrame = frame;
     terminal = Boolean(frame.terminal);
     mood.reset(frame);
+    // 清场会关闭共享混音器上下文，已解锁的配乐随新战斗重建连接。
+    if (ctx?.state === 'closed') void unlock();
     if (mode === 'auto') enqueue({ level: mood.level() });
     notify();
   }
@@ -600,10 +605,7 @@ export function createBgmDirector({ assetBase, context, output = null, createAud
     return out;
   }
 
-  function destroy() {
-    destroyed = true;
-    listeners.clear();
-    stopBattle();
+  function releaseAudio() {
     for (const deck of decks) {
       deck.audio.removeEventListener('ended', deck.onEnded);
       deck.audio.removeEventListener('timeupdate', deck.onTime);
@@ -614,6 +616,15 @@ export function createBgmDirector({ assetBase, context, output = null, createAud
     master?.disconnect();
     analyser?.disconnect();
     decks = [];
+    ctx = master = analyser = freqBuf = null;
+    unlocked = false;
+  }
+
+  function destroy() {
+    destroyed = true;
+    listeners.clear();
+    stopBattle();
+    releaseAudio();
   }
 
   function subscribe(fn) {

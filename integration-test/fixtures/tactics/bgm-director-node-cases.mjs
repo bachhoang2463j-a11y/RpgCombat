@@ -21,9 +21,13 @@ function audioHarness(Director, { ready = true, random = () => 0, initialTheme =
     exponentialRampToValueAtTime(v, t) { calls.push(['exp', v, t]); },
     setValueCurveAtTime(values, t, duration) { calls.push(['curve', values.slice(), t, duration]); },
   } });
-  const ctx = {
+  let ctx = {
     state: 'running', currentTime: 0, sampleRate: 48000, destination: {}, createGain: gain,
-    createMediaElementSource() { return { connect() {}, disconnect() {} }; },
+    createMediaElementSource() {
+      assert.notEqual(this.state, 'closed');
+      calls.push(['media-source', this]);
+      return { connect() {}, disconnect() {} };
+    },
     createBiquadFilter() { return {
       type: 'lowpass', Q: { value: 0.7 }, connect() {}, disconnect() {},
       frequency: {
@@ -104,7 +108,14 @@ function audioHarness(Director, { ready = true, random = () => 0, initialTheme =
     }
     ctx.currentTime = time;
   }
-  return { director, calls, decks, saved, advance, active: () => decks.find(deck => !deck.paused), pendingSeeks, pendingPlays };
+  return { director, calls, decks, saved, advance, active: () => decks.find(deck => !deck.paused), pendingSeeks, pendingPlays,
+    get context() { return ctx; },
+    replaceContext(overrides = {}) {
+      ctx.state = 'closed';
+      ctx = { ...ctx, state: 'running', currentTime: 0, destination: {}, ...overrides };
+      return ctx;
+    },
+  };
 }
 
 export async function runBgmCases({ tracks = BGM_TRACKS, pools = BGM_POOLS, comeback = COMEBACK_POOL,
@@ -329,6 +340,120 @@ export async function runBgmCases({ tracks = BGM_TRACKS, pools = BGM_POOLS, come
       assert.equal(calls.some(([kind]) => kind === 'play'), false);
       director.destroy();
     }
+  });
+
+  await check('BGM-RESET-01 共享上下文换代后重复重置恢复配乐，保留主题与音量', async () => {
+    const h = audioHarness(Director, { initialTheme: 'e33' });
+    const d = h.director;
+    d.startBattle(calm);
+    await d.unlock(); await flush();
+    d.setVolume(0.42);
+    for (let i = 0; i < 2; i++) {
+      const oldDecks = h.decks.slice();
+      d.stopBattle();
+      const nextContext = h.replaceContext();
+      d.startBattle(calm);
+      await flush();
+      assert.equal(d.state().playing, true);
+      assert.equal(d.state().mode, 'auto');
+      assert.equal(d.state().theme, 'e33');
+      assert.equal(d.state().volume, 0.42);
+      assert.ok(h.active().src.includes('/BGM_33/'));
+      assert.ok(h.calls.filter(([kind]) => kind === 'media-source').slice(-2).every(([, ctx]) => ctx === nextContext));
+      assert.equal(h.decks.length, (i + 2) * 2);
+      const playCount = h.calls.filter(([kind]) => kind === 'play').length;
+      oldDecks.forEach(deck => { deck.end(); deck.timeupdate(200); });
+      await flush();
+      assert.equal(h.calls.filter(([kind]) => kind === 'play').length, playCount);
+      assert.equal(d.state().playing, true);
+    }
+    d.destroy();
+  });
+
+  await check('BGM-RESET-02 等待媒体加载时重置，旧就绪事件不启动旧曲', async () => {
+    const h = audioHarness(Director, { ready: false });
+    const d = h.director;
+    d.startBattle(calm);
+    await d.unlock(); await flush();
+    const oldDecks = h.decks.slice();
+    d.stopBattle();
+    h.replaceContext();
+    d.startBattle(calm);
+    await flush();
+    oldDecks.forEach(deck => deck.canPlay());
+    await flush();
+    assert.equal(h.calls.some(([kind]) => kind === 'play'), false);
+    assert.equal(h.decks.length, 4);
+    h.decks.slice(2).forEach(deck => deck.canPlay());
+    await flush();
+    assert.equal(d.state().playing, true);
+    assert.equal(h.calls.filter(([kind]) => kind === 'play').length, 1);
+    d.destroy();
+  });
+
+  await check('BGM-RESET-03 play 尚未完成时重置，旧 Promise 不覆盖新曲', async () => {
+    const h = audioHarness(Director, { playHold: true });
+    const d = h.director;
+    d.startBattle(calm);
+    await d.unlock(); await flush();
+    const oldDecks = h.decks.slice();
+    d.stopBattle();
+    h.replaceContext();
+    d.startBattle(calm);
+    await flush();
+    assert.equal(h.decks.length, 4);
+    oldDecks.forEach(deck => deck.releasePlay());
+    await flush();
+    assert.equal(d.state().track, null);
+    h.decks.slice(2).forEach(deck => deck.releasePlay());
+    await flush();
+    assert.equal(d.state().playing, true);
+    assert.ok(h.decks.slice(2).includes(h.active()));
+    d.destroy();
+  });
+
+  await check('BGM-RESET-04 主动暂停跨局仍保留，恢复播放使用新上下文', async () => {
+    const h = audioHarness(Director);
+    const d = h.director;
+    d.startBattle(calm);
+    await d.unlock(); await flush();
+    d.togglePause();
+    d.stopBattle();
+    const nextContext = h.replaceContext();
+    d.startBattle(calm);
+    await flush();
+    assert.equal(d.state().mode, 'manual');
+    assert.equal(d.state().paused, true);
+    assert.equal(d.state().playing, false);
+    d.togglePause();
+    await flush();
+    assert.equal(d.state().playing, true);
+    assert.ok(h.calls.filter(([kind]) => kind === 'media-source').slice(-2).every(([, ctx]) => ctx === nextContext));
+    d.destroy();
+  });
+
+  await check('BGM-RESET-05 首次解锁尚未完成时重置，旧解锁不建立新图', async () => {
+    const h = audioHarness(Director);
+    const d = h.director;
+    let finishOld, finishNew;
+    h.context.state = 'suspended';
+    h.context.resume = () => new Promise(resolve => { finishOld = resolve; });
+    d.startBattle(calm);
+    const oldUnlock = d.unlock();
+    d.stopBattle();
+    const nextContext = h.replaceContext({ state: 'suspended', resume: () => new Promise(resolve => { finishNew = resolve; }) });
+    d.startBattle(calm);
+    finishOld();
+    await oldUnlock; await flush();
+    assert.equal(h.decks.length, 0);
+    assert.equal(d.state().playing, false);
+    nextContext.state = 'running';
+    finishNew();
+    await flush();
+    assert.equal(h.decks.length, 2);
+    assert.equal(d.state().playing, true);
+    assert.ok(h.calls.filter(([kind]) => kind === 'media-source').every(([, ctx]) => ctx === nextContext));
+    d.destroy();
   });
 
   await check('BGM-09 双主题曲库（八方旅人 11 首 + 33 号 11 首）结构与 cueIn 校验', () => {
