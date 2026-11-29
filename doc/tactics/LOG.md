@@ -1177,3 +1177,13 @@
 - 文件：`tactics/src/bgm-director.mjs`、`integration-test/fixtures/tactics/bgm-director-node-cases.mjs`、重新打包的 `tactics/mvp-standalone.html`、`integration-test/fixtures/tactics/reports/TYPICAL-BATTLE-artifact.json`。
 - 自动验证：新增 5 条生命周期回归先在旧代码上失败、修复后 BGM 26/26；本阶段唯一全量 1662/1662；单文件内真实 BGM 同组 26/26，产物专项 63/63 与 57 项通过；打包 3,187,352 字节，SHA256 `86cdb3e8d19400f5f59095b69f12565f829c308a4ee308f0c17ba51384e74570`。独立只读审查无阻断问题。
 - 页面验证边界：IAB 已载入新单文件、打开音乐面板并观察重置后共享音频上下文为 `running`；内网外链音频仍未成功载入，完整战斗交互又受 IAB 入场动画 `busy` 与常规 click 超时阻塞。因此不标为实听恢复或本轮页面门禁全通过，需真浏览器／用户实际资源环境复核；未操作用户桌面、酒馆或资源服务。README 未更新。
+
+## 2026-11-29 · 阶段2：完整事实战报与实际资源账本（1d926b0）
+- 目的与范围：按用户分阶段顺序先补齐原始战报，再移植合并／精简，最后接 LLM。用户明确选择沿用现有「记录」窗口，不增入口、页签或窗口；本轮仅完成事实底座，不改根 index、战斗规则、MMS 或存档职责，不调用测试 API。
+- 前阶段确认：用户明确回复「我已确认重置后BGM播放正常」，BGM 修复 `f536413` 收口；该确认发生在此前 IAB 待验记录之后，保留当时记录不回改历史。
+- 修改：新增纯文案 `battle-report.mjs`，继续写入原 `string[]` 日志。补施放／准备／释放／反应目标与等级、主／辅／专用／万能及 HP/MP/TP／限次／物品／逐发弹药消耗、实际奖励、自然行动结束、领域／结界／状态／冷却生命周期与地形破坏。实际步距和额度消耗分开，补位移起止、舍身／让位、背起／放下；不伪造全局回合。
+- 事实准确性：防御、法力回响、吸血、抽魔与再动记录实际上限内结果；费用与释放 TP 奖励分开。普通／强力反击日志及 `reaction-damage.hpDmg` 使用实际损失，`nominalHpDmg` 留存原计算值，补实际破盾；原伤害计算和随机调用不变。原反应前缀和「趁势反击」保留兼容，但不再伪称所有反击都发生闪避。攻击整技收尾的 `logTo` 覆盖临时免伤结束；连发测试按各段 `logIndex/logEnd` 核对，不再用全文技能名次数计数。
+- 文件：`tactics/src/{battle,battle-report,effect-handlers}.mjs`、`tactics/tools/{run-tests,build-demo-html}.cjs`、`integration-test/fixtures/tactics/{battle-report,fx01}-node-cases.mjs`、重打的 `tactics/mvp-standalone.html` 与 `reports/TYPICAL-BATTLE-artifact.json`。
+- 源码验证节奏：本轮唯一一次 `--all` 在 TT-SKILLS 的 15 条旧反应前缀断言失败并中断，不能报全量全绿。修复后 TT-SKILLS 109/109、战报专项 22/22、被动反击 39/39；用户选择「只补未完成阶段」，未执行第二次全量。断点补跑又发现 P07 一条旧词检查、FX01 一条旧全文计数检查，修复后 P07 21/21、TFX-02 12/12、TFX-03 12/12 及全部其余注册阶段均有通过记录；不重复已经通过的前半全量阶段。
+- 产物验证：新版 3,198,222 字节，SHA256 `ae7ae362fd886cae952961aeb491251bc42bbbc220a24fd7a3f2c182c6ca52a1`；52 项模块与 137 关键符号入包门禁通过，零外部 import、单脚本闭合通过；真实产物内战报同组 22/22、典型产物 63/63、特效入包 57 项通过。独立只读审查及反击／实际再动／实际步距定向复审无阻断；测试密钥未进入源码、回归或产物。
+- 页面验证边界：IAB 新单文件持续停在入场 `busy`，普通 GUI 流程未通过，不为其改业务代码。对该真实页面调用公开 `getBattle().defend()`，主点 1→0，记录为 MP+0／TP+25；再通过现有 `shell.setHistory` 和「记录」按钮验证三行原文真实渲染。此为公开 API＋记录呈现验证，不冒充正常 GUI 全流程；正常浏览器的新版记录仍待用户复核，README 未更新。
