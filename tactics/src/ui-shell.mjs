@@ -12,7 +12,7 @@ import { DAMAGE_CATEGORIES, normalizeEffectTag } from './effect-definitions.mjs'
 import { skillActionKind, actionPayment } from './actions.mjs';
 import { CLASS_STYLE } from './unit-style.mjs';
 import { createHeroFlameFx } from './hero-flame-fx.mjs';
-import { groupBattleHistory, filterBattleHistory, compactHistoryRounds, formatHistoryRowHtml } from './battle-history.mjs';
+import { groupBattleHistory, filterBattleHistory, compactHistoryRounds, formatHistoryTextHtml, formatHistoryRowHtml } from './battle-history.mjs';
 
 const ESC = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 // 禁用原因短标签（卡面一行可读；完整原因仍写入 title/aria 与点击后的战报）
@@ -855,7 +855,7 @@ export function buildShell(root) {
           const isRev = row.fact?.kind === 'revive' || row.fact?.kind === 'evacuated' || /复活|撤离/.test(row.text);
           const cls = isDown ? 't-crit-down' : isRev ? 't-crit-revive' : 't-crit-warn';
           const ico = isDown ? '💀' : isRev ? '🌟' : '⚠️';
-          return '<div class="t-history-crit-bar ' + cls + '"><span class="t-history-crit-main"><span aria-hidden="true">' + ico + '</span><span>' + ESC(row.text) + '</span></span><span class="t-history-crit-tag">STATUS</span></div>';
+          return '<div class="t-history-crit-bar ' + cls + '"><span class="t-history-crit-main"><span aria-hidden="true">' + ico + '</span><span>' + formatHistoryTextHtml(row.text) + '</span></span><span class="t-history-crit-tag">STATUS</span></div>';
         };
         if (card.rows.length === 1 && head.critical) {
           return critBanner(head);
@@ -865,8 +865,7 @@ export function buildShell(root) {
         const isEnemy = caster?.side === 'enemy';
         const selfOnly = caster && targets.length === 1 && targets[0].id === caster.id;
         const targetHtml = !targets.length ? '' : selfOnly ? '<span class="t-history-self">自身</span>'
-          : targets.length > 2 ? '<span class="t-history-arrow">▶</span><span class="t-history-target-pack" title="' + ESC(targets.map(u => u.name).join('、')) + '">目标 ' + targets.length + ' 人</span>'
-          : '<span class="t-history-arrow">▶</span>' + targets.map(u => face(u) + '<span class="t-history-target">' + ESC(u.name) + '</span>').join('');
+          : '<span class="t-history-arrow">▶</span>' + targets.map(u => '<span class="t-history-target-unit">' + face(u) + '<span class="t-history-target">' + ESC(u.name) + '</span></span>').join('');
         const actors = face(caster) + (caster ? '<b class="' + (isEnemy ? 't-actor-enemy' : 't-actor-hero') + '">' + ESC(caster.name) + '</b>' : '') + targetHtml;
         const tierTag = / · (传奇|高阶)/.test(head.text || '') ? '<span class="t-history-tier">' + ESC(RegExp.$1) + '</span>' : '';
         const title = fact.kind === 'cast' && fact.skillName ? '<span class="t-history-badge">' + tierTag + '【' + ESC(fact.skillName) + '】</span>' : '';

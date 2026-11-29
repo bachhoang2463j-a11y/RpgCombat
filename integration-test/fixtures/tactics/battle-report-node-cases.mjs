@@ -465,8 +465,7 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
     const missTagHtml = formatHistoryTextHtml('【停滞】妨害随攻击一同落空');
     assert.match(missTagHtml, /<span class="t-history-ktag t-ktag-control">【停滞】<\/span>/);
     const dotHtml = formatHistoryTextHtml('深潜者B · 中毒 -12 HP');
-    assert.match(dotHtml, /<span class="t-history-ktag t-ktag-poison">中毒<\/span>/);
-    assert.match(dotHtml, /<span class="t-history-dmg">-12 HP<\/span>/);
+    assert.match(dotHtml, /<span class="t-history-ktag t-ktag-poison">中毒 <span class="t-history-dmg">-12 HP<\/span><\/span>/);
     const boonHtml = formatHistoryTextHtml('玛德琳 隐匿值突破 90，触发【再动】！');
     assert.match(boonHtml, /<span class="t-history-ktag t-ktag-boon">【再动】<\/span>/);
 
@@ -507,6 +506,30 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
     ];
     const pipeRows = compactHistoryRounds(groupBattleHistory(pipeLines, pipeEntries))[0].cards[0].rows;
     assert.deepEqual(pipeRows.map(r => resolveHistoryPrefix(r).icon), ['💧', '⚡', '🩸', '🚫', '🚫', '🌫️', '💚', '🔥']);
+  });
+
+  check('BR-26 正式效果名和数值同一标签，回合数留在标签外', () => {
+    for (const [text, tone, label] of [
+      ['埃利奥特 等4人 · 增攻 +10（3回）', 'boon', '增攻 +10'],
+      ['埃利奥特 等4人 · 瞄准 +20（3回）', 'boon', '瞄准 +20'],
+      ['深潜者B、食尸鬼B · 缓速 -10（2回）', 'control', '缓速 -10'],
+      ['深潜者B 停滞 -20 · 2回', 'control', '停滞 -20'],
+      ['食尸鬼B 自弱 -12.5 · 1回', 'control', '自弱 -12.5'],
+      ['玛德琳 单避 +30 · 1回', 'boon', '单避 +30'],
+      ['深潜者B 中毒 12 · 2回', 'poison', '中毒 12'],
+      ['食尸鬼B 燃烧 15 · 2回', 'hazard', '燃烧 15'],
+      ['索恩 再动 +1 万能行动点', 'boon', '再动 +1'],
+      ['深潜者B 被施加【暴露】 · 当前 2 层', 'control', '【暴露】 · 当前 2 层'],
+      ['深潜者B 【停滞】 -20 · 2回', 'control', '【停滞】 -20'],
+      ['玛德琳 免伤：当前整技累计额度 32', 'boon', '免伤：当前整技累计额度 32'],
+    ]) {
+      const html = formatHistoryTextHtml(text);
+      assert.ok(html.includes('<span class="t-history-ktag t-ktag-' + tone + '">' + label + '</span>'), html);
+      assert.equal(html.replace(/<\/?span[^>]*>/g, ''), text);
+      assert.doesNotMatch(html, /t-history-dmg/);
+    }
+    assert.equal(resolveHistoryPrefix({ text: '玛德琳 免伤：当前整技累计额度 32' }).icon, '🛡️');
+    assert.equal(resolveHistoryPrefix({ text: '施法中断', fact: { kind: 'cast-prevented' } }).icon, '🚫');
   });
 
   return { cases };
