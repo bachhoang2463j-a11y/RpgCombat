@@ -1269,3 +1269,8 @@
 - 文件：`tactics/src/{battle-narration,battle-narrative,dialogue,main}.mjs`、`integration-test/fixtures/tactics/{battle-dialogue,battle-narration}-node-cases.mjs`、`integration-test/fixtures/tactics/reports/TYPICAL-BATTLE-artifact.json`、`tactics/mvp-standalone.html`。
 - 自动验证：源码定向 `BATTLE-DIALOGUE` 15/15、`BATTLE-NARRATION` 14/14、`BATTLE-DIGEST` 18/18 通过；唯一一次源码全量 `--all` 在既有 `FEEDBACK-AV` 的 `FB-AV09/10` 失败中断（`8aa211b` 移除了 `PASSIVE_FX.taunt.sfx`，与本轮无关），未报全绿。单文件 `3,335,917` 字节（SHA256 `e9076a8711f24000b074d40762b9d19cb240e58828f8cbce668ed871276795a0`，79 模块 / 60 断言 / 149 符号），单文件对白旁白 29/29、摘要 15/15、典型产物 63/63、特效入包 57 项通过。
 - 内置浏览器实页（`127.0.0.1:8129/tactics/mvp-standalone.html`）：开场进玛德琳回合后点防御姿态主点 `1→0`、`TP 0→25`，记录与对话弹窗开闭正常，控制台零 JS 报错；未调用外部真实 LLM 或真机验证。
+
+## 2026-11-29 · 我方击杀敌方单位时将我方击杀者纳入旁白发言人（f26207d）
+- 目的与实现：`collectBattleNarration` 处理敌方 `unit-down` 时，若 `ev.sourceId` 指向存活且开启旁白的常规我方单位（`killer?.side === 'hero' && regular(killer)`），将该我方击杀者一并纳入 `speakerIds`，与存活智慧敌方队友共同触发 `describeDown(unit, ev)` 旁白；并在 `N-13` 补充 `allyAutoSpeak: true` 场景断言。
+- 文件：`tactics/src/battle-narration.mjs`、`integration-test/fixtures/tactics/battle-narration-node-cases.mjs`、`tactics/mvp-standalone.html`。
+- 自动验证：`BATTLE-NARRATION` 14/14、`BATTLE-DIALOGUE` 15/15；单文件 `3,336,123` 字节（SHA256 `c6ad25454a90aaa9d66ba519ef81fb2ad186650352d790a05185963d4cb19b48`，79 模块 / 60 断言 / 149 符号），单文件对白旁白 29/29 通过。
