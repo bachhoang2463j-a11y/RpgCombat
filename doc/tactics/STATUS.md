@@ -21,7 +21,8 @@
 
 1. **地图制作与拼接**：恒定房间库、连接口及拼接逻辑未开发；现有固定三层地图是权威 Demo，不等于已实现不同种子的房间拼接。
 2. **正式酒馆接入**：独立 iframe／正则传输、真实变量输入、同 ID 续载和战后 MMS 单写者回执仍待正式环境验收；不改根回合制打包器。
-3. **LLM 接入**：已有友方／敌方旁白开关、对话入口和预留数据，但未接真实生成接口。后续接旁白、角色发言与战后总结；LLM 不决定移动、命中、伤害或敌方选招，生产提示词先送用户审核。
+3. **LLM 接入**：对话气泡（我方错峰/敌方即时）、旁白触发、说话入口与设置面板已就绪，但未接真实生成接口。后续接旁白、角色发言与战后总结；LLM 不决定移动、命中、伤害或敌方选招，生产提示词先送用户审核。
+4. **回归债**：全量 `run-tests --all` 当前在既有 `FB-AV09/10`（被动到账音效两用例）处中止；修复前不得把定向/产物绿报成全量全绿，各轮证据按 [LOG-INDEX](LOG-INDEX.md) 定位。
 
 以上不覆盖为“全部旧能力已迁移”；历史切片的证据与边界继续按下文和 LOG-INDEX 定位。
 
@@ -42,6 +43,9 @@
 | P07 前端 | 资源条/基础行动格/蓄力槽/禁用原因可读化/手风琴编辑器/跳跃推动动效；产物页面流程已过门禁 | `0ab4fe3` |
 | FX01 | 通用 fxTag 演出注册表（L1—L4 预算）＋埃利奥特：萨维奇三连发/压缩爆燃/预备咏唱/折影步；多段攻击槽逐段结算、爆炸接触单位计入、回避真实错位 | 见 [LOG-INDEX](LOG-INDEX.md) |
 | 原版演出移植（11-27，已确认） | 召雷术蓄力微推/落雷急拉远（顿帧 0）；伊西斯之拥/飞沙化甲/蝎眼钥匙/音叉三件/高阶召唤术/我方造雾术直调根 index 原版演出，召唤物凝形出场；深潜者造雾独立标签 `[特效:拉莱耶造雾术]`；敌方近战/远程/法术通用群攻用原版兜底演出 | `a2422fb` |
+| 配置包（11-30） | 我方角色配置导入／导出、预览与保存：只携带配置、持久开关、技能与物品定义，不迁移资源与战斗进度 | `9e372a4` |
+| 特效移植（11-30） | 【救援】【共生愈合雾】【真实之音】SVG/WebM 特效与实录音效正式接入典型对局，15 个音视资产移至 `D:\Project\my_assets\`（演练 Demo `83bac7a`） | `12c5608` |
+| 界面与记录（11-30） | 设置面板/拥挤条/记录与摘要色调改版；对话气泡我方 1.5s 错峰、敌方即时；记录前置符号补全、关键标签与数值整体微动、伤害红字、卡头完整目标名单；气泡标题显示真实单位名（编号叙述名仅留 LLM 提示词） | `5bb2ef8`／`fcec483`／`c7cd4c1`／`95fa639` |
 
 | 走位／职业批次 | 射界、掩护、背袭、借机、折影步、职业与无目标蓄力 | `15daf9e`／`0fe3b32` |
 | 阶段 3 | 逐段拆低墙、通用双跳、AI 冲刺 | `bd35ead` |
@@ -62,13 +66,13 @@
 
 ## 源码结构（tactics/src/）
 
-- **规则层**：`parser`（YAML/标签解析）、`protocol`（显式字段契约）、`battle`（行动提交）、`damage`、`range`/`geometry`（八范围统一几何）、`clock`/`scheduler`（跑圈）、`movement`、`lifecycle`、`ai`、`roster`/`config-package`/`storage`、`sandbox`。
-- **表现层**：`scene`/`chapel-scene`/`chapel-art`/`map-art`（底图）、`camera`、`unit-view`/`unit-style`（头像/光圈/步态）、`range-overlay`、`motion`（跳跃/推动/背起）、`vfx-host`（**世界坐标特效宿主**）、`arcane-vfx`（SVG 技能特效）、`action-director`（演出导演：前摇/命中拍点/逐段揭示/反应演出/波次音效）、`fx-registry`（fxTag/形状/槽分发 + L1—L4 预算）、`fx-library`（按特效命名的演出条目）、`ui-shell`/`ui-sfx`/`editor-panel`、`demo-fixture`（演示对局数据）。
+- **规则层**：`parser`（YAML/标签解析）、`protocol`（显式字段契约）、`battle`（行动提交）、`damage`、`range`/`geometry`（八范围统一几何）、`clock`/`scheduler`（跑圈）、`movement`、`lifecycle`、`ai`、`effect-definitions`/`effect-handlers`（效果标签注册与结算）、`guard`/`barriers`（守护与结界）、`perception`/`regions`（感知与区域）、`scenario-data`、`boost`、`variant-rules`、`threat`、`roster`/`config-package`/`storage`、`sandbox`。
+- **表现层**：`scene`/`chapel-scene`/`chapel-art`/`map-art`（底图）、`camera`、`unit-view`/`unit-style`（头像/光圈/步态）、`range-overlay`、`motion`（跳跃/推动/背起）、`vfx-host`（**世界坐标特效宿主**）、`arcane-vfx`/`vfx-primitives`/`vfx-template-host`（SVG 技能特效）、`action-director`（演出导演：前摇/命中拍点/逐段揭示/反应演出/波次音效）、`fx-registry`（fxTag/形状/槽分发 + L1—L4 预算）、`fx-library`（按特效命名的演出条目）、`battle-history`（记录分组/去冗/富文本）、`battle-digest`（战后摘要）、`battle-narrative`/`battle-narration`（旁白判定与叙事名）、`dialogue`/`dialogue-settings`/`dialogue-bubbles`（LLM 对话请求、设置与气泡）、`battle-settings`/`battle-report`/`battle-marks`/`status-ui`/`reaction-prompt`（设置/战报/标记/状态/反应弹窗）、`bgm-director`/`bgm-library`（音乐导演）、`screen-atmos`/`screen-showpiece`/`cinematic`（屏幕氛围与运镜）、`ui-shell`/`ui-sfx`/`editor-panel`、`demo-fixture`（演示对局数据）。
 - **vendor**：`rpg-ui`（原版 UI 提取，经 `tactics/tools/extract-rpg-ui.cjs`）、`rpg-av`（原版音视资产）、`js-yaml-4.1.0`、`mms-map-art`。
 
 ## 能力边界
 
-- **已接入**：主辅资源、逐槽多段结算、再动、`delay` 准备和加速库存、周期伤害、空间反应与反击；典型对局另接入八范围、增益/回复、道具/弹药、召唤、结界与技能浓雾。当前舍身与召唤守护口径见 [GUARD-BARRIER-FRONTEND-HANDOFF.md](GUARD-BARRIER-FRONTEND-HANDOFF.md)。
+- **已接入**：主辅资源、逐槽多段结算、再动、`delay` 准备和加速库存、周期伤害、空间反应与反击；典型对局另接入八范围、增益/回复、道具/弹药、召唤、结界与技能浓雾；展示层的对话气泡、记录面板、战后摘要与配置包导入导出完整可用（真实 LLM 接口未接）。当前舍身与召唤守护口径见 [GUARD-BARRIER-FRONTEND-HANDOFF.md](GUARD-BARRIER-FRONTEND-HANDOFF.md)。
 - **分阶段迁移证据**：[P07-MIGRATION.md](P07-MIGRATION.md) 与 [RULES02-MIGRATION.md](RULES02-MIGRATION.md) 记录各自切片，不用早期「未迁移」清单覆盖后续典型对局和守护/结界的实现；更晚的变更按 [LOG-INDEX.md](LOG-INDEX.md) 定位。
 - **表现层既有资产**：通用演出注册表、世界层 WebM、枪击/连发/火焰爆炸/回避错位以及上表所列原版演出。技能分级与移植方法见 [FX01-ELLIOTT.md](FX01-ELLIOTT.md)。
 
