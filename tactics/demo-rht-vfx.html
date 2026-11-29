@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>战棋技能特效演示 · 救援 / 共生愈合雾 / 真实之音</title>
+<link rel="stylesheet" href="./src/vendor/rpg-ui/rpg-ui.css">
+<link rel="stylesheet" href="./tactics.css">
+<link rel="stylesheet" href="./src/vendor/rpg-av/rpg-av.css">
+<style id="vfx-custom-css">
+/* ===== 新特效 CSS 编写区 BEGIN ===== */
+.arcane-rht-fork-vib {
+  animation: arcane-rht-fork-vib 90ms ease-in-out infinite alternate;
+  transform-origin: 50% 65%;
+}
+@keyframes arcane-rht-fork-vib {
+  0% { transform: translate(-50%, -50%) rotate(-3deg) scale(0.98); }
+  100% { transform: translate(-50%, -50%) rotate(3deg) scale(1.03); }
+}
+.t-unit-down-demo {
+  opacity: 0.42 !important;
+  filter: grayscale(0.85) brightness(0.72) !important;
+  transition: opacity 0.25s ease, filter 0.25s ease;
+}
+.vfx-rht-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 6px 6px;
+  border-bottom: 1px solid rgba(71, 85, 105, 0.45);
+  margin-bottom: 4px;
+}
+.vfx-rht-btn {
+  flex: 1 1 auto;
+  font-size: 10px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(100, 116, 139, 0.55);
+  background: rgba(15, 23, 42, 0.85);
+  color: #cbd5e1;
+  cursor: pointer;
+}
+.vfx-rht-btn:hover {
+  border-color: #38bdf8;
+  color: #f8fafc;
+}
+/* ===== 新特效 CSS 编写区 END ===== */
+</style>
+</head>
+<body>
+<div id="tactics-app"></div>
+<script>
+window.__RPG_ASSET_BASE__ = './demo-rht-assets';
+</script>
+<script type="module" src="./demo-rht-vfx.mjs"></script>
+</body>
+</html>
