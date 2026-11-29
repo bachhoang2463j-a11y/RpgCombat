@@ -1245,3 +1245,9 @@
 - 文件：`tactics/src/{dialogue-settings,dialogue}.mjs`、`tactics/tactics.css`、`integration-test/fixtures/tactics/battle-dialogue-node-cases.mjs`、`tactics/mvp-standalone.html`。
 - 验证：语法及相关源码 31/31，产物对话及旁白 20/20、救援撤离 10/10、典型战局后端 63/63，关键模块入包、零外部业务 import、一个脚本闭合。唯一全量停在既有 `FEEDBACK-AV` 的 `FB-AV09`、`FB-AV10`：`8aa211b` 已取消被动嘲讽音效，两条断言仍期望播放；本轮未改旧行为或重跑全量。
 - IAB 单文件：非致命按钮 60×16、开关跨刷新保留；模拟 API 拉取、选填、手填、测试成功与 HTTP 404、切换预设隔离均验证。仅在测试页跳过被 IAB 节流的开场镜头后，实点防御主行动 −1、TP +25 并入战报。未使用外部 LLM 或进行安卓验证。
+
+## 2026-11-29 · 战报去走路流水与对白触发前移（56b8c81）
+- 战报：普通走格不写原文，保留移动扣费和借机截停；结算省略行动起止与常规跳跃、冲刺，把关键术式命中按伤势、护盾和击倒结果汇总。参考回合制原版的时序与关键术式分层，战棋仍只做本地结算。
+- 对白：结算后即时消费战斗事实，敌我首次攻击技能与我方在敌回合的首次反应独立去重；队友真正回血才触发治疗对白，保留倒下、保命、看破及智慧敌低血等事件。不改气泡样式；敌方三档提示词文案待确认，未进入本轮产物。
+- 文件：`tactics/src/{battle,battle-digest,battle-narration,main}.mjs`、`integration-test/fixtures/tactics/{battle-digest,battle-narration,battle-report}-node-cases.mjs`、`tactics/mvp-standalone.html`。
+- 验证：源码对白 13/13、旁白 10/10、摘要 18/18、记录 23/23；全量仍停在已知 `FB-AV09/10`。单文件对白与旁白 23/23、战报 15/15、79 模块入包、无外部业务 import、仅一个脚本闭合。IAB 单文件实点玛德琳防御，主行动耗尽、TP +25、无攻击对白；实页未跑通完整攻击对白链路。未调用外部 LLM，未测安卓。
