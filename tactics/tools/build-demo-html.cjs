@@ -26,7 +26,7 @@ const REQUIRED_INPUTS = [
   'src/reaction-prompt.mjs', 'src/ui-shell.mjs', 'src/hero-flame-fx.mjs',
   'src/screen-atmos.mjs', 'src/screen-showpiece.mjs', 'src/guard-barrier-fx.mjs', 'src/status-ui.mjs', 'src/lore.mjs',
   'src/scenario-data.mjs', 'src/regions.mjs', 'src/perception.mjs', 'src/barriers.mjs', 'src/unit-view.mjs',
-  'src/bgm-library.mjs', 'src/bgm-director.mjs', 'src/battle-report.mjs',
+  'src/bgm-library.mjs', 'src/bgm-director.mjs', 'src/battle-report.mjs', 'src/battle-digest.mjs',
   '典型对局-战棋版.yaml',
 ];
 // 复用模块关键函数必须进入产物（防止 tree-shaking 或误删导致"复用"名不副实）
@@ -48,7 +48,7 @@ const REQUIRED_SYMBOLS = ['playEnemyWindup', 'playAttackIdentityFx', 'playHitFee
   'createBgmDirector', 'createBattleMood', 'BGM_TRACKS', 'BGM_POOLS', 'COMEBACK_POOL',
   'sprintReachable', 'previewApproach', 'dismissField', 'dismissOwnField',
   'resolveBoostModifiers', 'applyBoostSkill', 'boostAffordable', 'cycleBoost', 'consumeBoost', 'awardBoostKill',
-  'formatBattleAction', 'formatBattleCosts', 'formatBattleEvent', 'formatBattlePreparation'];
+  'formatBattleAction', 'formatBattleCosts', 'formatBattleEvent', 'formatBattlePreparation', 'buildBattleDigest', 'getBattleDigest'];
 
 const entry = [
   "import { createApp } from './src/main.mjs';",

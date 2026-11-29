@@ -45,7 +45,9 @@ function applyToTarget(rt, { caster, target, slot, def, power, turns, skill, ski
         const o = passive.onOverheal({ caster, target, oldHp, healAmount: amount });
         if (o && o.shield > 0) { ref.shield = (ref.shield || 0) + o.shield; overheal = o.shield; }
       }
-      rt.addLog(caster.name + ' 治疗 ' + target.name + ' +' + (ref.hp - oldHp) + ' HP' + (burning ? '（燃烧下治疗减半）' : '') + (overheal ? ' · 溢出转盾+' + overheal : ''));
+      rt.addLog(caster.name + ' 治疗 ' + target.name + ' +' + (ref.hp - oldHp) + ' HP' + (burning ? '（燃烧下治疗减半）' : '') + (overheal ? ' · 溢出转盾+' + overheal : ''),
+        { kind: oldHp <= 0 && ref.hp > 0 ? 'revive' : 'heal', casterId: caster.id, targetId: target.id, slot: slot.index,
+          vitals: { hpBefore: oldHp, hpAfter: ref.hp, maxHp: ref.maxHp, shieldBefore, shieldAfter: ref.shield || 0 } });
       return { kind: 'heal', targetId: target.id, tag: slot.tag, value: ref.hp - oldHp, burning, overheal, crit: multiplier > 1,
         healBeforeSuppression: effPower, healAfterSuppression: amount, healSuppressed: effPower - amount,
         hpBefore: oldHp, hpAfter: ref.hp, hpCapped: Math.max(0, oldHp + amount - ref.maxHp),
@@ -71,12 +73,15 @@ function applyToTarget(rt, { caster, target, slot, def, power, turns, skill, ski
       const value = negative ? -Math.abs(effPower) : Math.abs(effPower);
       const buff = { type: def.field, value, duration: def.consumable ? Infinity : turns, isConsumable: !!def.consumable, sourceKey: source.effectId };
       rt.registerBuff(target, buff, source);
-      rt.addLog(target.name + ' ' + (negative ? '' : '') + slot.tag.replace(/\[|\]/g, '') + ' ' + (negative ? '-' : '+') + Math.abs(effPower) + ' · ' + turns + '回');
+      rt.addLog(target.name + ' ' + (negative ? '' : '') + slot.tag.replace(/\[|\]/g, '') + ' ' + (negative ? '-' : '+') + Math.abs(effPower) + ' · ' + turns + '回',
+        { kind: 'buff', casterId: caster.id, targetId: target.id, tag: slot.tag.replace(/\[|\]/g, ''), slot: slot.index, value, turns });
       return { kind: 'buff', targetId: target.id, tag: slot.tag, field: def.field, value, turns, crit: multiplier > 1 && !(slot.target === 'self' && def.selfCost) };
     }
     case 'shield': {
-      ref.shield = (ref.shield || 0) + effPower;
-      rt.addLog('为 ' + target.name + ' 附加 ' + effPower + ' 点护盾');
+      const shieldBefore = ref.shield || 0;
+      ref.shield = shieldBefore + effPower;
+      rt.addLog('为 ' + target.name + ' 附加 ' + effPower + ' 点护盾',
+        { kind: 'shield', casterId: caster.id, targetId: target.id, slot: slot.index, vitals: { shieldBefore, shieldAfter: ref.shield } });
       return { kind: 'shield', targetId: target.id, tag: slot.tag, value: effPower, crit: multiplier > 1 };
     }
     case 'dot': {

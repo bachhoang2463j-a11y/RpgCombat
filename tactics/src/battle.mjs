@@ -24,6 +24,7 @@ import { rageAtkMultiplier, applyTypeResist, hasVariantTag, immunityReason, isIm
 import { statusKeyOf, ROUND_TIME } from './scheduler.mjs';
 import { skillActionKind, actionBalance, actionPayment, spendAction } from './actions.mjs';
 import { applyBoostSkill, boostAffordable, nextBoostTier } from './boost.mjs';
+import { buildBattleDigest } from './battle-digest.mjs';
 import { formatBattleAction, formatBattleCosts, formatBattlePosition, formatBattleEvent, formatBattlePreparation } from './battle-report.mjs';
 
 export const BASIC_ATTACK = {
@@ -116,6 +117,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     random,
   };
   let log = [];
+  let reportRefs = [], reportReactionId = null, digestMemo;
   let domainEvents = [];
   let fieldBlocks = new Set();
   const rageVisualActive = new Set();
@@ -190,14 +192,33 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
     return result;
   }
-  function addLog(text) { log.push(text); }
+  function addLog(text, fact, eventIndex) {
+    reportRefs.push({ at: ctx.now(), actionId: runId + ':action:' + actionSerial,
+      attackId: currentAttackId(), segmentId: activeSegment?.segmentId, reactionId: reportReactionId, fact, eventIndex });
+    log.push(text);
+  }
+  function reportCast(caster, skill, targetIds, phase, aim, barrierId) {
+    const tier = skill.isLegendary ? '传奇' : skill.isHighTier ? '高阶' : null;
+    const aimKey = barrierId || (!targetIds.length && aim ? JSON.stringify([aim.x ?? aim.col, aim.y ?? aim.row]) : null);
+    addLog(formatBattleAction(caster, skill, targetIds.map(id => byId.get(id).name), { phase, aim }),
+      { kind: 'cast', casterId: caster.id, skillKey: skillKey(skill), skillName: skill.name, phase, targetIds, aimKey, tier, boostTier: skill.boostTier || 0 });
+  }
+  function getBattleDigest({ final = false } = {}) {
+    const terminal = state.combatState.clock?.terminal;
+    if (!digestMemo || digestMemo.runId !== runId || digestMemo.logLength !== log.length || digestMemo.terminal !== terminal) {
+      digestMemo = { runId, logLength: log.length, terminal };
+    }
+    const mode = final ? 'final' : 'ongoing';
+    return digestMemo[mode] ??= buildBattleDigest({ log, refs: reportRefs, events: domainEvents, units, terminal,
+      openingShields: opening.resources.map(({ id, shield }) => [id, shield]) }, { final });
+  }
   function emit(type, fields = {}) {
     const seq = domainEvents.length + 1;
     const event = { seq, eventId: runId + ':event:' + seq, runId, actionId: runId + ':action:' + actionSerial,
       at: ctx.now(), attackId: currentAttackId(), ...activeSegment, type, ...structuredClone(fields) };
     domainEvents.push(event);
     const report = formatBattleEvent(event, id => byId.get(id)?.name || id);
-    if (report) addLog(report);
+    if (report) addLog(report, { kind: 'event' }, seq - 1);
     const visionChanged = ['unit-moved', 'unit-jumped', 'unit-charged', 'unit-teleported', 'unit-displaced', 'guard-committed', 'barrier-created', 'barrier-removed', 'region-created', 'region-expired', 'obstacle-destroyed'].includes(type);
     syncFocus(visionChanged);
     if (['unit-moved', 'unit-charged', 'unit-teleported', 'unit-displaced', 'guard-committed', 'barrier-created', 'barrier-removed', 'region-created', 'region-expired'].includes(type)) syncFieldBlocks();
@@ -353,7 +374,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         const shieldAfter = hero.ref.shield || 0;
         const dealt = Math.min(hero.ref.hp, hpDmg);
         hero.ref.hp = Math.max(0, hero.ref.hp - hpDmg);
-        addLog('☠️ 自爆命中 ' + hero.name + ' -' + dealt + ' HP' + (shieldDmg ? '（破盾' + shieldDmg + '）' : ''));
+        addLog('☠️ 自爆命中 ' + hero.name + ' -' + dealt + ' HP' + (shieldDmg ? '（破盾' + shieldDmg + '）' : ''),
+          { kind: 'self-destruct-hit', casterId: enemy.id, targetId: hero.id, vitals: { hpBefore, hpAfter: hero.ref.hp, maxHp: hero.ref.maxHp, shieldBefore, shieldAfter } });
         affectedTargets.push({ targetId: hero.id, hit: true, maxHp: hero.ref.maxHp, hpBefore, hpDmg: dealt, shieldDmg,
           shieldBefore, shieldAfter, rawDmg: raw, resistance, fatalResult: sdFatalResult,
           segmentId: runId + ':' + currentAttackId() + ':slot:self-destruct:segment:' + deathSegment,
@@ -632,6 +654,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     removed.forEach(barrier => removeBarrierResult(barrier, 'destroyed'));
     generation++; runId = 'battle:' + instanceId + ':' + generation;
     activeSegment = null;
+    digestMemo = null;
     pendingSelfDestructs.clear();
     attackStack.length = 0;
     resources = null;
@@ -645,7 +668,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     target.ref.hp -= damage;
     emit('status-tick', { unitId: target.id, casterId: ev.source?.casterId, kind: ev.kind, damage, hpAfter: target.ref.hp,
       layers: buffsOf(target.id).filter(b => b.type === ev.kind).length, ...(extra ? { extra: '推撞' } : {}) });
-    addLog(target.name + ' · ' + (ev.kind === 'poison' ? '中毒' : '燃烧') + ' -' + damage + ' HP' + (extra ? '（推撞触发）' : ''));
+    addLog(target.name + ' · ' + (ev.kind === 'poison' ? '中毒' : '燃烧') + ' -' + damage + ' HP' + (extra ? '（推撞触发）' : ''),
+      { kind: 'status-damage', targetId: target.id, vitals: { hpBefore: target.ref.hp + damage, hpAfter: target.ref.hp, maxHp: target.ref.maxHp } });
     if (target.ref.hp <= 0) handleDown(target, 'dot', ev.source?.casterId);
     else runEnemyThresholdVariants(target);
   }
@@ -673,7 +697,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         target.ref.hp = Math.min(target.ref.maxHp, target.ref.hp + (ev.strength || 0));
         const healed = target.ref.hp - before;
         if (healed > 0) {
-          addLog('🌿 ' + target.name + ' 【再生】回复 ' + healed + ' HP');
+          addLog('🌿 ' + target.name + ' 【再生】回复 ' + healed + ' HP',
+            { kind: 'regen', targetId: target.id, vitals: { hpBefore: before, hpAfter: target.ref.hp, maxHp: target.ref.maxHp } });
           emit('variant-trigger', { unitId: target.id, trigger: 'regen', healed, hpBefore: before, hpAfter: target.ref.hp });
         }
       }
@@ -746,7 +771,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       buffsOf(target.id).splice(0).forEach(b => { if (b._source) dispatchClock(state, { type: 'removeStatus', unitId: target.id, source: b._source }); });
       dispatchBattleClock({ type: 'reenterUnit', unitId: target.id });
       emit('variant-trigger', { attackId: currentAttackId(), unitId: target.id, trigger: 'revive', cause, hpBeforeDeath: 0, hpAfter: target.ref.hp });
-      addLog(target.name + ' 触发【复活】！以 30% 生命重新站起（剩余 ' + target.ref.reviveCount + ' 次）');
+      addLog(target.name + ' 触发【复活】！以 30% 生命重新站起（剩余 ' + target.ref.reviveCount + ' 次）', { kind: 'revive', targetId: target.id, vitals: { shieldAfter: 0 } });
       return false;
     }
     if (exposureOf(target.id)) delete state.combatState.exposure[target.id];
@@ -763,7 +788,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
     emit('unit-down', { unitId: target.id, cause, sourceId, isSummon: !!target.isSummon, summonOwnerId: target.summonOwnerId || null,
       position: { ...placementsById[target.id] }, hpAfter: target.ref.hp });
-    addLog(target.name + (target.side === 'hero' ? ' 倒地' : ' 死亡'));
+    addLog(target.name + (target.side === 'hero' ? ' 倒地' : ' 死亡'), { kind: 'down', targetId: target.id, casterId: sourceId, cause });
     creditEnemyDefeat(target, sourceId);
     awardBoostKill(target, sourceId);
     const selfDestruct = target.side === 'enemy' && selfDestructProfile(target);
@@ -1726,6 +1751,11 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   // 执行反应技能：扣费一次、槽位照常结算；看破→整段取消；回避 buff→二次闪避判定（纯看回避值）；
   // 反击槽→立即反击（FX01 口径保留）。
   function executeReaction(responder, rskill, attacker, incomingSkill) {
+    const previous = reportReactionId;
+    try { return resolveReaction(responder, rskill, attacker, incomingSkill); }
+    finally { reportReactionId = previous; }
+  }
+  function resolveReaction(responder, rskill, attacker, incomingSkill) {
     const key = skillKey(rskill);
     responder.ref.mp -= rskill.cost || 0;
     responder.ref.hp -= rskill.hpCost || 0;
@@ -1744,8 +1774,9 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const reactionUsed = emit('reaction-used', { attackId: currentAttackId(), responderId: responder.id, skillName: rskill.name,
       costs: { mp: rskill.cost || 0, hp: rskill.hpCost || 0, tp: rskill.tpCost || 0 }, bindings,
       usesLeft: usesLeft(responder.id, rskill), cooldownAt: skillCooldownAt(responder.id, key) });
-    addLog(formatBattleAction(responder, rskill, [attacker.name], { phase: '反应' }));
-    addLog(formatBattleCosts(responder, rskill, {}, { ...reactionUsed.costs, uses: rskill.maxUses > 0 ? 1 : 0, usesRemaining: reactionUsed.usesLeft }));
+    reportReactionId = reactionUsed.eventId;
+    reportCast(responder, rskill, [attacker.id], '反应');
+    addLog(formatBattleCosts(responder, rskill, {}, { ...reactionUsed.costs, uses: rskill.maxUses > 0 ? 1 : 0, usesRemaining: reactionUsed.usesLeft }), { kind: 'cost' });
     if (bindings) addLog('施展材料：' + bindings);
     const rCrit = rollSkillCrit(responder, rskill);
     // 看破：整个来袭技能被无效化（先于其它槽位）
@@ -1758,7 +1789,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
           drainedEffects.push(...applied.applied);
         }
       }
-      addLog('⛔ ' + responder.name + ' 施展【' + rskill.name + '】看穿了敌方气路，【' + incomingSkill.name + '】被彻底无效化！');
+      addLog('⛔ ' + responder.name + ' 施展【' + rskill.name + '】看穿了敌方气路，【' + incomingSkill.name + '】被彻底无效化！',
+        { kind: 'cast-prevented', casterId: responder.id, targetId: attacker.id, tag: '被看破' });
       return { ok: true, canceled: true, dodged: false, shift: null, crit: rCrit.crit, reactionUsed, fxTag: rskill.fxTag || null,
         drained: drainedEffects.reduce((n, e) => n + (e.drained || 0), 0), effects: drainedEffects };
     }
@@ -1784,7 +1816,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       if (dodged) {
         const tpBefore = responder.ref.tp || 0;
         responder.ref.tp = Math.min(responder.ref.maxTp || 100, tpBefore + 5);
-        addLog(responder.name + ' 反应闪避成功 · TP ' + tpBefore + '→' + responder.ref.tp);
+        addLog(responder.name + ' 反应闪避成功 · TP ' + tpBefore + '→' + responder.ref.tp,
+          { kind: 'cast-prevented', casterId: responder.id, targetId: attacker.id, tag: '被闪避' });
       }
       return { ok: true, canceled: false, dodged, crit: rCrit.crit, reactionUsed };
     }
@@ -1817,7 +1850,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     attacker.ref.hp = Math.max(0, hpBefore - hpDmg);
     const hpAfter = attacker.ref.hp;
     const dealt = hpBefore - hpAfter;
-    addLog('⚔️ ' + defender.name + ' 趁势反击！' + attacker.name + ' -' + dealt + ' HP' + (shieldDmg ? '（破盾' + shieldDmg + '）' : ''));
+    addLog('⚔️ ' + defender.name + ' 趁势反击！' + attacker.name + ' -' + dealt + ' HP' + (shieldDmg ? '（破盾' + shieldDmg + '）' : ''),
+      { kind: 'counter-hit', casterId: defender.id, targetId: attacker.id, vitals: { hpBefore, hpAfter, maxHp, shieldBefore, shieldAfter } });
     if (defender.classType === '防守者' && (hpDmg > 0 || shieldDmg > 0)) {
       defender.ref.baseTauntBonus = (defender.ref.baseTauntBonus || 0) + 20;
       emit('passive-gain', { unitId: defender.id, passive: '防守反击', kind: 'taunt', value: 20 });
@@ -1859,7 +1893,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     attacker.ref.hp = Math.max(0, hpBefore - hpDmg);
     const hpAfter = attacker.ref.hp;
     const dealt = hpBefore - hpAfter;
-    addLog('⚔️ ' + defender.name + ' 发动【强力反击】！' + attacker.name + ' -' + dealt + ' HP' + (shieldDmg ? '（破盾' + shieldDmg + '）' : ''));
+    addLog('⚔️ ' + defender.name + ' 发动【强力反击】！' + attacker.name + ' -' + dealt + ' HP' + (shieldDmg ? '（破盾' + shieldDmg + '）' : ''),
+      { kind: 'counter-hit', casterId: defender.id, targetId: attacker.id, vitals: { hpBefore, hpAfter, maxHp, shieldBefore, shieldAfter } });
     const granted = passive.onPowerCounter ? passive.onPowerCounter(defender) : null;
     if (granted && granted.resetTaunt) {
       const list = buffsOf(defender.id);
@@ -2167,7 +2202,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const r = resources, key = skillKey(skill), logFrom = log.length, eventFrom = domainEvents.length;
     const costSummary = { main: valid.mainCost + valid.skillMainCost, aux: valid.auxCost, universal: valid.universalCost,
       mp: skill.cost || 0, hp: skill.hpCost || 0, tp: skill.tpCost || 0, uses: 0, bindings: null, ammoShots: 0 };
-    addLog(formatBattleAction(u, skill, [], { phase: '准备' }));
+    reportCast(u, skill, [], '准备');
     spendAction(r, valid);
     u.ref.mp -= costSummary.mp; u.ref.hp -= costSummary.hp;
     u.ref.tp = (u.ref.tp || 0) - costSummary.tp;
@@ -2178,7 +2213,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
     costSummary.bindings = consumeBindings(u, skill);
     consumeParentItem(u, skill, costSummary);
-    addLog(formatBattleCosts(u, skill, valid, { ...costSummary, usesRemaining: usesLeft(u.id, skill) }));
+    addLog(formatBattleCosts(u, skill, valid, { ...costSummary, usesRemaining: usesLeft(u.id, skill) }), { kind: 'cost' });
     if (costSummary.bindings) addLog('施展材料：' + costSummary.bindings);
     if (skill.cooldownTurns > 0) {
       dispatchClock(state, { type: 'applyCooldown', unitId: u.id, skillKey: key, duration: skill.cooldownTurns * ROUND_TIME });
@@ -2249,7 +2284,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       }
     }
     const allTargets = [...new Set(slots.flatMap(s => s.targetIds || []))];
-    addLog(formatBattleAction(u, skill, allTargets.map(id => byId.get(id).name), { phase: preparing || chargeRelease ? '释放' : skill.isItem ? '使用' : '施展', aim: query.aim }));
+    reportCast(u, skill, allTargets, preparing || chargeRelease ? '释放' : skill.isItem ? '使用' : '施展', query.aim, query.aim?.barrierId);
 
     // 费用一次（就绪释放不再支付；普通技能整次一次）
     if (!preparing) {
@@ -2266,9 +2301,9 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       notifyManaSpent(u, skill.cost || 0);
       costSummary.bindings = consumeBindings(u, skill, { excludeAmmo: damageSlots.length > 0 });
       consumeParentItem(u, skill, costSummary);
-      addLog(formatBattleCosts(u, skill, valid, { ...costSummary, usesRemaining: usesLeft(u.id, skill) }));
+      addLog(formatBattleCosts(u, skill, valid, { ...costSummary, usesRemaining: usesLeft(u.id, skill) }), { kind: 'cost' });
       if (costSummary.bindings) addLog('施展材料：' + costSummary.bindings);
-    } else addLog(u.name + ' · 【' + skill.name + '】释放：准备时已支付费用，本次不再扣费');
+    } else addLog(u.name + ' · 【' + skill.name + '】释放：准备时已支付费用，本次不再扣费', { kind: 'cost' });
     consumeBoost(skill);
     // 大招释放：预检通过并付费后清空充能；看破取消效果，不返还施法成本。
     if (chargeRelease) {
@@ -2477,7 +2512,12 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
               }
               ok = bdg.targetHit[target.id];
             }
-            if (!ok) { addLog('【' + slot.tag.replace(/\[|\]/g, '') + '】妨害随攻击一同落空，未能施加到 ' + target.name); continue; }
+            if (!ok) {
+              const tag = slot.tag.replace(/\[|\]/g, '');
+              addLog('【' + tag + '】妨害随攻击一同落空，未能施加到 ' + target.name,
+                { kind: 'effect-miss', casterId: u.id, targetId: target.id, slot: slot.index, tag });
+              continue;
+            }
           }
           const hpBefore = target.ref.hp;
           const applied = applyBattleEffect({ caster: u, slot, targets: [target], skill: eff, skillKey: key, multiplier: skillCrit.multiplier });
@@ -2506,7 +2546,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (u.ref.hp > 0) {
       const tpBefore = u.ref.tp || 0;
       u.ref.tp = Math.min(u.ref.maxTp || 100, tpBefore + ((skill.boostBase || skill) === BASIC_ATTACK ? 20 : 5));
-      addLog(u.name + ' · 【' + skill.name + '】行动奖励 · TP ' + tpBefore + '→' + u.ref.tp);
+      addLog(u.name + ' · 【' + skill.name + '】行动奖励 · TP ' + tpBefore + '→' + u.ref.tp, { kind: 'reward' });
     }
     return { ok: true, boostTier: skill.boostTier || 0, hits, shots, effects, barrierHits: Object.values(bdg.barrierHits || {}), events: domainEvents.slice(eventStart), ammoEvents, summons: summons.map(s => s.id), query, casterId: u.id, skill, aim: { ...aim },
       facing: p.facing, incomingType, canceled: canceled.value, crit: skillCrit.crit, costSummary, charge: chargeInfo, chargeRelease, logFrom, logTo: log.length };
@@ -2633,7 +2673,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const hitResult = baseSkill.guaranteedHit ? { hit: true, attackRoll: null, dodgeRoll: null }
       : resolveHit({ hitBonus: cStats.hit }, { evasion: target.ref.evasion || 0, evaBonus: tStats.eva + dodgeCapBonus + tactics.evaDelta }, baseSkill, random);
     if (!hitResult.hit) {
-      addLog(caster.name + ' · ' + skill.name + ' → ' + target.name + ' 闪避');
+      addLog(caster.name + ' · ' + skill.name + ' → ' + target.name + ' 闪避', { kind: 'dodge', casterId: caster.id, targetId: target.id, slot: slotIndex });
       // 命中结论账本：已判定即 resolved（miss 不覆写此前 targetHit=true，多段至少一次命中共享）
       if (!bdg.targetResolved[target.id]) { bdg.targetResolved[target.id] = true; bdg.targetHit[target.id] = false; }
       const rawDmg = dodgeRaw(target);
@@ -2727,7 +2767,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       + (tactics.backstab ? ' · 背袭' : tactics.lowCover ? ' · 低墙掩护' : '')
       + ' · HP ' + hpBefore + '/' + maxHp + '→' + target.ref.hp + '/' + maxHp + ' · 护盾 ' + shieldBefore + '→' + shieldAfter
       + ' · TP ' + targetTpBefore + '→' + target.ref.tp + (totalShots > 1 ? ' · 第' + shotIndex + '段' : '')
-      + (raw0 !== raw ? ' · 抗性减伤' + (raw0 - raw) : ''));
+      + (raw0 !== raw ? ' · 抗性减伤' + (raw0 - raw) : ''),
+      { kind: 'hit', casterId: caster.id, targetId: target.id, slot: slotIndex, vitals: { hpBefore, hpAfter: target.ref.hp, maxHp, shieldBefore, shieldAfter } });
     // 眩晕槽附带（钢体免疫）
     if (slot.definition.stun && target.ref.hp > 0) {
       if (isImmuneToStun(target, buffsOf(target.id))) addLog(target.name + ' 免疫了眩晕（钢体）');
@@ -2750,7 +2791,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       const cBefore = caster.ref.hp;
       caster.ref.hp = Math.min(caster.ref.maxHp, caster.ref.hp + heal);
       const healed = caster.ref.hp - cBefore;
-      addLog(caster.name + ' 【吸血】回复 ' + healed + ' HP');
+      addLog(caster.name + ' 【吸血】回复 ' + healed + ' HP',
+        { kind: 'leech', targetId: caster.id, vitals: { hpBefore: cBefore, hpAfter: caster.ref.hp, maxHp: caster.ref.maxHp } });
       if (healed > 0) emit('variant-trigger', { attackId: currentAttackId(), unitId: caster.id, sourceId: target.id, targetId: caster.id,
         trigger: 'leech', healed, hpBefore: cBefore, hpAfter: caster.ref.hp });
     }
@@ -2761,7 +2803,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       const r = calculateDamage(reflectRaw, { def: aStats.def, shield: caster.ref.shield || 0 }, { defending: isDefending(caster) });
       const cHpBefore = caster.ref.hp, cShieldBefore = caster.ref.shield || 0;
       caster.ref.hp = Math.max(0, caster.ref.hp - r.hpDmg);
-      addLog('🌵 ' + target.name + ' 的【荆棘】反弹 ' + Math.min(cHpBefore, r.hpDmg) + ' HP → ' + caster.name);
+      addLog('🌵 ' + target.name + ' 的【荆棘】反弹 ' + Math.min(cHpBefore, r.hpDmg) + ' HP → ' + caster.name,
+        { kind: 'thorn', casterId: target.id, targetId: caster.id, vitals: { hpBefore: cHpBefore, hpAfter: caster.ref.hp, maxHp: caster.ref.maxHp } });
       emit('variant-trigger', { attackId: currentAttackId(), unitId: target.id, sourceId: target.id, targetId: caster.id,
         trigger: 'thorn', isMelee: true, reflected: r.hpDmg > 0, hpDmg: r.hpDmg, shieldDmg: 0,
         hpBefore: cHpBefore, hpAfter: caster.ref.hp, shieldBefore: cShieldBefore, shieldAfter: caster.ref.shield || 0, maxHp: caster.ref.maxHp });
@@ -3097,7 +3140,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     Object.assign(state, emptyBattleState(state.sceneId, state.battleId));
     rageVisualActive.clear();
     fieldBlocks.clear();
-    resources = null; log = []; domainEvents = []; actionSerial = 0; attackSerial = 0; summonSerial = 0;
+    resources = null; log = []; reportRefs = []; digestMemo = null; domainEvents = []; actionSerial = 0; attackSerial = 0; summonSerial = 0;
     pendingSelfDestructs.clear();
     attackStack.length = 0;
     ctx.scene = scene;
@@ -3113,7 +3156,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     setVisibleUnitIds(ids) { visibleIds = ids ? ids.slice() : null; },
     canUseSkill, skillStatus, canUseReaction, canUseItem, itemSkill: itemAsSkill, startPreparation, canStationaryPrepare, stationaryStatus, previewStationaryStart, canAdvancePreparation, advancePreparation, cancelPreparation,
     previewAttack, previewApproach, previewRetarget, teleportCells, beginAttack, attack, beginUseItem, useItem, resolveSelfDestruct, predictAttack, defend, recoverEnemyMp, previewReady, ready,
-    getEffectiveUnit, statsOf, buffsOf,
+    getEffectiveUnit, statsOf, buffsOf, getBattleDigest,
     previewGuardCandidates, queryBarrierTargets(skill) {
       return ctx.barriers.map(barrier => queryAttack(ctx, currentId(), effectiveSkill(skill), { barrierId: barrier.id }))
         .filter(q => q.ok).map(q => ({ ...q.barrierTargets[0], query: q }));
