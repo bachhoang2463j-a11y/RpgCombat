@@ -41,7 +41,7 @@ function createReactionCase(source, skill, observe = () => {}) {
   const incoming = (skill.sheshenTarget && skill.sheshenTarget !== 'all') ? skill.sheshenTarget
     : (skill.kanpoTarget && skill.kanpoTarget !== 'all') ? skill.kanpoTarget
       : (skill.reactionTarget && skill.reactionTarget !== 'all') ? skill.reactionTarget : '近战';
-  const attack = { name: 'reaction-probe', type: '[伤害]', power: 60, hit: 100, cost: 0, damageType: incoming,
+  const attack = { name: 'reaction-probe', type: '[伤害]', power: skill.kanpoTarget ? 101 : 60, hit: 100, cost: 0, damageType: incoming,
     range: { type: '单体', castRange: 10 }, actionCost: { main: 1, aux: 0 } };
   const attacker = { id: 'attacker', name: '攻击者', side: 'enemy', controller: 'player', footprint: { width: 1, height: 1 },
     ref: { hp: 500, maxHp: 500, mp: 100, maxMp: 100, tp: 0, maxTp: 100, atk: 10, def: 0, spd: 300, evasion: 0, moveDistance: 6, perception: 50 }, skills: [], items: [] };

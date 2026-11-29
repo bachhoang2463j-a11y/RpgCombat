@@ -20,6 +20,8 @@ import { createDialogueBubbles } from './dialogue-bubbles.mjs';
 import { resolveAvatarUrl, splitEmojiName } from './unit-view.mjs';
 import { TEST_ROOM } from './scene.mjs';
 import { createBattle, BASIC_ATTACK } from './battle.mjs';
+import { BATTLE_SETTINGS_KEY, normalizeBattleSettings } from './battle-settings.mjs';
+import { applyOpeningMutations } from './variant-rules.mjs';
 import { actionBalance } from './actions.mjs';
 import { boostAffordable, BOOST_TP_COST } from './boost.mjs';
 import { getVisibleTurnQueue } from './clock.mjs';
@@ -232,7 +234,8 @@ export function buildViewData(block, resolvedHeroes, scene, positions, combatTok
         bars: { hp: src.hp == null ? src.maxHp : src.hp, maxHp: src.maxHp || 0, mp: src.mp == null ? src.maxMp : src.mp, maxMp: src.maxMp || 0 },
         skills: linkSkillGroupRows(Array.isArray(src.skills) ? src.skills : []),
         items: Array.isArray(src.items) ? src.items : [],
-        ref: src, classType: src.classType, ...(src.level == null ? {} : { level: src.level }),
+        ref: src, classType: src.classType, ...(side === 'enemy' && src.attrTags?.length ? { attrTags: src.attrTags } : {}),
+        ...(src.level == null ? {} : { level: src.level }),
       });
     };
   (resolvedHeroes || []).forEach(h => addUnit(h, 'hero'));
@@ -396,13 +399,13 @@ export function createApp(rootEl, opts = {}) {
     for (const btn of musicPanel.querySelectorAll('[data-music-theme]')) {
       btn.classList.toggle('is-active', btn.dataset.musicTheme === state.theme);
     }
-    fillMusicTracks(musicPanel.querySelector('select'), state);
+    fillMusicTracks(musicPanel.querySelector('[data-music-track]'), state);
     musicPanel.querySelector('[data-music-toggle]').textContent = state.playing || state.loading ? '暂停' : '播放';
     musicPanel.querySelector('[data-music-auto]').disabled = state.mode === 'auto';
     if (state.volume > 0) lastNonZeroVol = state.volume;
     const pctText = Math.round(state.volume * 100);
-    musicPanel.querySelector('output').textContent = pctText + '%';
-    const slider = musicPanel.querySelector('input[type="range"]');
+    musicPanel.querySelector('.t-eq-pct').textContent = pctText + '%';
+    const slider = musicPanel.querySelector('.t-eq-slider');
     if (slider) slider.value = pctText;
     const muteBtn = musicPanel.querySelector('[data-music-mute]');
     if (muteBtn) {
@@ -424,20 +427,20 @@ export function createApp(rootEl, opts = {}) {
       const dur = EQ_DURATIONS[i % EQ_DURATIONS.length];
       return '<i class="t-eq-bar" style="animation-duration:' + dur + 's;animation-delay:-' + ((i * 0.09) % dur).toFixed(2) + 's"></i>';
     }).join('');
-    shell.openPanel('战斗配乐 · 音乐电台',
+    shell.openPanel('音乐电台 · 战场混音',
       '<div class="t-music-panel">' +
         '<div class="t-mp-hero"><div class="t-mp-disc" aria-hidden="true"></div><div class="t-mp-meta"><strong data-music-title></strong><span data-music-sub></span></div><span class="t-mp-badge" data-music-status></span></div>' +
         '<div class="t-mp-row"><span class="t-mp-label">曲库主题</span><div class="t-mp-seg-group"><button type="button" class="t-mp-seg" data-music-theme="octopath">八方旅人</button><button type="button" class="t-mp-seg" data-music-theme="e33">33号混搭</button></div></div>' +
-        '<label class="t-mp-row"><span class="t-mp-label">手动选曲</span><select><option value="">选择曲目</option></select></label>' +
-        '<div class="t-mp-row t-mp-vol"><span class="t-mp-label">频谱音量</span><button type="button" class="t-mp-mute" data-music-mute title="静音/恢复"></button><div class="t-eq-wrap"><div class="t-eq-bars">' + eqBarsHtml + '</div><input type="range" class="t-eq-slider" min="0" max="100" aria-label="音乐音量"></div><output class="t-eq-pct"></output></div>' +
+        '<label class="t-mp-row"><span class="t-mp-label">手动选曲</span><select data-music-track><option value="">选择曲目</option></select></label>' +
+        '<div class="t-mp-row t-mp-vol"><span class="t-mp-label">配乐音量</span><button type="button" class="t-mp-mute" data-music-mute aria-label="配乐静音／恢复" title="配乐静音／恢复"></button><div class="t-eq-wrap"><div class="t-eq-bars">' + eqBarsHtml + '</div><input type="range" class="t-eq-slider" min="0" max="100" aria-label="音乐音量"></div><output class="t-eq-pct"></output></div>' +
         '<div class="t-mp-actions"><button type="button" data-music-toggle></button><button type="button" data-music-next>下一首</button><button type="button" data-music-auto>恢复自动</button></div>' +
-      '</div>');
+        audioMixerHtml() + '</div>', 't-panel-music');
     musicPanel = shell.els.panelBody.querySelector('.t-music-panel');
     for (const btn of musicPanel.querySelectorAll('[data-music-theme]')) btn.onclick = () => bgm.setTheme(btn.dataset.musicTheme);
-    const select = musicPanel.querySelector('select');
+    const select = musicPanel.querySelector('[data-music-track]');
     select.onchange = () => { if (select.value) bgm.selectTrack(select.value); select.value = ''; };
     musicPanel.querySelector('[data-music-mute]').onclick = () => { const cur = bgm.state().volume; bgm.setVolume(cur > 0 ? 0 : (lastNonZeroVol || 0.30)); };
-    const slider = musicPanel.querySelector('input[type="range"]');
+    const slider = musicPanel.querySelector('.t-eq-slider');
     slider.oninput = () => bgm.setVolume(Number(slider.value) / 100);
     musicPanel.querySelector('[data-music-toggle]').onclick = () => bgm.togglePause();
     musicPanel.querySelector('[data-music-next]').onclick = () => bgm.nextTrack();
@@ -676,9 +679,16 @@ export function createApp(rootEl, opts = {}) {
   };
   shell.onAllyPin = (unitId) => { inspectPin = unitId; renderInspector(); };
   shell.onReset = () => restart();
+  let battleSettings = normalizeBattleSettings();
+  try { battleSettings = normalizeBattleSettings(JSON.parse(localStorage.getItem(BATTLE_SETTINGS_KEY))); } catch (_) {}
   const editor = createEditorPanel({
-    rpgUi: shell.rpgUi, shell, globalHtml: () => soundSettingsHtml(), validate: validateEditorDraft,
-    onSave: (d) => { editorDraft = d; persistEditorDraft(); editorDraft = null; restart(); },
+    rpgUi: shell.rpgUi, shell, globalHtml: () => presentationSettingsHtml(), validate: validateEditorDraft,
+    onSave: (d) => {
+      editorDraft = d; persistEditorDraft(); editorDraft = null;
+      battleSettings = d.battleSettings;
+      try { localStorage.setItem(BATTLE_SETTINGS_KEY, JSON.stringify(battleSettings)); } catch (_) {}
+      restart();
+    },
     onCancel: () => { editorDraft = null; },
   });
   shell.settings = { open: () => { if (!currentViewData) return false; editorDraft = makeEditorDraft(); editor.open(editorDraft); return true; } };
@@ -773,6 +783,7 @@ export function createApp(rootEl, opts = {}) {
         (u.items || []).forEach(it => { if (it.maxUses > 0) it.usesRemaining = it.maxUses; });
       }
     }
+    if (opts.playable) applyOpeningMutations(nextView.units, result.battleState, battleSettings);
     saveTacticsState(result.state);
     if (!openingStates.has(block.sceneId)) openingStates.set(block.sceneId, structuredClone(result.sceneState));
     currentYamlText = text;
@@ -814,7 +825,7 @@ export function createApp(rootEl, opts = {}) {
         currentState = result.state;
         lastResult = null;
         battle = createBattle({ units: currentViewData.units, placementsById: currentViewData.placementsById, scene, battleState: result.battleState,
-          random: scenario ? createSeededRandom(scenario.seed) : opts.random, summonProvider: scenario ? scenario.summonProvider : opts.summonProvider });
+          battleSettings, random: scenario ? createSeededRandom(scenario.seed) : opts.random, summonProvider: scenario ? scenario.summonProvider : opts.summonProvider });
         battle.start();
         unitStyles = resolveUnitStyles(currentViewData.units);
       }
@@ -2465,7 +2476,7 @@ export function createApp(rootEl, opts = {}) {
     const persistByName = new Map((saved?.heroes || []).map(h => [h.name, h.persist || {}]));
     const TIER = { legend: ['首领', 'bg-amber-950 text-amber-300 border-amber-700/60'], elite: ['精英', 'bg-violet-950 text-violet-300 border-violet-700/60'], fodder: ['杂兵', 'bg-slate-800 text-slate-300 border-slate-600/60'] };
     return {
-      tab: 'hero', open: new Set(),
+      tab: 'hero', open: new Set(), battleSettings: { ...battleSettings },
       units: currentViewData.units.map(u => {
         const explicit = Array.isArray(u.ref._explicit) ? u.ref._explicit.filter(k => CONFIG_PACKAGE_CONFIG_KEYS.includes(k)) : [];
         const tier = TIER[(unitStyles[u.id] || {}).tier] || TIER.fodder;
@@ -2576,6 +2587,7 @@ export function createApp(rootEl, opts = {}) {
       audioPrefs[key] = Number(t.value) / 100;
       const out = t.parentElement && t.parentElement.querySelector('output');
       if (out) out.textContent = t.value + '%';
+      t.style.setProperty('--mix-volume', t.value + '%');
       applyVolumes();
       if (e.type === 'change') saveAudioPrefs();
       return;
@@ -2586,52 +2598,63 @@ export function createApp(rootEl, opts = {}) {
     applyAudioPrefs();
   };
   shell.els.editorModal?.addEventListener('change', onAudioPrefChange);
-  shell.els.editorModal?.addEventListener('input', onAudioPrefChange);
+  shell.els.panelBody.addEventListener('change', onAudioPrefChange);
+  shell.els.panelBody.addEventListener('input', onAudioPrefChange);
   function toggleMute() {
     audioPrefs.muted = !audioPrefs.muted;
     saveAudioPrefs(); applyVolumes();
-    const box = shell.els.editorModal?.querySelector('[data-audio-pref="muted"]');
+    const box = shell.els.panelBody.querySelector('[data-audio-pref="muted"]');
     if (box) box.checked = audioPrefs.muted;
     shell.showLog(audioPrefs.muted ? '🔇 已静音（按 M 恢复）' : '🔊 声音已恢复', 'act', 1600);
   }
 
-  function soundSettingsHtml() {
+  function resourceIssuesHtml(rep, list, kind) {
+    const bad = list.filter(r => r.status === 'error');
+    const missing = rep.missing.filter(m => kind(m.kind));
+    return (bad.length ? '<div class="t-res-bad">加载失败：<br>' + bad.map(r => escapeText(r.url)).join('<br>') + '</div>' : '') +
+      (missing.length ? '<div class="t-res-bad">缺失：' + missing.map(m => escapeText(m.kind + ':' + m.detail)).join('，') + '</div>' : '');
+  }
+  const presentationResource = kind => kind === 'avatar' || kind === 'missing-webm';
+  function presentationSettingsHtml() {
     const rep = avHost.resourceReport();
-    const count = (list, st) => list.filter(r => r.status === st).length;
-    const bad = rep.audio.filter(r => r.status === 'error').concat(rep.images.filter(r => r.status === 'error'));
-    const chk = (k, label) => '<label class="flex items-center justify-between gap-2 text-[11px] text-slate-200 cursor-pointer py-0.5"><span>' + label + '</span><input type="checkbox" data-audio-pref="' + k + '"' + (audioPrefs[k] ? ' checked' : '') + '></label>';
-    const vol = (k, label) => '<label class="flex items-center justify-between gap-2 text-[11px] text-slate-200 py-0.5"><span class="whitespace-nowrap">' + label + '</span>' +
-      '<input type="range" min="0" max="100" step="5" class="flex-1" data-audio-pref="' + k + '" value="' + Math.round(audioPrefs[k] * 100) + '">' +
-      '<output class="w-9 text-right text-slate-400">' + Math.round(audioPrefs[k] * 100) + '%</output></label>';
-    const themes = [['baseline', '默认静音'], ['rain', '夜雨'], ['mist', '冷雾'], ['ruins', '废墟尘埃'], ['eldritch', '异界低光']];
-    return '<h4 class="t-panel-h">声音与资源</h4>' +
+    return '<div class="pt-2 border-t border-slate-700/60"><h4 class="t-panel-h">演出与资源</h4>' +
+      '<label class="flex items-center justify-between gap-2 text-slate-200 cursor-pointer py-0.5"><span>重复技能精简运镜</span>' +
+      '<input type="checkbox" data-audio-pref="liteCine"' + (audioPrefs.liteCine ? ' checked' : '') + '></label>' +
       '<div class="t-res-report"><div>资源基址：<code>' + escapeText(rep.assetBase) + '</code></div>' +
-      '<div>音频上下文：' + (rep.unlocked ? '已解锁（' + rep.audioState + '）' : '未解锁（首次点击/按键后解锁）') + '</div>' +
-      '<div>采样/语音：成功 ' + count(rep.audio, 'ok') + ' · 加载中 ' + count(rep.audio, 'loading') + ' · 失败 ' + count(rep.audio, 'error') + '</div>' +
-      '<div>头像：成功 ' + count(rep.images, 'ok') + ' · 失败 ' + count(rep.images, 'error') + '</div>' +
-      (bad.length ? '<div class="t-res-bad">加载失败：<br>' + bad.map(r => escapeText(r.url)).join('<br>') + '</div>' : '') +
-      (rep.missing.length ? '<div class="t-res-bad">缺失：' + rep.missing.map(m => escapeText(m.kind + ':' + m.detail)).join('，') + '</div>' : '') +
-      '<div class="mt-2 pt-2 border-t border-slate-700/60">' +
-      vol('volMaster', '主音量（含配乐）') + vol('volSfx', '战斗音效') + vol('volUi', '界面·提示·脚步') + vol('volVoice', '角色语音') + vol('volAtmo', '环境音') +
-      chk('muted', '静音（快捷键 M）') +
-      chk('liteCine', '重复技能精简运镜') +
-      '</div><div class="mt-2 pt-2 border-t border-slate-700/60">' +
-      chk('move', '步态移动音效（6 档真实采样）') +
-      chk('identity', '攻击身份音效') +
-      chk('variant', '怪物变体与抗性音效') +
-      chk('status', '异常状态发作音效') +
-      chk('selfDestruct', '死亡自爆音效') +
-      chk('atmoSound', '战场环境氛围音') +
-      '<label class="flex items-center justify-between gap-2 text-[11px] text-slate-200 mt-1"><span>环境音主题</span>' +
-      '<select data-audio-pref="atmoTheme" class="edit-input-game text-[11px] px-1.5 py-0.5">' +
+      '<div>头像：成功 ' + rep.images.filter(r => r.status === 'ok').length + ' · 失败 ' + rep.images.filter(r => r.status === 'error').length + '</div>' +
+      resourceIssuesHtml(rep, rep.images, presentationResource) + '</div></div>';
+  }
+  function audioMixerHtml() {
+    const toggle = (key, label) => '<label class="t-mix-toggle"><span>' + label + '</span><input type="checkbox" role="switch" data-audio-pref="' + key +
+      '"' + (audioPrefs[key] ? ' checked' : '') + '></label>';
+    const vol = (key, label) => {
+      const pct = Math.round(audioPrefs[key] * 100);
+      return '<label class="t-mix-volume"><span>' + label + '</span><input type="range" min="0" max="100" step="5" data-audio-pref="' + key +
+        '" style="--mix-volume:' + pct + '%" value="' + pct + '"><output aria-hidden="true">' + pct + '%</output></label>';
+    };
+    const themes = [['baseline', '默认静音'], ['rain', '夜雨'], ['mist', '冷雾'], ['ruins', '废墟尘埃'], ['eldritch', '异界低光']];
+    const rep = avHost.resourceReport();
+    const count = status => rep.audio.filter(r => r.status === status).length;
+    return '<section class="t-audio-mix" aria-label="音效设置"><div class="t-mix-heading"><strong>音效设置</strong><span>即时生效</span></div>' +
+      '<div class="t-mix-grid"><section class="t-mix-group t-mix-levels"><h4>总音量与分轨</h4>' +
+      vol('volMaster', '主音量（含配乐）') + vol('volSfx', '战斗音效') + vol('volUi', '界面 · 提示 · 脚步') + vol('volVoice', '角色语音') + vol('volAtmo', '环境音') +
+      toggle('muted', '全局静音（M）') + '</section>' +
+      '<section class="t-mix-group"><h4>战斗音效</h4>' + toggle('move', '步态移动') + toggle('identity', '攻击身份') + toggle('variant', '怪物变体与抗性') +
+      toggle('status', '异常状态发作') + toggle('selfDestruct', '死亡自爆') + '</section>' +
+      '<section class="t-mix-group"><h4>环境音</h4>' + toggle('atmoSound', '战场环境氛围音') +
+      '<label class="t-mix-theme"><span>环境音主题</span><select data-audio-pref="atmoTheme">' +
       themes.map(([v, n]) => '<option value="' + v + '"' + (audioPrefs.atmoTheme === v ? ' selected' : '') + '>' + n + '</option>').join('') +
-      '</select></label></div></div>';
+      '</select></label></section></div>' +
+      '<details class="t-mix-diagnostics"><summary>音频资源状态</summary><div>音频上下文：' +
+      (rep.unlocked ? '已解锁（' + rep.audioState + '）' : '未解锁（首次点击／按键后解锁）') + '</div>' +
+      '<div>采样／语音：成功 ' + count('ok') + ' · 加载中 ' + count('loading') + ' · 失败 ' + count('error') + '</div>' +
+      resourceIssuesHtml(rep, rep.audio, k => !presentationResource(k)) + '</details></section>';
   }
   function escapeText(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])); }
 
   // ---------- 键盘：数字键选技能 / Space 结束回合 / Enter 发动 / Esc 返回 ----------
   const onKey = e => {
-    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
     if (e.key === 'Escape') { if (retargetPrompt) { retargetPrompt.finish(null); return; } cancelStep(); return; }
     if (e.key === 'Enter' && retargetPrompt) { e.preventDefault(); retargetPrompt.finish(null); return; }
     if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey && !e.altKey) { toggleMute(); return; }

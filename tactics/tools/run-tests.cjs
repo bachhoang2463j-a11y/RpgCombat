@@ -187,6 +187,10 @@ const STAGES = {
     file: path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'status-variant-node-cases.mjs'),
     groups: ['TSV-01', 'TSV-02'], modules: [], requiredExports: [],
   },
+  'battle-settings': {
+    file: path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'battle-settings-node-cases.mjs'),
+    groups: ['BATTLE-SETTINGS'], modules: [], requiredExports: [],
+  },
   'bgm-director': {
     file: path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'bgm-director-node-cases.mjs'),
     groups: ['BGM'], modules: [], requiredExports: [],

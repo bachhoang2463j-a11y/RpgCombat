@@ -15,7 +15,7 @@ const { build: buildRpgUi } = require('./extract-rpg-ui.cjs');
 
 // 产物专项断言：本轮新增与核心模块必须真实入包（存在性，不是仅字符串出现）
 const REQUIRED_INPUTS = [
-  'src/main.mjs', 'src/battle.mjs', 'src/boost.mjs', 'src/actions.mjs', 'src/guard.mjs', 'src/movement.mjs', 'src/range.mjs',
+  'src/main.mjs', 'src/battle.mjs', 'src/battle-settings.mjs', 'src/boost.mjs', 'src/actions.mjs', 'src/guard.mjs', 'src/movement.mjs', 'src/range.mjs',
   'src/damage.mjs', 'src/ai.mjs', 'src/generation.mjs', 'src/demo-fixture.mjs', 'src/clock.mjs',
   'src/scheduler.mjs', 'src/parser.mjs', 'src/vendor/js-yaml-4.1.0.mjs',
   'src/av-host.mjs', 'src/action-director.mjs', 'src/motion.mjs', 'src/range-overlay.mjs',
@@ -50,7 +50,8 @@ const REQUIRED_SYMBOLS = ['playEnemyWindup', 'playAttackIdentityFx', 'playHitFee
   'sprintReachable', 'previewApproach', 'dismissField', 'dismissOwnField',
   'resolveBoostModifiers', 'applyBoostSkill', 'boostAffordable', 'cycleBoost', 'consumeBoost', 'awardBoostKill',
   'formatBattleAction', 'formatBattleCosts', 'formatBattleEvent', 'formatBattlePreparation', 'buildBattleDigest', 'getBattleDigest',
-  'createBattleDialogue', 'createDialogueSettings', 'collectBattleNarration', 'createDialogueBubbles', 'appendBattleDialogue'];
+  'createBattleDialogue', 'createDialogueSettings', 'collectBattleNarration', 'createDialogueBubbles', 'appendBattleDialogue',
+  'normalizeBattleSettings', 'applyOpeningMutations', 'audioMixerHtml'];
 
 const entry = [
   "import { createApp } from './src/main.mjs';",
@@ -60,12 +61,14 @@ const entry = [
   "import { DEMO_YAML, DEMO_PLACEMENTS } from './src/demo-fixture.mjs';",
   "import { generateTacticalScene } from './src/generation.mjs';",
   "import { createBattle, BASIC_ATTACK } from './src/battle.mjs';",
+  "import { normalizeBattleSettings } from './src/battle-settings.mjs';",
+  "import { applyOpeningMutations } from './src/variant-rules.mjs';",
   "import { resolveBoostModifiers, applyBoostSkill } from './src/boost.mjs';",
   "import { parseYamlText } from './src/parser.mjs';",
   "import { createEncounterDemo, createEncounterScenario, createScenarioData, createSeededRandom } from './src/scenario-data.mjs';",
   "import { CHAPEL_SCENE } from './src/chapel-scene.mjs';",
   "import TYPICAL_YAML from '../doc/tactics/典型对局-战棋版.yaml';",
-  'window.__TACTICS_BACKEND__ = { parseYamlText, createEncounterScenario, createScenarioData, createSeededRandom, createBattle, BASIC_ATTACK, resolveBoostModifiers, applyBoostSkill, scene: CHAPEL_SCENE, dialogue, collectBattleNarration, createDialogueSettings };',
+  'window.__TACTICS_BACKEND__ = { parseYamlText, createEncounterScenario, createScenarioData, createSeededRandom, createBattle, BASIC_ATTACK, resolveBoostModifiers, applyBoostSkill, scene: CHAPEL_SCENE, dialogue, collectBattleNarration, createDialogueSettings, normalizeBattleSettings, applyOpeningMutations };',
   // 默认载入典型对局权威样本（打包时内联原文）；?demo=slice 回到旧视听切片，?demo=nave 使用单房间演示数据
   'const slice = /[?&]demo=slice(&|$)/.test(document.location.search);',
   'const singleRoom = /[?&]demo=nave(&|$)/.test(document.location.search);',

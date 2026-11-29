@@ -273,7 +273,7 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
 
   check('BR-16 看破确实取消来袭，双方费用与原施放索引保全', () => {
     const kanpo = { name: '看破测试', type: '[无]', range: { type: '自身' }, kanpoTarget: 'all', cost: 2, maxUses: 1 };
-    const incoming = { ...strike, name: '来袭', cost: 5, hpCost: 1, tpCost: 2 };
+    const incoming = { ...strike, name: '来袭', power: 101, cost: 5, hpCost: 1, tpCost: 2 };
     const h = unit('h', 'hero', { skills: [kanpo] });
     const e = unit('e', 'enemy', { spd: 300, skills: [incoming] });
     const b = make(Battle, [h, e]);

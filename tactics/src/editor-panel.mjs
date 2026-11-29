@@ -13,6 +13,7 @@ import { RANGE_TYPES, CONFIG_PACKAGE_PERSIST_KEYS } from './protocol.mjs';
 import { CLASS_STYLE } from './unit-style.mjs';
 import { normalizeEffectTag } from './effect-definitions.mjs';
 import { getFxTagOptions } from './fx-library.mjs';
+import { BATTLE_SETTING_MAX, normalizeBattleSettings } from './battle-settings.mjs';
 
 // 七范围（六范围 + 自身）：protocol.RANGE_TYPES 仍是六范围（协议文件不动），「自身」在编辑器本地扩展；
 // 解析支持（parser/[范围:自身]）待规则代理落地，落地前保存带「自身」的技能会走 parseSkillEntry 校验。
@@ -264,6 +265,38 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
     return h + '</div></div>';
   }
 
+  const globalNumbers = [
+    ['mpRecoverPct', '防御恢复 MP', 'cyan', '%'], ['tpRecoverPct', '防御恢复 TP', 'emerald', '%'],
+    ['basicAttackTp', '普攻恢复 TP', 'orange', '点'],
+  ];
+  const globalId = key => 'edit-global-' + key;
+  function globalSummary(g) {
+    const part = (html, color) => '<span class="t-ed-global-chip" data-tone="' + color + '">' + html + '</span>';
+    return part('MP 恢复 ' + g.mpRecoverPct + '%', 'cyan') + part('TP 恢复 ' + g.tpRecoverPct + '%', 'emerald') +
+      part('普攻 TP +' + g.basicAttackTp, 'orange') + part(g.kanpoFilterEnabled ? '看破过滤 ≤' + g.kanpoFilterThreshold : '看破过滤关', 'fuchsia') +
+      part(g.mutationEnabled ? '变异 ' + g.mutationPercent + '%' : '变异关', 'lime');
+  }
+  function battleSettingsHtml(g) {
+    const card = 'flex items-center justify-between gap-2 bg-slate-900/90 px-2 py-1.5 rounded border border-slate-700/60';
+    const number = (key, label, color, unit = '') => '<span class="flex items-center gap-0.5"><input type="number" min="0" max="' + BATTLE_SETTING_MAX[key] +
+      '" step="any" aria-label="' + label + '" id="' + globalId(key) + '" value="' + g[key] + '" class="edit-input-game font-mono-num text-right ' +
+      (key === 'kanpoFilterThreshold' ? 'w-16' : 'w-12') + ' text-' + color + '-200"><span class="text-slate-400">' + unit + '</span></span>';
+    const toggle = (key, label, color) => '<label class="flex items-center gap-1 text-' + color + '-300 cursor-pointer"><input type="checkbox" id="' + globalId(key) +
+      '" class="accent-' + color + '-500"' + (g[key] ? ' checked' : '') + '>' + label + '</label>';
+    return '<div class="grid grid-cols-2 sm:grid-cols-3 gap-2">' + globalNumbers.map(([key, label, color, unit]) =>
+      '<label class="' + card + '"><span class="text-' + color + '-300">' + label + '</span>' + number(key, label, color, unit) + '</label>').join('') + '</div>' +
+      '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2"><div class="' + card + '">' + toggle('kanpoFilterEnabled', '看破过滤 ≤', 'fuchsia') +
+      number('kanpoFilterThreshold', '看破威力阈值', 'fuchsia') + '</div><div class="' + card + '">' + toggle('mutationEnabled', '敌方随机变异', 'lime') +
+      number('mutationPercent', '每标签变异概率', 'lime', '%') + '</div></div>' +
+      '<div class="text-slate-400">看破过滤按来袭技能三个槽的最高威力判定；变异概率按每个敌人、每个标签独立计算。</div>';
+  }
+  function readBattleSettings() {
+    return normalizeBattleSettings({
+      ...Object.fromEntries(Object.keys(BATTLE_SETTING_MAX).map(k => [k, num(globalId(k), draft.battleSettings[k])])),
+      kanpoFilterEnabled: chk(globalId('kanpoFilterEnabled')), mutationEnabled: chk(globalId('mutationEnabled')),
+    });
+  }
+
   function render(keepScroll) {
     const sc = modal.querySelector('#main-scroll-area');
     const top = keepScroll && sc ? sc.scrollTop : 0;
@@ -277,9 +310,9 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
     h += '<div id="main-scroll-area" class="flex-1 overflow-y-auto pr-1 space-y-2.5 custom-scrollbar my-2">';
     const gOpen = draft.open.has('g');
     h += '<div class="bg-slate-900/70 rounded-lg border border-amber-500/25 overflow-hidden"><div data-ed-fold="g" data-ed-ns="t-ed-global" class="px-3 py-1.5 bg-amber-950/20 hover:bg-amber-950/35 cursor-pointer flex items-center justify-between gap-2 border-b border-amber-500/20 transition-colors"><div class="flex items-center gap-2 flex-wrap min-w-0"><span class="text-amber-400 text-xs">⚙️</span><span class="text-xs font-bold text-amber-300">战斗全局设置</span>' +
-      '<span class="text-[10px] text-slate-400">声音与资源 · 保存规则</span></div>' + arrow('t-ed-global-arrow', gOpen) + '</div>' +
-      '<div id="t-ed-global-body" class="' + (gOpen ? '' : 'hidden') + ' p-2.5 space-y-2 text-[11px]">' + globalHtml() +
-      '<div class="t-ed-rules">💾 保存 = 写入我方持久档 + 立即<b>重置本场</b>（限次、冷却、行动进度清零）。本场 HP/MP 与敌方配置只留在本场内存；YAML 显式字段在后续载入时仍优先于持久档。配置包导入/导出留在 P11。</div></div></div>';
+      '<span id="t-ed-global-summary" class="flex gap-1 flex-wrap text-[10px] font-mono-num">' + globalSummary(draft.battleSettings) + '</span></div>' + arrow('t-ed-global-arrow', gOpen) + '</div>' +
+      '<div id="t-ed-global-body" class="' + (gOpen ? '' : 'hidden') + ' p-2.5 space-y-2 text-[11px]">' + battleSettingsHtml(draft.battleSettings) + globalHtml() +
+      '<div class="t-ed-rules">💾 保存 = 写入战斗设置与我方持久档 + 立即<b>重置本场</b>（限次、冷却、行动进度清零）。本场 HP/MP 与敌方配置只留在本场内存；YAML 显式字段在后续载入时仍优先于持久档。配置包导入/导出留在 P11。</div></div></div>';
     h += '<div class="flex items-center justify-between gap-2 border-b border-slate-700/50 pb-1.5"><div class="flex items-center gap-1 p-0.5 bg-slate-900/90 rounded-lg border border-slate-700/70">' +
       '<button data-ed-act="tab" data-tab="hero" class="px-2.5 py-1 rounded text-xs font-bold transition-all ' + (tab === 'hero' ? 'bg-cyan-950 text-cyan-300 border border-cyan-600/50 shadow' : 'text-slate-400 hover:text-cyan-300 hover:bg-cyan-950/40') + ' flex items-center gap-1"><span>🛡️</span> 我方 <span class="px-1 py-0.2 rounded-full bg-cyan-500/20 text-[9px] font-mono-num">' + heroes.length + '</span></button>' +
       '<button data-ed-act="tab" data-tab="enemy" class="px-2.5 py-1 rounded text-xs font-bold transition-all ' + (tab === 'enemy' ? 'bg-rose-950 text-rose-300 border border-rose-600/50 shadow' : 'text-slate-400 hover:text-rose-300 hover:bg-rose-950/40') + ' flex items-center gap-1"><span>👾</span> 敌方 <span class="px-1 py-0.2 rounded-full bg-rose-500/20 text-[9px] font-mono-num">' + foes.length + '</span></button></div>' +
@@ -368,7 +401,7 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
     row.skills.forEach((s, si) => readSkill(p + '-s-' + si, s));
     row.items.forEach((it, ii) => readItem(p + '-it-' + ii, it));
   }
-  function readAll() { draft.units.forEach((_, ui) => readUnit(ui)); }
+  function readAll() { draft.battleSettings = readBattleSettings(); draft.units.forEach((_, ui) => readUnit(ui)); }
 
   function showError(msg) {
     const el = modal.querySelector('#t-editor-error');
@@ -440,6 +473,7 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
   });
   // 头部摘要即时回显（原版 update*HeaderSummary 同口径）
   modal.addEventListener('input', e => {
+    if (draft && e.target.id?.startsWith('edit-global-')) $('t-ed-global-summary').innerHTML = globalSummary(readBattleSettings());
     const m = /^edit-(.+)-(name|dname|cost|hpCost|hp|mp)$/.exec(e.target.id || '');
     if (!m) return;
     const field = m[2] === 'dname' ? 'name' : m[2];
@@ -459,7 +493,7 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
   });
 
   return {
-    open(d) { draft = Object.assign({ tab: 'hero', open: new Set() }, d); render(false); },
+    open(d) { draft = Object.assign({ tab: 'hero', open: new Set() }, d, { battleSettings: normalizeBattleSettings(d.battleSettings) }); render(false); },
     isOpen: () => !!draft,
   };
 }

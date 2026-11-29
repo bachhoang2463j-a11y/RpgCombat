@@ -249,7 +249,7 @@ async function p07(m) {
   const kanpoHero = unit('kh', 'hero', { mp: 10, skills: [kanpoSkill] });
   const target = unit('target', 'hero', { spd: 40 });
   const triEnemy = unit('ke', 'enemy', { hp: 100, spd: 300 });
-  const incoming = { ...shot, name: 'incoming', power: 12, power2: 12, power3: 12, damageType: '远程', type: '[单体]', type2: '[单体]', type3: '[单体]',
+  const incoming = { ...shot, name: 'incoming', power: 12, power2: 12, power3: 101, damageType: '远程', type: '[单体]', type2: '[单体]', type3: '[单体]',
     range: { type: '单体', castRange: 10 }, actionCost: { main: 1, aux: 0 } };
   const incomingBattle = makeBattle(m, [target, kanpoHero], [triEnemy],
     { target: { col: 2, row: 4 }, kh: { col: 3, row: 3 }, ke: { col: 6, row: 4 } }, rng([0, 0]));

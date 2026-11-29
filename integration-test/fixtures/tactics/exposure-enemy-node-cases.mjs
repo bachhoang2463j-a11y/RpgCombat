@@ -12,8 +12,8 @@ function unit(id, side, opts = {}) {
     atk: 6, def: 0, spd: opts.spd ?? 100, evasion: 20, strength: 50, moveDistance: 4, totalWeight: 40, shield: opts.shield ?? 0,
   } };
 }
-function make(h, e, pos = { h: { col: 2, row: 4 }, e: { col: 3, row: 4 } }) {
-  const b = createBattle({ units: [h, e], placementsById: pos, scene, random: () => 0 });
+function make(h, e, pos = { h: { col: 2, row: 4 }, e: { col: 3, row: 4 } }, battleSettings) {
+  const b = createBattle({ units: [h, e], placementsById: pos, scene, battleSettings, random: () => 0 });
   b.start(); return b;
 }
 function until(b, id) { for (let i = 0; i < 12 && b.snapshot().currentId !== id; i++) b.endAction(); }
@@ -50,7 +50,7 @@ export function runExposureEnemyCases() {
     for (const enough of [false, true]) {
       const h = unit('h', 'hero', { skills: [kanpo] });
       const e = unit('e', 'enemy', { spd: 200, controller: 'player' });
-      const b = make(h, e);
+      const b = make(h, e, undefined, { kanpoFilterEnabled: false });
       const stacks = enough ? threshold + 1 : threshold - 1;
       if (stacks) b.state.combatState.exposure = { e: { stacks, remaining: 3 } };
       let requests = 0;

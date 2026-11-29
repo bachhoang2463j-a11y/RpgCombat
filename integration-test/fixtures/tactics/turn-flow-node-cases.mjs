@@ -10,8 +10,8 @@ const unit = (id, side, { hp = 100, spd = 100, skills = [] } = {}) => ({
 const field = (objects = []) => ({ sceneId: 'sc-chapel', grid: { columns: 16, rows: 9, metersPerCell: 1 },
   floor: [{ col: 0, row: 0, width: 16, height: 9 }], objects });
 const p = (col, row = 4) => ({ col, row, facing: 0 });
-function make(units, placementsById, scene = field()) {
-  const b = createBattle({ units, placementsById, scene, random: () => 0.5 });
+function make(units, placementsById, scene = field(), battleSettings) {
+  const b = createBattle({ units, placementsById, scene, battleSettings, random: () => 0.5 });
   b.start();
   return b;
 }
@@ -37,7 +37,7 @@ function run() {
     const watcher = unit('watcher', 'hero', { skills: [kanpo] });
     const caster = unit('caster', 'enemy', { spd: 200 });
     const scene = field([{ id: 'wall', kind: 'wall', bounds: { col: 8, row: 0, width: 1, height: 9 } }]);
-    const b = make([victim, buddy, watcher, caster], { victim: p(4), buddy: p(4, 5), watcher: p(15), caster: p(2) }, scene);
+    const b = make([victim, buddy, watcher, caster], { victim: p(4), buddy: p(4, 5), watcher: p(15), caster: p(2) }, scene, { kanpoFilterEnabled: false });
     b.state.combatState.exposure = { caster: { stacks: 1, remaining: 3 } };
     const requests = [];
     const result = drive(b.beginAttack(spell, aim(b, 'victim')), req => {

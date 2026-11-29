@@ -25,6 +25,7 @@ import { statusKeyOf, ROUND_TIME } from './scheduler.mjs';
 import { skillActionKind, actionBalance, actionPayment, spendAction } from './actions.mjs';
 import { applyBoostSkill, boostAffordable, nextBoostTier } from './boost.mjs';
 import { buildBattleDigest } from './battle-digest.mjs';
+import { normalizeBattleSettings } from './battle-settings.mjs';
 import { formatBattleAction, formatBattleCosts, formatBattlePosition, formatBattleEvent, formatBattlePreparation } from './battle-report.mjs';
 
 export const BASIC_ATTACK = {
@@ -83,7 +84,8 @@ function parseSummonSpecs(summonTarget) {
 
 let battleInstanceSerial = 0;
 
-export function createBattle({ units, placementsById, scene, battleState, visibleUnitIds = null, random = Math.random, summonProvider = null }) {
+export function createBattle({ units, placementsById, scene, battleState, visibleUnitIds = null, random = Math.random, summonProvider = null, battleSettings }) {
+  const settings = normalizeBattleSettings(battleSettings);
   const instanceId = ++battleInstanceSerial;
   let generation = 0;
   let runId = 'battle:' + instanceId + ':' + generation;
@@ -1700,6 +1702,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   }
   function* selectKanpo(caster, skill, target, options) {
     if (caster.side !== 'enemy' || options.suppressReactions || options.isReactionTrigger || target?.isSummon && skill.range.type === '单体') return null;
+    if (settings.kanpoFilterEnabled && Math.max(skill.power || 0, skill.power2 || 0, skill.power3 || 0) <= settings.kanpoFilterThreshold) return null;
     const exposureCost = skill.charge > 0 ? 3 : 1;
     if ((exposureOf(caster.id)?.stacks || 0) < exposureCost) return null;
     const incomingType = skill.damageType || '近战';
@@ -2559,10 +2562,10 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (mc && mc.multicast) addLog('🌟 ' + u.name + ' 的法力产生共鸣，引发了多重施法（实际获得万能行动点+' + ((resources?.universal || 0) - multicastBefore) + '）！');
     const p = placementsById[u.id];
     if (damageSlots.length) p.facing = aimFacing(activeQuery, p.facing);
-    // 施法 TP：普通攻击 +20，其余技能 +5（原版口径）
+    // 施法 TP：普通攻击按全局设置，其余技能 +5（原版口径）
     if (u.ref.hp > 0) {
       const tpBefore = u.ref.tp || 0;
-      u.ref.tp = Math.min(u.ref.maxTp || 100, tpBefore + ((skill.boostBase || skill) === BASIC_ATTACK ? 20 : 5));
+      u.ref.tp = Math.min(u.ref.maxTp || 100, tpBefore + ((skill.boostBase || skill) === BASIC_ATTACK ? settings.basicAttackTp : 5));
       addLog(u.name + ' · 【' + skill.name + '】行动奖励 · TP ' + tpBefore + '→' + u.ref.tp, { kind: 'reward' });
     }
     return { ok: true, boostTier: skill.boostTier || 0, hits, shots, effects, barrierHits: Object.values(bdg.barrierHits || {}), events: domainEvents.slice(eventStart), ammoEvents, summons: summons.map(s => s.id), query, casterId: u.id, skill, aim: { ...aim },
@@ -2948,7 +2951,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     };
   }
 
-  // ---------- 防御姿态（原版 actionDefend：MP+20%、TP+25%、命中+30、持续100时间） ----------
+  // ---------- 防御姿态（原版 actionDefend：全局配置回复、命中+30、持续100时间） ----------
   function defend() {
     const u = actor(), r = currentResources();
     if (!u || u.side === 'enemy' || !r || state.combatState.clock?.terminal) return { ok: false, reason: '当前不能防御' };
@@ -2956,8 +2959,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (!payment.ok) return payment;
     spendAction(r, payment);
     const mpBefore = u.ref.mp, tpBefore = u.ref.tp || 0;
-    u.ref.mp = Math.min(u.ref.maxMp, u.ref.mp + Math.floor(u.ref.maxMp * 0.2));
-    u.ref.tp = Math.min(u.ref.maxTp || 100, tpBefore + Math.floor((u.ref.maxTp || 100) * 0.25));
+    u.ref.mp = Math.min(u.ref.maxMp, u.ref.mp + Math.floor(u.ref.maxMp * settings.mpRecoverPct / 100));
+    u.ref.tp = Math.min(u.ref.maxTp || 100, tpBefore + Math.floor((u.ref.maxTp || 100) * settings.tpRecoverPct / 100));
     addLog(formatBattleCosts(u, { name: '防御姿态' }, payment));
     const source = statusSource(u.id, { casterId: u.id, skillId: 'defend' }, 'defend');
     registerBuff(u, { type: 'defend', value: 0, duration: 1, sourceKey: 'defend' }, source);
