@@ -55,6 +55,8 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
     ' class="hidden" onchange="togglePillClass(this, \'pill-' + id + '\')"><span>' + icon + '</span> ' + label + '</label>';
   const rangeText = r => !r ? 'S14推导' : r.type === '单体' ? '单体 ' + (r.castRange ?? '') + 'm' : r.type === '直线' ? '直线 ' + r.length + '×' + (r.width || 1) + 'm'
     : r.type === '扇形' ? '扇形 ' + r.castRange + 'm·' + r.angle + '°' : r.type === '全域' ? '全域' : r.type === '自身' ? '自身' : r.type + ' ' + (r.castRange ?? '') + 'm·r' + r.radius;
+  // 角色行资源徽标：低饱和配色 + 前置符号 + emoji 标志 + 呼吸微动效（暗金统一语言，不用高饱和 Tailwind 色板）
+  const vitalChip = (tone, emoji, label, curHtml, slashHtml) => '<span class="t-ed-vital t-ed-vital-' + tone + '"><i class="t-ed-vital-ico" aria-hidden="true">▸</i><span class="t-ed-vital-emoji" aria-hidden="true">' + emoji + '</span><em>' + label + '</em> ' + curHtml + (slashHtml || '') + '</span>';
 
   // ---------- 模块 G：战棋专有（范围 / 行动 / 蓄力 / 槽自身覆盖） ----------
   // 槽目标覆盖（正式字段 skill.slotTargets[i] = 'self' | 'default'，skillSlots 按 index 读取）：全 default 时不写字段
@@ -237,13 +239,15 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
     h += '<span id="' + p + '-hd-name" class="font-bold text-xs sm:text-sm ' + (hero ? 'text-yellow-200' : 'text-rose-200') + ' tracking-wide">' + E(row.displayName) + '</span>';
     h += '<span class="px-1.5 py-0.2 rounded text-[10px] font-bold border shrink-0 ' + (hero ? 'bg-cyan-950 text-cyan-300 border-cyan-700/60' : row.tierClass || 'bg-slate-800 text-slate-300 border-slate-600/60') + '">' + E(row.badge) + '</span></div>';
     h += '<div class="desktop-single-row items-center gap-2 ml-auto mr-1 font-mono-num text-[11px]">';
-    h += '<span class="px-2 py-0.5 rounded bg-rose-950/70 border border-rose-800/60 text-rose-300"><span class="text-[9px] text-rose-400 font-bold">HP</span> <span id="' + p + '-hd-hp" class="font-bold">' + row.resources.hp + '</span><span class="text-rose-500/60">/</span>' + (c.maxHp ?? '-') + '</span>';
-    h += '<span class="px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-800/60 text-cyan-300"><span class="text-[9px] text-cyan-400 font-bold">MP</span> <span id="' + p + '-hd-mp" class="font-bold">' + row.resources.mp + '</span><span class="text-cyan-500/60">/</span>' + (c.maxMp ?? '-') + '</span>';
-    h += '<span class="px-1.5 py-0.5 rounded bg-amber-950/60 text-amber-300 border border-amber-800/50 text-[10px]">⬛ ' + fp.width + '×' + fp.height + ' · 🦶 ' + (c.moveDistance ?? '-') + 'm</span>';
-    h += '<span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[10px]">技能: ' + row.skills.length + '</span></div>';
+    h += vitalChip('hp', '❤️', 'HP', '<span id="' + p + '-hd-hp" class="font-bold">' + row.resources.hp + '</span>', '<span class="t-ed-vital-slash">/</span>' + (c.maxHp ?? '-'));
+    h += vitalChip('mp', '💧', 'MP', '<span id="' + p + '-hd-mp" class="font-bold">' + row.resources.mp + '</span>', '<span class="t-ed-vital-slash">/</span>' + (c.maxMp ?? '-'));
+    h += '<span class="t-ed-vital t-ed-vital-move"><i class="t-ed-vital-ico" aria-hidden="true">▸</i><span class="t-ed-vital-emoji" aria-hidden="true">⬛</span>' + fp.width + '×' + fp.height + '<span class="t-ed-vital-sep">·</span><span class="t-ed-vital-emoji" aria-hidden="true">🦶</span>' + (c.moveDistance ?? '-') + 'm</span>';
+    h += vitalChip('skill', '🗂️', '技能', String(row.skills.length), '') + '</div>';
     h += '<div class="flex items-center gap-1.5 shrink-0">' + arrow(p + '-arrow', open) + '</div></div>';
-    h += '<div class="mobile-multi-row items-center gap-1.5 font-mono-num text-[10px] pt-0.5 border-t border-slate-800/50"><span class="px-2 py-0.5 rounded bg-rose-950/70 border border-rose-800/60 text-rose-300">HP ' + row.resources.hp + '/' + (c.maxHp ?? '-') + '</span>' +
-      '<span class="px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-800/60 text-cyan-300">MP ' + row.resources.mp + '/' + (c.maxMp ?? '-') + '</span><span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[9px] ml-auto">技能数: ' + row.skills.length + '</span></div></div>';
+    h += '<div class="mobile-multi-row items-center gap-1.5 font-mono-num text-[10px] pt-0.5 border-t border-slate-800/50">' +
+      vitalChip('hp', '❤️', 'HP', String(row.resources.hp), '<span class="t-ed-vital-slash">/</span>' + (c.maxHp ?? '-')) +
+      vitalChip('mp', '💧', 'MP', String(row.resources.mp), '<span class="t-ed-vital-slash">/</span>' + (c.maxMp ?? '-')) +
+      '<span class="t-ed-vital t-ed-vital-skill ml-auto"><i class="t-ed-vital-ico" aria-hidden="true">▸</i><span class="t-ed-vital-emoji" aria-hidden="true">🗂️</span><em>技能</em> ' + row.skills.length + '</span></div></div>';
 
     h += '<div id="' + p + '-body" class="' + (open ? '' : 'hidden') + ' p-2.5 sm:p-3 space-y-3 bg-black/40 border-t border-cyan-950/60">';
     // 角色核心属性
