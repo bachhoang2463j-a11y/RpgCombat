@@ -54,7 +54,7 @@ export function previewGuard(ctx, guardianId, targetId, sourceId, maxDistance) {
   const source = ctx.units.find(u => u.id === sourceId);
   if (!guardian || !target || !source) return fail('舍身单位不存在');
   if (guardianId === targetId || guardianId === sourceId) return fail('舍身对象无效');
-  if (guardian.ref.hp <= 0 || target.ref.hp <= 0) return fail('舍身单位已倒地');
+  if (guardian.ref.hp <= 0 || target.ref.hp <= 0 || guardian.ref.isSubdued || target.ref.isSubdued || guardian.ref.isEvacuated || target.ref.isEvacuated) return fail('舍身单位已倒地');
   if (guardian.side !== target.side) return fail('舍身只能保护友方');
   if (ctx.carriedUnitIds?.has(guardianId) || ctx.carriedUnitIds?.has(targetId)) return fail('被背负单位不能参与舍身');
   const from = ctx.placementsById[guardianId];

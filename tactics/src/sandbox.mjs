@@ -179,7 +179,11 @@ export function createSandbox(rootEl, deps = {}) {
   function hitAt(sx, sy) {
     const gridHit = screenToGrid(pose, origin, 50, compiled.grid, sx, sy);
     if (!gridHit) return null;
-    const unitId = occupancy ? unitAt(occupancy, gridHit.col, gridHit.row) || null : null;
+    const unitId = occupancy && unitAt(occupancy, gridHit.col, gridHit.row) || viewData.units.find(u => {
+      if (u.side !== 'hero' || u.effective?.status !== 'down' || viewData.carriedIds?.has(u.id)) return false;
+      const p = viewData.placementsById[u.id];
+      return gridHit.col >= p.col && gridHit.col < p.col + u.footprint.width && gridHit.row >= p.row && gridHit.row < p.row + u.footprint.height;
+    })?.id || null;
     return { ...gridHit, x: gridHit.col + .5, y: gridHit.row + .5, targetId: unitId, client: { x: sx, y: sy } };
   }
   function setHover(hit, mouse = false) {

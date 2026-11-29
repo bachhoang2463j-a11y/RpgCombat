@@ -30,7 +30,7 @@ export function runBattleSettingsCases({ normalizeBattleSettings = normalize, cr
     };
     check('默认值与非布尔值回退', () => {
       assert.deepEqual({ ...normalizeBattleSettings() }, { mpRecoverPct: 20, tpRecoverPct: 25, basicAttackTp: 20,
-        kanpoFilterEnabled: true, kanpoFilterThreshold: 100, mutationEnabled: false, mutationPercent: 1 });
+        kanpoFilterEnabled: true, kanpoFilterThreshold: 100, mutationEnabled: false, mutationPercent: 1, nonLethalEnabled: false });
       assert.equal(normalizeBattleSettings({ kanpoFilterEnabled: 0, mutationEnabled: 'true' }).kanpoFilterEnabled, true);
       assert.equal(normalizeBattleSettings({ kanpoFilterEnabled: 0, mutationEnabled: 'true' }).mutationEnabled, false);
     });
@@ -39,7 +39,7 @@ export function runBattleSettingsCases({ normalizeBattleSettings = normalize, cr
       const settings = normalizeBattleSettings({ mpRecoverPct: -1, tpRecoverPct: 101, basicAttackTp: 0,
         kanpoFilterThreshold: 10001, mutationPercent: -5 });
       assert.deepEqual({ ...settings }, { mpRecoverPct: 0, tpRecoverPct: 100, basicAttackTp: 0,
-        kanpoFilterEnabled: true, kanpoFilterThreshold: 10000, mutationEnabled: false, mutationPercent: 0 });
+        kanpoFilterEnabled: true, kanpoFilterThreshold: 10000, mutationEnabled: false, mutationPercent: 0, nonLethalEnabled: false });
     });
 
     check('防御采用配置值并分别封顶', () => {

@@ -11,6 +11,7 @@ export const CHAPEL_SCENE = {
   style: 'chapel',
   grid: { columns: 24, rows: 44, metersPerCell: 1 },
   ground: { material: 'stone' },
+  evacuationZone: R(11, 1, 2, 2),
   // 三层房间 + 两段窄廊
   floor: [
     R(2, 1, 20, 13),    // 上层：立柱大厅

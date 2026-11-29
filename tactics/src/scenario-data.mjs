@@ -93,6 +93,7 @@ export function createScenarioData(block, options = {}) {
       classType: src.classType == null ? null : src.classType,
       ...(src.level == null ? {} : { level: src.level }),
       controller: side === 'hero' ? 'player' : 'ai',
+      ...(side === 'hero' && src.isTemporaryAlly ? { isTemporaryAlly: true, rescueTime: src.rescueTime } : {}),
     });
     if (p) placementsById[id] = { col: p.col, row: p.row, facing: p.facing == null ? 0 : p.facing };
   };

@@ -6,7 +6,8 @@
 // 只读几何：墙线由格表（void 边界）派生，不另存第二份墙体；本层不产生任何规则数据。
 // ==========================================
 
-const Q = 50; // 美术像素/米（与 sandbox/叠加层一致）
+export const CHAPEL_CELL_PX = 50; // 美术像素/米（与 sandbox/叠加层一致）
+const Q = CHAPEL_CELL_PX;
 
 function edgesPath(compiled) {
   const { columns, rows } = compiled.grid;

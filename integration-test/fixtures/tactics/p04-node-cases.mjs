@@ -88,9 +88,9 @@ async function p04(m) {
   const canPlaceThroughCarried = m.movement.canPlaceAt(bc.ctx, 'c', 4, 3).ok;
   const dropped = bc.drop();
   const droppedSnap = bc.snapshot();
-  cases.push(ok('T04-05 背起消耗主行动、清占位；合法放下免费并从零恢复行动资格',
+  cases.push(ok('T04-05 背起消耗主行动、清占位；合法放下免费但倒地者不回行动轴',
     carried.ok && carriedSnap.resources.main === 0 && canPlaceThroughCarried && dropped.ok &&
-    droppedSnap.resources.aux === 1 && bc.battleState.combatState.clock.units.d.status === 'active' &&
+    droppedSnap.resources.aux === 1 && bc.battleState.combatState.clock.units.d.status === 'down' &&
     droppedSnap.positions.d.col === 3 && droppedSnap.positions.d.row === 4,
     JSON.stringify({ carried, carrying: carriedSnap.carrying, dropped, pos: droppedSnap.positions.d, status: bc.battleState.combatState.clock.units.d.status, resources: droppedSnap.resources, canPlaceThroughCarried })));
 

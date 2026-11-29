@@ -21,7 +21,7 @@ import { skillSlots, sortSlotsForResolve, normalizeEffectTag, effectDefinition }
 import { applyEffectSlot } from './effect-handlers.mjs';
 import { CLASS_PASSIVES, getEffectiveStats } from './class-passives.mjs';
 import { rageAtkMultiplier, applyTypeResist, hasVariantTag, immunityReason, isImmuneToStun, lifestealRatio, hasThorns, thornsRawReflect } from './variant-rules.mjs';
-import { statusKeyOf, ROUND_TIME } from './scheduler.mjs';
+import { statusKeyOf, ROUND_TIME, DEFAULT_RESCUE_TIME } from './scheduler.mjs';
 import { skillActionKind, actionBalance, actionPayment, spendAction } from './actions.mjs';
 import { applyBoostSkill, boostAffordable, nextBoostTier } from './boost.mjs';
 import { buildBattleDigest } from './battle-digest.mjs';
@@ -124,7 +124,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   let fieldBlocks = new Set();
   const rageVisualActive = new Set();
   function syncRageResult(u) {
-    const active = u.ref.hp > 0 && rageAtkMultiplier(u, buffsOf(u.id)) > 1;
+    const active = !u.ref.isSubdued && !u.ref.isEvacuated && u.ref.hp > 0 && rageAtkMultiplier(u, buffsOf(u.id)) > 1;
     if (active === rageVisualActive.has(u.id)) return;
     if (active) { rageVisualActive.add(u.id); u.ref.hasRageNarrated = true; }
     else rageVisualActive.delete(u.id);
@@ -304,7 +304,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   function runEnemyThresholdVariants(u) {
     if (!u) return;
     syncRageResult(u);
-    if (u.side !== 'enemy' || u.ref.hp <= 0) return;
+    if (u.side !== 'enemy' || !activeCombatant(u)) return;
     const buffs = buffsOf(u.id);
     if (!u.ref.molted && hasVariantTag(u, '蜕皮', buffs) && u.ref.maxHp > 0 && u.ref.hp / u.ref.maxHp < 0.5) {
       u.ref.molted = true; // 一次性标记；+50% 攻击由 class-passives moltAtkMultiplier 被动读取（不被驱散、跨复活永久）
@@ -681,19 +681,22 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   }
   function settleDotDamage(ev, extra = false) {
     const target = byId.get(ev.unitId);
-    if (!target || target.ref.hp <= 0) return;
-    const damage = Math.min(target.ref.hp, Math.max(1, Number(ev.strength) || 1));
+    if (!activeCombatant(target)) return;
+    const incoming = Math.min(target.ref.hp, Math.max(1, Number(ev.strength) || 1));
+    const subdue = nonLethalDamage(target, incoming, ev.source?.casterId);
+    const damage = subdue ?? incoming;
     target.ref.hp -= damage;
     emit('status-tick', { unitId: target.id, casterId: ev.source?.casterId, kind: ev.kind, damage, hpAfter: target.ref.hp,
       layers: buffsOf(target.id).filter(b => b.type === ev.kind).length, ...(extra ? { extra: '推撞' } : {}) });
     addLog(target.name + ' · ' + (ev.kind === 'poison' ? '中毒' : '燃烧') + ' -' + damage + ' HP' + (extra ? '（推撞触发）' : ''),
       { kind: 'status-damage', targetId: target.id, vitals: { hpBefore: target.ref.hp + damage, hpAfter: target.ref.hp, maxHp: target.ref.maxHp } });
-    if (target.ref.hp <= 0) handleDown(target, 'dot', ev.source?.casterId);
+    if (subdue !== null) subdueEnemy(target, 'dot', ev.source?.casterId);
+    else if (target.ref.hp <= 0) handleDown(target, 'dot', ev.source?.casterId);
     else runEnemyThresholdVariants(target);
   }
   function settleClockEvent(ev) {
     if (ev.type === 'cooldown-ready') addLog(byId.get(ev.unitId).name + ' 的【' + ev.skillKey.split('\u0000').join('·') + '】冷却结束');
-    if (ev.type === 'rescue-deadline') addLog(byId.get(ev.unitId).name + ' 的救援窗口结束');
+    if (ev.type === 'rescue-deadline') expireRescue(byId.get(ev.unitId));
     if (ev.type === 'stun-skip') {
       finishExposureTurn(ev.unitId);
       const stunned = byId.get(ev.unitId);
@@ -710,7 +713,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       if (region && casterUnit) runRegionContest(region, casterUnit);
     } else if (ev.type === 'periodic-tick' && ev.kind === 'periodic' && !ev.suppressed) {
       const target = byId.get(ev.unitId);
-      if (target && target.ref.hp > 0) {
+      if (activeCombatant(target)) {
         const before = target.ref.hp;
         target.ref.hp = Math.min(target.ref.maxHp, target.ref.hp + (ev.strength || 0));
         const healed = target.ref.hp - before;
@@ -723,7 +726,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     } else if (ev.type === 'stealth-window' && !ev.suppressed) {
       // 隐匿窗口：每 100 时间未受击 +10（P03 映射；受击经 markHit 记录，wasHit=true 本窗口不累积）
       const target = byId.get(ev.unitId);
-      if (target && target.ref.hp > 0 && !ev.wasHit) {
+      if (activeCombatant(target) && !ev.wasHit) {
         const p = CLASS_PASSIVES['隐匿者'];
         const res = p && p.gainStealth ? p.gainStealth(target, 10, passiveIo(target)) : null;
         if (res) emit('passive-gain', { unitId: target.id, passive: '潜行', kind: 'stealth', value: 10, stealthVal: res.stealthVal, extraTurn: !!res.extraTurn, rush: !!res.rush });
@@ -749,11 +752,18 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     return u ? Math.max(0, getEffectiveStats(u, buffsOf(unitId)).spd) : 0;
   }
   function initClock() {
+    ctx.carriedUnitIds.clear();
     const carrying = state.combatState.carrying || (state.combatState.carrying = {});
     for (const [carrierId, targetId] of Object.entries(carrying)) {
       if (byId.has(carrierId) && byId.has(targetId)) ctx.carriedUnitIds.add(targetId);
     }
     createClock(state, units.map(u => ({ id: u.id, side: u.side, name: u.name, baseSpd: u.ref.spd })), { speedOf });
+    for (const u of units) {
+      const record = state.combatState.clock.units[u.id];
+      if (record.status === 'subdued') { u.ref.isSubdued = true; u.ref.hp = 1; }
+      if (record.status === 'dead') { u.ref.isRescueExpired = true; u.ref.hp = 0; }
+      if (record.status === 'evacuated') u.ref.isEvacuated = true;
+    }
     // 职业开场被动（防守者永久反击+天生嘲讽、施法者半 MP 盾、隐匿者负嘲讽）
     for (const u of units) {
       const passive = CLASS_PASSIVES[u.classType];
@@ -765,7 +775,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
     // 周期收口注册（P03 映射表）：【再生】每100回血10%、隐匿者窗口每100（未受击+10）；敌方大招充能改由自然行动末结算（gainNaturalCharge）
     for (const u of units) {
-      if (u.ref.hp <= 0) continue;
+      if (!activeCombatant(u)) continue;
       const buffs = buffsOf(u.id);
       if (hasVariantTag(u, '再生', buffs)) {
         dispatchBattleClock({ type: 'applyStatus', unitId: u.id, source: statusSource(u.id, { casterId: u.id, skillId: 'variant:再生' }, 'regen'),
@@ -777,9 +787,62 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       }
       runEnemyThresholdVariants(u); // 入场即低血兜底（原版 TURN_START 首回合）：蜕皮/连动
     }
-    units.filter(u => u.ref.hp <= 0).forEach(u => dispatchBattleClock({ type: 'exitUnit', unitId: u.id, cause: 'down' }));
+    for (const u of units.filter(u => u.ref.hp <= 0 && !u.ref.isRescueExpired && !u.ref.isEvacuated)) {
+      dispatchBattleClock({ type: 'exitUnit', unitId: u.id, cause: 'down' });
+      if (!state.combatState.clock.rescues[u.id]) scheduleRescue(u);
+    }
   }
 
+  function isDownedAlly(u) {
+    return u?.side === 'hero' && !u.isSummon && !u.ref.isRescueExpired && !u.ref.isEvacuated && u.ref.hp <= 0;
+  }
+  function scheduleRescue(u) {
+    if (!isDownedAlly(u) || !u.isTemporaryAlly) return;
+    const duration = u.rescueTime ?? DEFAULT_RESCUE_TIME;
+    if (duration === 0) { expireRescue(u); return; }
+    dispatchBattleClock({ type: 'scheduleRescue', unitId: u.id, deadline: ctx.now() + duration });
+    addLog(u.name + ' 濒死 · 剩余 ' + duration + ' 时间可救援');
+  }
+  function expireRescue(u) {
+    if (!isDownedAlly(u)) return;
+    releasePassenger(u.id);
+    u.ref.isRescueExpired = true;
+    dispatchBattleClock({ type: 'exitUnit', unitId: u.id, cause: 'dead' });
+    addLog(u.name + ' 的救援窗口结束，死亡', { kind: 'down', targetId: u.id, cause: 'rescue-deadline' });
+  }
+  function wakeAlly(u) {
+    dispatchBattleClock({ type: 'cancelRescue', unitId: u.id });
+    if (!ctx.carriedUnitIds.has(u.id)) dispatchBattleClock({ type: 'reenterUnit', unitId: u.id });
+  }
+  function releasePassenger(unitId) {
+    const carrierId = Object.keys(ctx.carrying).find(id => ctx.carrying[id] === unitId);
+    if (!carrierId) return;
+    Object.assign(placementsById[unitId], placementsById[carrierId]);
+    delete ctx.carrying[carrierId];
+    ctx.carriedUnitIds.delete(unitId);
+  }
+  function nonLethalDamage(target, hpDmg, sourceId) {
+    if (!settings.nonLethalEnabled || target.side !== 'enemy' || hpDmg < target.ref.hp || canReviveLocal(target)) return null;
+    if (selfDestructProfile(target)) {
+      const source = byId.get(sourceId);
+      const sourceRoll = activeCombatant(source) ? Math.floor(random() * Math.max(1, Math.floor(statsOf(source).spd))) + 1 : 0;
+      const targetRoll = Math.floor(random() * Math.max(1, Math.floor(statsOf(target).spd))) + 1;
+      const stopped = sourceRoll > targetRoll;
+      addLog(target.name + ' 自爆敏捷对抗：' + sourceRoll + ' 对 ' + targetRoll + ' · ' + (stopped ? '自爆被阻止' : '未能阻止自爆'));
+      emit('self-destruct-contest', { unitId: target.id, sourceId, sourceRoll, targetRoll, stopped });
+      if (!stopped) return null;
+    }
+    return Math.max(0, target.ref.hp - 1);
+  }
+  function subdueEnemy(target, cause, sourceId) {
+    target.ref.isSubdued = true;
+    delete state.combatState.exposure?.[target.id];
+    dispatchBattleClock({ type: 'exitUnit', unitId: target.id, cause: 'subdued' });
+    clearRegions(target.id);
+    clearBarriers(ctx, target.id).forEach(barrier => removeBarrierResult(barrier, 'caster-down'));
+    emit('unit-subdued', { unitId: target.id, cause, sourceId, hpAfter: target.ref.hp });
+    addLog(target.name + ' 被制服，失去战斗能力', { kind: 'subdued', targetId: target.id, casterId: sourceId });
+  }
   function handleDown(target, cause, sourceId = null, deferKillSelfDestruct = false) {
     // 复活变种（原版复活流程）：致死时消耗次数复活
     if (canReviveLocal(target)) {
@@ -794,19 +857,17 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
     if (exposureOf(target.id)) delete state.combatState.exposure[target.id];
     if (state.combatState.charges?.[target.id]) state.combatState.charges[target.id].preparing = null;
-    if (state.combatState.carrying) {
-      for (const [carrierId, carriedId] of Object.entries(state.combatState.carrying)) {
-        if (carriedId === target.id) { delete state.combatState.carrying[carrierId]; ctx.carriedUnitIds.delete(target.id); }
-      }
-    }
+    releasePassenger(target.id);
     dispatchBattleClock({ type: 'exitUnit', unitId: target.id, cause: 'down' });
+    settleFallenCarriers();
     if (target.side === 'enemy') {
       clearRegions(target.id);
       clearBarriers(ctx, target.id).forEach(barrier => removeBarrierResult(barrier, 'caster-down'));
     }
     emit('unit-down', { unitId: target.id, cause, sourceId, isSummon: !!target.isSummon, summonOwnerId: target.summonOwnerId || null,
       position: { ...placementsById[target.id] }, hpAfter: target.ref.hp });
-    addLog(target.name + (target.side === 'hero' ? ' 倒地' : ' 死亡'), { kind: 'down', targetId: target.id, casterId: sourceId, cause });
+    addLog(target.name + (isDownedAlly(target) ? ' 倒地' : ' 死亡'), { kind: 'down', targetId: target.id, casterId: sourceId, cause });
+    scheduleRescue(target);
     creditEnemyDefeat(target, sourceId);
     awardBoostKill(target, sourceId);
     const selfDestruct = target.side === 'enemy' && selfDestructProfile(target);
@@ -834,15 +895,32 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   }
 
   function checkEnd() {
-    const heroesAlive = units.some(u => u.side === 'hero' && u.ref.hp > 0);
-    const enemiesAlive = units.some(u => u.side === 'enemy' && u.ref.hp > 0);
-    const type = !heroesAlive ? 'defeat' : !enemiesAlive ? 'victory' : null;
-    if (type && !state.combatState.clock.terminal) {
-      state.combatState.clock.terminal = { type, at: state.combatState.clock.now };
-      clearBarriers(ctx).forEach(barrier => removeBarrierResult(barrier, 'battle-ended'));
-      addLog(type === 'victory' ? '胜利：敌方已全灭。' : '失败：我方已全部倒地。');
+    const clock = state.combatState.clock;
+    if (clock.terminal) return clock.terminal;
+    if (pendingSelfDestructs.size) return null;
+    const team = units.filter(u => u.side === 'hero' && !u.isSummon);
+    const enemies = units.filter(u => u.side === 'enemy');
+    let type, outcome, text;
+    if (team.length && team.every(u => u.ref.isEvacuated)) {
+      type = 'retreat'; outcome = 'evacuated'; text = '撤离成功：全员已撤出。';
+    } else if (!units.some(u => u.side === 'hero' && activeCombatant(u))) {
+      type = 'defeat'; text = '失败：场内已无人能继续战斗或救援。';
+    } else if (enemies.every(u => u.ref.hp <= 0 || u.ref.isSubdued)) {
+      const subdued = enemies.filter(u => u.ref.isSubdued).length;
+      type = 'victory'; outcome = !subdued ? 'annihilated' : subdued === enemies.length ? 'subdued' : 'defeated';
+      text = { annihilated: '胜利：敌方已全灭。', subdued: '胜利：敌方已全制服。', defeated: '胜利：敌方已被击败。' }[outcome];
     }
-    return state.combatState.clock.terminal;
+    if (!type) return null;
+    clock.terminal = { type, at: clock.now, ...(outcome && { outcome }) };
+    clearBarriers(ctx).forEach(barrier => removeBarrierResult(barrier, 'battle-ended'));
+    addLog(text);
+    return clock.terminal;
+  }
+  function statusOf(u) {
+    if (u.ref.isEvacuated) return 'evacuated';
+    if (u.ref.isSubdued) return 'subdued';
+    if (u.ref.hp > 0) return 'active';
+    return isDownedAlly(u) ? 'down' : 'dead';
   }
 
   function investDelay(prep, offered) {
@@ -943,6 +1021,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   function advance() {
     resources = null;
     for (;;) {
+      settleFallenCarriers();
       if (checkEnd()) return snapshot();
       const next = advanceToNextAction(state, {
         onEvent: settleClockEvent,
@@ -1009,7 +1088,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const clock = state.combatState.clock;
     return {
       runId, now: clock?.now || 0, currentId: currentId(), actionSerial, resources: resources ? { moveRemaining: resources.moveRemaining, baseMove: resources.baseMove, sprintRemaining: resources.sprintRemaining || 0, main: resources.main, skillMain: resources.skillMain || 0, aux: resources.aux, universal: resources.universal || 0, moveMultiplier: resources.moveMultiplier || 1, jumpsRemaining: resources.jumpsRemaining, freeJumpAvailable: resources.freeJumpAvailable, jumped: resources.jumpsRemaining === 0, jumpDistance: Math.ceil(actor().ref.moveDistance / 3) } : null,
-      boostTier: boostState().tier, boostCanChange: boostState().canChange,
+      boostTier: boostState().tier, boostCanChange: boostState().canChange, nonLethalEnabled: settings.nonLethalEnabled,
       terminal: clock?.terminal ? { ...clock.terminal } : null,
       preparation: clock?.currentAction ? structuredClone(state.combatState.charges?.[clock.currentAction.unitId]?.preparing || null) : null,
       chargeInventory: clock?.currentAction ? (state.combatState.charges?.[clock.currentAction.unitId]?.inventory || 0) : 0,
@@ -1019,7 +1098,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         const cs = chargeSkillOf(u);
         const charge = cs && isAiControlled(u) ? chargeState(u.id) : null;
         return { id: u.id, name: u.name, side: u.side, controller: u.controller || (u.side === 'hero' ? 'player' : 'ai'),
-          hp: u.ref.hp, mp: u.ref.mp, tp: u.ref.tp || 0, status: u.ref.hp > 0 ? 'active' : u.side === 'hero' ? 'down' : 'dead',
+          hp: u.ref.hp, mp: u.ref.mp, tp: u.ref.tp || 0, status: statusOf(u), rescueDeadline: clock?.rescues[u.id]?.deadline ?? null,
           atk: st.atk, def: st.def, hit: st.hit, eva: st.eva, taunt: st.taunt, spd: st.spd, shield: u.ref.shield || 0,
           exposure: exposureView(u.id),
           charge: charge ? { current: charge.current || 0, max: cs.charge, skillName: cs.name,
@@ -1039,6 +1118,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (!u) return null;
     const st = statsOf(u);
     return { id: u.id, name: u.name, side: u.side, controller: u.controller || (u.side === 'hero' ? 'player' : 'ai'),
+      status: statusOf(u), rescueDeadline: state.combatState.clock?.rescues[u.id]?.deadline ?? null,
       classType: u.classType || null, baseTauntBonus: u.ref.baseTauntBonus || 0, isSummon: !!u.isSummon, summonOwnerId: u.summonOwnerId || null,
       hp: u.ref.hp, maxHp: u.ref.maxHp, mp: u.ref.mp, maxMp: u.ref.maxMp, tp: u.ref.tp || 0, maxTp: u.ref.maxTp || 0,
       moveDistance: u.ref.moveDistance, effectiveMoveDistance: moveDistanceOf(u), jumpDistance: Math.ceil(u.ref.moveDistance / 3),
@@ -1061,7 +1141,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     return state.combatState.clock.order.filter(id => {
       const u = byId.get(id), p = placementsById[id], footprint = ctx.footprintsById[id];
       if (!u || u.side === mover.side || u.ref.hp <= 0 || !p || (state.combatState.opportunityUsed?.[id] && !passiveOf(u)?.unlimitedOpportunity)
-        || ctx.carriedUnitIds.has(id) || u.isSubdued || u.ref.isSubdued || state.combatState.clock.units[id]?.stun) return false;
+        || !activeCombatant(u) || state.combatState.clock.units[id]?.stun) return false;
       if (!cellsAdjacent(from, fp, p, footprint) || cellsAdjacent(to, fp, p, footprint)) return false;
       view ||= { ...ctx, placementsById: { ...placementsById, [moverId]: from } };
       return !interception(view, id, moverId) && queryAttack(view, id, OPPORTUNITY_ATTACK,
@@ -1227,7 +1307,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       for (const id of state.combatState.clock.order) {
         if (u.ref.hp <= 0) break;
         const target = byId.get(id);
-        if (!target || target === u || target.ref.hp <= 0 || state.combatState.clock.units[id]?.status === 'out' || ctx.carriedUnitIds.has(id) || (!elite && target.side === u.side)) continue;
+        if (!activeCombatant(target) || target === u || (!elite && target.side === u.side)) continue;
         if (!adjacent(p, u.footprint, placementsById[id], target.footprint)) continue;
         const contest = pushContest(u, target, elite);
         if (contest.distance > 0) {
@@ -1253,7 +1333,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (!u || !resources) return { ok: false, reason: '当前不能推动' };
     const payment = actionPayment(resources, 'aux');
     if (!payment.ok) return payment;
-    if (!target || target.ref.hp <= 0 || target.id === u.id) return { ok: false, reason: '推动目标无效' };
+    if (!activeCombatant(target) || target.id === u.id) return { ok: false, reason: '推动目标无效' };
     const up = placementsById[u.id], tp = placementsById[targetId];
     if (!adjacent(up, u.footprint, tp, target.footprint)) return { ok: false, reason: '推动目标必须相邻' };
     spendAction(resources, payment);
@@ -1267,9 +1347,54 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     return { ...result, ok: true, success: !result.immune, targetId, requestedDistance: distance, movedDistance: result.distance || 0,
       hpAfter: target.ref.hp, down: target.ref.hp <= 0, rollPush, rollResist };
   }
+  function previewRescue(targetId) {
+    const u = actor(), target = byId.get(targetId);
+    if (!activeCombatant(u) || u.side !== 'hero' || !resources || state.combatState.clock.terminal) return { ok: false, reason: '当前不能扶起' };
+    if (!isDownedAlly(target) || ctx.carriedUnitIds.has(targetId)) return { ok: false, reason: '只能扶起倒地友方' };
+    const at = placementsById[targetId];
+    if (!adjacent(placementsById[u.id], u.footprint, at, target.footprint)) return { ok: false, reason: '必须与倒地友方相邻' };
+    if (!canPlaceAt(ctx, targetId, at.col, at.row).ok) return { ok: false, reason: '倒地位置被占用' };
+    return { ...actionPayment(resources, 'main'), targetId };
+  }
+  function rescue(targetId) {
+    const q = previewRescue(targetId);
+    if (!q.ok) return q;
+    const u = actor(), target = byId.get(targetId);
+    spendAction(resources, q);
+    target.ref.hp = 1;
+    wakeAlly(target);
+    addLog(formatBattleCosts(u, { name: '扶起' }, q));
+    addLog(u.name + ' 扶起 ' + target.name + ' · 恢复 1 HP', { kind: 'revive', targetId, casterId: u.id });
+    return q;
+  }
+  function previewRetreat() {
+    const u = actor(), zone = ctx.scene.evacuationZone;
+    if (!activeCombatant(u) || u.side !== 'hero' || u.isSummon || state.combatState.clock.terminal) return { ok: false, reason: '当前不能撤离' };
+    if (!zone) return { ok: false, reason: '当前地图没有撤离区' };
+    if (!occupiedCells(placementsById[u.id], u.footprint).every(c => c.col >= zone.col && c.col < zone.col + zone.width
+      && c.row >= zone.row && c.row < zone.row + zone.height)) return { ok: false, reason: '先走到地图标记的撤离区' };
+    return { ok: true, unitId: u.id, passengerId: ctx.carrying[u.id] || null };
+  }
+  function retreat() {
+    const q = previewRetreat();
+    if (!q.ok) return q;
+    if (q.passengerId) releasePassenger(q.passengerId);
+    for (const id of [q.unitId, q.passengerId].filter(Boolean)) {
+      const u = byId.get(id);
+      u.ref.isEvacuated = true;
+      dispatchBattleClock({ type: 'cancelRescue', unitId: id });
+      dispatchBattleClock({ type: 'exitUnit', unitId: id, cause: 'evacuated' });
+      clearRegions(id);
+      clearBarriers(ctx, id).forEach(barrier => removeBarrierResult(barrier, 'caster-down'));
+      emit('unit-evacuated', { unitId: id });
+      addLog(u.name + ' 已撤离', { kind: 'evacuated', targetId: id });
+    }
+    checkEnd();
+    return q;
+  }
   function previewCarry(targetId) {
     const u = actor(), target = byId.get(targetId);
-    if (!u || !target || target.id === u.id || target.ref.hp > 0 || target.side !== u.side) return { ok: false, reason: '只能背起倒地友方' };
+    if (!activeCombatant(u) || !isDownedAlly(target) || ctx.carriedUnitIds.has(targetId)) return { ok: false, reason: '只能背起倒地友方' };
     if ((state.combatState.carrying || {})[u.id]) return { ok: false, reason: '已经背负角色' };
     const strength = Math.max(0, Number(u.ref.strength || 0));
     const weight = Number(u.ref.totalWeight || 0) + Number(target.ref.totalWeight || 0);
@@ -1293,25 +1418,32 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     addLog(formatBattleCosts(actor(), { name: '背起' }, payment));
     return q;
   }
-  function drop() {
-    const u = actor(), carrying = state.combatState.carrying || {};
-    const targetId = u && carrying[u.id];
+  function releaseCarrying(u, forced = false) {
+    const targetId = ctx.carrying[u.id];
     if (!targetId) return { ok: false, reason: '当前没有背负角色' };
-    const p = placementsById[u.id], fp = ctx.footprintsById[u.id] || { width: 1, height: 1 };
+    const target = byId.get(targetId), p = placementsById[u.id];
     const directions = [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
-    let place = null;
+    let place = forced && (target.ref.hp <= 0 || canPlaceAt(ctx, targetId, p.col, p.row).ok) ? { ...p } : null;
     for (const [dx, dy] of directions) {
-      const col = p.col + dx, row = p.row + dy;
-      const q = canPlaceAt(ctx, targetId, col, row, [u.id]);
-      if (q.ok) { place = { col, row, facing: p.facing }; break; }
+      if (place) break;
+      const col = p.col + dx * (dx < 0 ? target.footprint.width : u.footprint.width);
+      const row = p.row + dy * (dy < 0 ? target.footprint.height : u.footprint.height);
+      if (canPlaceAt(ctx, targetId, col, row).ok) place = { col, row, facing: p.facing };
     }
     if (!place) return { ok: false, reason: '附近没有合法放下位置' };
-    delete carrying[u.id]; ctx.carriedUnitIds.delete(targetId);
+    releasePassenger(targetId);
     Object.assign(placementsById[targetId], place);
-    dispatchClock(state, { type: 'reenterUnit', unitId: targetId });
-    addLog(u.name + ' 放下 ' + byId.get(targetId).name + ' · 位置' + formatBattlePosition(place));
+    if (target.ref.hp > 0) wakeAlly(target);
+    addLog(u.name + ' 放下 ' + target.name + ' · 位置' + formatBattlePosition(place));
     return { ok: true, carrierId: u.id, targetId, placement: place };
   }
+  function settleFallenCarriers() {
+    for (const id of Object.keys(ctx.carrying)) {
+      const u = byId.get(id);
+      if (u?.ref.hp <= 0) releaseCarrying(u, true);
+    }
+  }
+  function drop() { return actor() ? releaseCarrying(actor()) : { ok: false, reason: '当前没有背负角色' }; }
   function previewDisplacement(unitId, direction, distance) { return traceDisplacement(ctx, unitId, direction, distance); }
 
   function currentResources() {
@@ -1632,7 +1764,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   // incomingType：来袭技能的伤害类型；反应按来袭技能匹配（不按来源单位 damageType）
   function canUseReaction(responder, skill, sourceId, incomingType = null) {
     const source = byId.get(sourceId);
-    if (!responder || !source || !skill || responder.ref.hp <= 0 || source.ref.hp <= 0) return { ok: false, reason: '反应技能不可用' };
+    if (!activeCombatant(responder) || !activeCombatant(source) || !skill) return { ok: false, reason: '反应技能不可用' };
     if (skill.kanpoTarget) {
       if (skill.kanpoTarget !== 'all' && skill.kanpoTarget !== (incomingType || '近战')) return { ok: false, reason: '看破类型不匹配' };
     } else if (!skill.isReaction) {
@@ -1656,7 +1788,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     return true;
   }
   function guardAvailability(guardian, target, sourceId, skill) {
-    if (!guardian || !target || guardian.ref.hp <= 0 || target.ref.hp <= 0 || !byId.get(sourceId)?.ref.hp) return { ok: false, reason: '守护单位不可用' };
+    if (!activeCombatant(guardian) || !activeCombatant(target) || !activeCombatant(byId.get(sourceId))) return { ok: false, reason: '守护单位不可用' };
     const key = skillKey(skill);
     if (usesLeft(guardian.id, skill) <= 0 || skillCooldownAt(guardian.id, key) > ctx.now() || !hasEnoughBindings(guardian, skill)) return { ok: false, reason: '守护限次、冷却或材料不可用' };
     if (guardian.ref.mp < (skill.cost || 0) || guardian.ref.hp <= (skill.hpCost || 0) || (guardian.ref.tp || 0) < (skill.tpCost || 0)) return { ok: false, reason: '守护资源不足' };
@@ -1864,7 +1996,9 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
     const aStats = statsOf(attacker);
     const hpBefore = attacker.ref.hp, maxHp = attacker.ref.maxHp, shieldBefore = attacker.ref.shield || 0;
-    const { hpDmg, shieldDmg } = calculateDamage(raw, { def: aStats.def, shield: shieldBefore }, { defending: isDefending(attacker) });
+    const { hpDmg: incoming, shieldDmg } = calculateDamage(raw, { def: aStats.def, shield: shieldBefore }, { defending: isDefending(attacker) });
+    const subdue = nonLethalDamage(attacker, incoming, defender.id);
+    const hpDmg = subdue ?? incoming;
     if (shieldDmg > 0) attacker.ref.shield = Math.max(0, shieldBefore - shieldDmg);
     const shieldAfter = attacker.ref.shield || 0;
     attacker.ref.hp = Math.max(0, hpBefore - hpDmg);
@@ -1878,7 +2012,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       addLog('🛡️ ' + defender.name + ' 的防守反击吸引了更多仇恨（嘲讽值永久+20）');
     }
     expose(defender, attacker);
-    if (attacker.ref.hp <= 0) {
+    if (subdue !== null) subdueEnemy(attacker, 'counter', defender.id);
+    else if (attacker.ref.hp <= 0) {
       const prevSeg = activeSegment;
       activeSegment = null;
       try { handleDown(attacker, 'counter', defender.id); } finally { activeSegment = prevSeg; }
@@ -1907,7 +2042,9 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
     const aStats = statsOf(attacker);
     const hpBefore = attacker.ref.hp, maxHp = attacker.ref.maxHp, shieldBefore = attacker.ref.shield || 0;
-    const { hpDmg, shieldDmg } = calculateDamage(raw, { def: aStats.def, shield: shieldBefore }, { defending: isDefending(attacker) });
+    const { hpDmg: incoming, shieldDmg } = calculateDamage(raw, { def: aStats.def, shield: shieldBefore }, { defending: isDefending(attacker) });
+    const subdue = nonLethalDamage(attacker, incoming, defender.id);
+    const hpDmg = subdue ?? incoming;
     if (shieldDmg > 0) attacker.ref.shield = Math.max(0, shieldBefore - shieldDmg);
     const shieldAfter = attacker.ref.shield || 0;
     attacker.ref.hp = Math.max(0, hpBefore - hpDmg);
@@ -1922,7 +2059,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       defender.ref.baseTauntBonus = 100;
     }
     expose(defender, attacker);
-    if (attacker.ref.hp <= 0) {
+    if (subdue !== null) subdueEnemy(attacker, 'counter', defender.id);
+    else if (attacker.ref.hp <= 0) {
       const prevSeg = activeSegment;
       activeSegment = null;
       try { handleDown(attacker, 'counter', defender.id); } finally { activeSegment = prevSeg; }
@@ -2008,7 +2146,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const center = unitCenter(placementsById[target.id], target.footprint);
     return units.find(u => {
       const radius = passiveOf(u)?.stabilizeRadius;
-      if (!radius || u.side !== target.side || u.ref.hp <= 0 || ctx.carriedUnitIds.has(u.id) || state.combatState.clock.units[u.id]?.status === 'out') return false;
+      if (!radius || u.side !== target.side || !activeCombatant(u)) return false;
       const p = unitCenter(placementsById[u.id], u.footprint);
       return Math.hypot(p.x - center.x, p.y - center.y) <= radius + 1e-9;
     });
@@ -2084,8 +2222,11 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       collision = { ...applyCollisionDamage((distance - traced.distance) * (low ? 5 : 10), view),
         hpBefore: target.ref.hp, maxHp: target.ref.maxHp, shieldBefore: target.ref.shield || 0 };
       if (broken.length) collision.broken = broken;
-      target.ref.hp = view.hp; target.ref.shield = view.shield;
-      if (target.ref.hp <= 0) handleDown(target, 'collision', caster.id);
+      const subdue = nonLethalDamage(target, collision.hpDmg, caster.id);
+      target.ref.hp = subdue === null ? view.hp : target.ref.hp - subdue;
+      target.ref.shield = view.shield;
+      if (subdue !== null) { collision.hpDmg = subdue; subdueEnemy(target, 'collision', caster.id); }
+      else if (target.ref.hp <= 0) handleDown(target, 'collision', caster.id);
       collision.hpAfter = target.ref.hp;
       collision.shieldAfter = target.ref.shield;
     }
@@ -2107,7 +2248,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     for (const rule of skill.displacements || []) {
       if (rule.type !== '击退' && rule.type !== '拉近') continue;
       const origin = rule.direction === '爆心向外' ? query.blastCenter || query.origin : unitCenter(placementsById[caster.id], caster.footprint);
-      const targets = hits.filter(h => h.hpDmg > 0 && byId.get(h.targetId)?.ref.hp > 0);
+      const targets = hits.filter(h => h.hpDmg > 0 && activeCombatant(byId.get(h.targetId)));
       targets.sort((a, b) => {
         const ac = unitCenter(placementsById[a.targetId], byId.get(a.targetId).footprint), bc = unitCenter(placementsById[b.targetId], byId.get(b.targetId).footprint);
         const diff = Math.hypot(bc.x - origin.x, bc.y - origin.y) - Math.hypot(ac.x - origin.x, ac.y - origin.y);
@@ -2130,11 +2271,11 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const pathQuery = query.chargePath;
     const visited = new Set(), hits = [], hitMap = new Map(), effects = [], path = [pathQuery.from];
     const position = placementsById[caster.id];
-    const stopped = () => canceled.value || caster.ref.hp <= 0 || state.combatState.clock.units[caster.id]?.stun;
+    const stopped = () => canceled.value || !activeCombatant(caster) || state.combatState.clock.units[caster.id]?.stun;
     for (const step of pathQuery.steps) {
       if (stopped()) break;
       const entering = new Set(step.cells.map(c => cellKey(c.col, c.row)));
-      const contactTargets = units.filter(u => u.side !== caster.side && u.ref.hp > 0 && !ctx.carriedUnitIds?.has(u.id) &&
+      const contactTargets = units.filter(u => u.side !== caster.side && activeCombatant(u) &&
         occupiedCells(placementsById[u.id], ctx.footprintsById[u.id]).some(c => entering.has(cellKey(c.col, c.row))));
       const chargeStep = path.length;
       path.push({ col: step.col, row: step.row });
@@ -2152,7 +2293,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
           } else if (!slot.debuff || ledger.targetHit[target.id]) {
             effects.push(...applyBattleEffect({ caster, slot, targets: [target], skill, skillKey: skillKey(skill), multiplier: skillMultiplier }).applied);
           }
-          if (canceled.value || caster.ref.hp <= 0) break;
+          if (canceled.value || !activeCombatant(caster)) break;
         }
         applySkillDisplacements(caster, skill, query, contactHits, pathQuery.direction, chargeStep);
         for (const hit of contactHits) {
@@ -2418,7 +2559,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     let activeAim = query.aim || aim;
     let activeQuery = query;
     for (const slot of isCharge ? [] : sortSlotsForResolve(slots)) {
-      if (canceled.value || u.ref.hp <= 0) break;
+      if (canceled.value || !activeCombatant(u)) break;
       const def = slot.definition;
       activeSegment = { slotIndex: slot.index, segmentIndex: shotIdx + (slot.attack ? 1 : 0),
         segmentId: runId + ':' + currentAttackId() + ':slot:' + slot.index + ':segment:' + (shotIdx + (slot.attack ? 1 : 0)) };
@@ -2426,7 +2567,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       if (def.kind === 'barrier' || createdRegion && (createdRegion.tags || []).some(tg => tg.tag === slot.tag)) continue;
       let targets = [];
       if (slot.target === 'self' || def.side === 'self') targets = u.ref.hp > 0 ? [u] : [];
-      else targets = (slot.targetIds || []).map(id => byId.get(id)).filter(t => t && (t.ref.hp > 0 || def.kind === 'heal' && t.side === u.side && !t.isSummon));
+      else targets = (slot.targetIds || []).map(id => byId.get(id)).filter(t => activeCombatant(t) || def.kind === 'heal' && isDownedAlly(t));
       if (def.kind === 'attack') {
         shotIdx++;
         if (skill.switchTarget && shotIdx >= 2) {
@@ -2484,9 +2625,9 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         }
       }
       for (const target of targets) {
-        if (canceled.value || (!isAoE && u.ref.hp <= 0)) break;
+        if (canceled.value || (!isAoE && !activeCombatant(u))) break;
         if (def.kind === 'attack') {
-          if (target.ref.hp <= 0) continue;
+          if (!activeCombatant(target)) continue;
           const splash = activeQuery.splashTargetIds?.includes(target.id);
           const targetSlot = splash ? { ...slot, boostSplash: eff.boostModifiers.splashMultiplier } : slot;
           const seg = yield* resolveAttackSegment({ caster: u, target, slot: targetSlot, skill: eff, baseSkill: skill, slotIndex: slot.index,
@@ -2541,7 +2682,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
           }
           const hpBefore = target.ref.hp;
           const applied = applyBattleEffect({ caster: u, slot, targets: [target], skill: eff, skillKey: key, multiplier: skillCrit.multiplier });
-          if (def.kind === 'heal' && hpBefore <= 0 && target.ref.hp > 0) dispatchBattleClock({ type: 'reenterUnit', unitId: target.id });
+          if (def.kind === 'heal' && hpBefore <= 0 && target.ref.hp > 0) wakeAlly(target);
           effects.push(...applied.applied);
         }
       }
@@ -2549,21 +2690,21 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
 
     if (preparing) charge.preparing = null;
-    if (u.ref.hp > 0 && skill.displacements?.some(d => d.type === '击退' || d.type === '拉近') && !skill.displacements.some(d => d.type === '冲锋')) {
+    if (activeCombatant(u) && skill.displacements?.some(d => d.type === '击退' || d.type === '拉近') && !skill.displacements.some(d => d.type === '冲锋')) {
       applySkillDisplacements(u, eff, query, hits);
     }
-    if (u.ref.hp > 0 && skill.haste > 0) {
+    if (activeCombatant(u) && skill.haste > 0) {
       charge.inventory += skill.haste;
       addLog(u.name + ' · 【' + skill.name + '】加速库存+' + skill.haste);
     }
     // 风行者多重施法：消耗MP释放技能时（非反应技）按耗蓝概率获得额外主行动点（概率原值；P03 grantMainPoint 映射）
     const multicastBefore = resources?.universal || 0;
-    const mc = u.ref.hp > 0 && CLASS_PASSIVES[u.classType]?.onSkillExecuted?.(u, skill, false, passiveIo(u));
+    const mc = activeCombatant(u) && CLASS_PASSIVES[u.classType]?.onSkillExecuted?.(u, skill, false, passiveIo(u));
     if (mc && mc.multicast) addLog('🌟 ' + u.name + ' 的法力产生共鸣，引发了多重施法（实际获得万能行动点+' + ((resources?.universal || 0) - multicastBefore) + '）！');
     const p = placementsById[u.id];
     if (damageSlots.length) p.facing = aimFacing(activeQuery, p.facing);
     // 施法 TP：普通攻击按全局设置，其余技能 +5（原版口径）
-    if (u.ref.hp > 0) {
+    if (activeCombatant(u)) {
       const tpBefore = u.ref.tp || 0;
       u.ref.tp = Math.min(u.ref.maxTp || 100, tpBefore + ((skill.boostBase || skill) === BASIC_ATTACK ? settings.basicAttackTp : 5));
       addLog(u.name + ' · 【' + skill.name + '】行动奖励 · TP ' + tpBefore + '→' + u.ref.tp, { kind: 'reward' });
@@ -2712,7 +2853,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (!reaction) reaction = yield* selectReaction(target, caster, skill, incomingType, options,
       { slotIndex, segmentIndex, targetId: target.id, shotIndex, totalShots, preview: segmentPreview(caster, target, slot, skill, incomingType, isAoE, pierce, cStats) });
     if (segmentRun !== runId) return null;
-    if (reaction?.canceled || (!isAoE && caster.ref.hp <= 0)) {
+    if (reaction?.canceled || (!isAoE && !activeCombatant(caster))) {
       canceled.value = true;
       if (!bdg.targetResolved[target.id]) { bdg.targetResolved[target.id] = true; bdg.targetHit[target.id] = false; }
       return Object.assign(segBase, { hit: false, outcome: 'prevented', hpDmg: 0, hpBefore: target.ref.hp, hpAfter: target.ref.hp, down: false, reaction, logEnd: log.length });
@@ -2732,7 +2873,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       const guardReaction = yield* selectReaction(target, caster, skill, incomingType, options,
         { slotIndex, segmentIndex, targetId: target.id, shotIndex, totalShots, preview: segmentPreview(caster, target, slot, skill, incomingType, isAoE, pierce, cStats) }, true, false);
       if (segmentRun !== runId) return null;
-      if (guardReaction?.canceled || (!isAoE && caster.ref.hp <= 0)) canceled.value = true;
+      if (guardReaction?.canceled || (!isAoE && !activeCombatant(caster))) canceled.value = true;
       if (canceled.value || guardReaction?.dodged) {
         const dodge = !canceled.value ? { rawDmg: dodgeRaw(target, tacticalModifiers(caster, target, skill)) } : {};
         if (guardReaction?.dodged) resolveDodgeCounter(target, caster, incomingType);
@@ -2778,6 +2919,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const hpBefore = target.ref.hp, maxHp = target.ref.maxHp, shieldBefore = target.ref.shield || 0;
     if (shieldDmg > 0) target.ref.shield = Math.max(0, (target.ref.shield || 0) - shieldDmg);
     const shieldAfter = target.ref.shield || 0;
+    const subdue = nonLethalDamage(target, hpDmg, caster.id);
+    hpDmg = subdue ?? hpDmg;
     const dealt = Math.min(target.ref.hp, hpDmg);
     target.ref.hp = Math.max(0, target.ref.hp - hpDmg);
     if (dealt > 0 || shieldDmg > 0 || baseSkill === OPPORTUNITY_ATTACK) expose(caster, target);
@@ -2789,13 +2932,14 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       + ' · TP ' + targetTpBefore + '→' + target.ref.tp + (totalShots > 1 ? ' · 第' + shotIndex + '段' : '')
       + (raw0 !== raw ? ' · 抗性减伤' + (raw0 - raw) : ''),
       { kind: 'hit', casterId: caster.id, targetId: target.id, slot: slotIndex, vitals: { hpBefore, hpAfter: target.ref.hp, maxHp, shieldBefore, shieldAfter } });
+    if (subdue !== null) subdueEnemy(target, 'attack', caster.id);
     // 眩晕槽附带（钢体免疫）
-    if (slot.definition.stun && target.ref.hp > 0) {
+    if (slot.definition.stun && activeCombatant(target)) {
       if (isImmuneToStun(target, buffsOf(target.id))) addLog(target.name + ' 免疫了眩晕（钢体）');
       else { dispatchBattleClock({ type: 'applyStun', unitId: target.id }); addLog(target.name + ' 被击晕，将跳过下一次行动！'); }
     }
     // 职业命中后效果（灾厄使淬毒 / 隐匿者暗袭眩晕）
-    const afterHook = passive && passive.onAfterDamageDealt ? passive.onAfterDamageDealt({ caster, target, damageType: incomingType, targetAlive: target.ref.hp > 0, casterStats: cStats, targetBuffs: buffsOf(target.id) }, random) : null;
+    const afterHook = subdue === null && passive && passive.onAfterDamageDealt ? passive.onAfterDamageDealt({ caster, target, damageType: incomingType, targetAlive: target.ref.hp > 0, casterStats: cStats, targetBuffs: buffsOf(target.id) }, random) : null;
     if (afterHook && afterHook.poison) {
       const poison = registerDot(target, 'poison', { strength: afterHook.poison.power, turns: afterHook.poison.turns, casterId: caster.id, skillKey: skillKey(baseSkill), slotTag: '淬毒' });
       if (!poison?.immune) addLog(target.name + ' 被淬毒（职业被动）');
@@ -2817,18 +2961,21 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         trigger: 'leech', healed, hpBefore: cBefore, hpAfter: caster.ref.hp });
     }
     // 荆棘（被近战命中反弹 50% 实际伤害，下限垫高）
-    if (hasThorns(target, buffsOf(target.id)) && incomingType === '近战' && caster.ref.hp > 0 && (dealt + shieldDmg) > 0) {
+    if (subdue === null && hasThorns(target, buffsOf(target.id)) && incomingType === '近战' && caster.ref.hp > 0 && (dealt + shieldDmg) > 0) {
       const reflectRaw = thornsRawReflect(dealt + shieldDmg, aStats0(caster).def);
       const aStats = statsOf(caster);
       const r = calculateDamage(reflectRaw, { def: aStats.def, shield: caster.ref.shield || 0 }, { defending: isDefending(caster) });
       const cHpBefore = caster.ref.hp, cShieldBefore = caster.ref.shield || 0;
-      caster.ref.hp = Math.max(0, caster.ref.hp - r.hpDmg);
-      addLog('🌵 ' + target.name + ' 的【荆棘】反弹 ' + Math.min(cHpBefore, r.hpDmg) + ' HP → ' + caster.name,
+      const reflectedSubdue = nonLethalDamage(caster, r.hpDmg, target.id);
+      const reflectedDamage = reflectedSubdue ?? r.hpDmg;
+      caster.ref.hp = Math.max(0, caster.ref.hp - reflectedDamage);
+      addLog('🌵 ' + target.name + ' 的【荆棘】反弹 ' + Math.min(cHpBefore, reflectedDamage) + ' HP → ' + caster.name,
         { kind: 'thorn', casterId: target.id, targetId: caster.id, vitals: { hpBefore: cHpBefore, hpAfter: caster.ref.hp, maxHp: caster.ref.maxHp } });
       emit('variant-trigger', { attackId: currentAttackId(), unitId: target.id, sourceId: target.id, targetId: caster.id,
-        trigger: 'thorn', isMelee: true, reflected: r.hpDmg > 0, hpDmg: r.hpDmg, shieldDmg: 0,
+        trigger: 'thorn', isMelee: true, reflected: reflectedDamage > 0, hpDmg: reflectedDamage, shieldDmg: 0,
         hpBefore: cHpBefore, hpAfter: caster.ref.hp, shieldBefore: cShieldBefore, shieldAfter: caster.ref.shield || 0, maxHp: caster.ref.maxHp });
-      if (caster.ref.hp <= 0) {
+      if (reflectedSubdue !== null) subdueEnemy(caster, 'thorns', target.id);
+      else if (caster.ref.hp <= 0) {
         const prevSeg = activeSegment;
         activeSegment = null;
         try { handleDown(caster, 'thorns', target.id); } finally { activeSegment = prevSeg; }
@@ -3172,6 +3319,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   }
 
   return { ctx, battleState: state, get state() { return state; }, start, snapshot, reachable, sprintReachable, previewMove, beginMove, move, sprint, previewJump, jump, push, previewCarry, carry, drop, previewDisplacement,
+    previewRescue, rescue, previewRetreat, retreat,
+    setNonLethal(enabled) { settings.nonLethalEnabled = enabled; },
     hasActiveField, dismissField, effectiveSkill, boostState, setBoostTier, cycleBoost,
     setVisibleUnitIds(ids) { visibleIds = ids ? ids.slice() : null; },
     canUseSkill, skillStatus, canUseReaction, canUseItem, itemSkill: itemAsSkill, startPreparation, canStationaryPrepare, stationaryStatus, previewStationaryStart, canAdvancePreparation, advancePreparation, cancelPreparation,

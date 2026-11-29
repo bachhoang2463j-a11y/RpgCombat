@@ -437,6 +437,11 @@ export function buildShell(root) {
   // ---------- 资源条：移动额度（冲刺追加段异色）+ 主/辅点数格 + 蓄力入口；悬停技能/动作/落点时预告花费 ----------
   function renderStrip(cmd) {
     const u = cmd && cmd.unit, r = cmd && cmd.resources;
+    if (u && u.side !== 'hero' && !cmd.terminal && cmd.onNonLethalToggle) {
+      els.strip.hidden = false; state.pipKey = '';
+      els.strip.innerHTML = '<div class="t-res-pips"><button class="t-nonlethal-toggle' + (cmd.nonLethalEnabled ? ' t-nonlethal-on' : '') + '" type="button" data-nonlethal-toggle aria-pressed="' + !!cmd.nonLethalEnabled + '" title="切换本场非致命攻击（设置会保留至下场）" style="margin-left:auto;padding:2px 5px;border:1px solid #64748b;border-radius:5px;background:transparent;color:inherit;font:inherit;font-size:10px;white-space:nowrap">非致命 ' + (cmd.nonLethalEnabled ? '开' : '关') + '</button></div>';
+      return;
+    }
     if (!u || u.side !== 'hero' || !r || cmd.terminal) { els.strip.hidden = true; state.pipKey = ''; return; }
     els.strip.hidden = false;
     const key = u.id + '|' + (cmd.serial || 0);
@@ -470,7 +475,7 @@ export function buildShell(root) {
         '<b class="t-res-num">' + r.moveRemaining.toFixed(1) + '<small>/' + (+cap.toFixed(1)) + 'm</small></b></div>' +
       '<div class="t-res-pips"><span class="t-res-action-group"><button class="t-res-lab' + (state.costFilter === 'main' ? ' t-filter-on' : '') + '" data-cost-filter="main" title="主行动：剩余 ' + r.main + ' 点 · 攻击技能、冲刺、背起 · 点击只看消耗主行动的技能">主</button>' + pips('main', state.pipMax.main, r.main, prev.main) + '</span>' +
         '<span class="t-res-action-group"><button class="t-res-lab t-aux' + (state.costFilter === 'aux' ? ' t-filter-on' : '') + '" data-cost-filter="aux" title="辅助行动：剩余 ' + r.aux + ' 点 · 跳跃、推动、辅助技能 · 点击只看消耗辅助行动的技能">辅</button>' + pips('aux', state.pipMax.aux, r.aux, prev.aux) + '</span>' +
-        uniGroup + charge + '</div>';
+        uniGroup + (cmd.onNonLethalToggle ? '<button class="t-nonlethal-toggle' + (cmd.nonLethalEnabled ? ' t-nonlethal-on' : '') + '" type="button" data-nonlethal-toggle aria-pressed="' + !!cmd.nonLethalEnabled + '" title="切换本场非致命攻击（设置会保留至下场）" style="margin-left:auto;padding:2px 5px;border:1px solid #64748b;border-radius:5px;background:transparent;color:inherit;font:inherit;font-size:10px;white-space:nowrap">非致命 ' + (cmd.nonLethalEnabled ? '开' : '关') + '</button>' : '') + charge + '</div>';
     if (state.moveCost != null) previewMoveCost(state.moveCost);
   }
   function previewMoveCost(cost) {
@@ -493,7 +498,7 @@ export function buildShell(root) {
   // ---------- 基础行动：原版二级菜单内改两列格子（普攻 + 战棋动作 + 未迁移的防御/撤离）；每格写明花费与「立即/选目标」 ----------
   function renderBasic(cmd) {
     const list = cmd.basic || [];
-    const key = JSON.stringify([list, cmd.resources && [cmd.resources.main, cmd.resources.aux, cmd.resources.universal]]);
+    const key = JSON.stringify([list, cmd.resources && [cmd.resources.main, cmd.resources.aux, cmd.resources.universal], cmd.retreat && [cmd.retreat.ok, cmd.retreat.reason]]);
     if (key === state.basicKey) return;
     state.basicKey = key;
     const costText = c => !c ? '免费' : [c.main ? '主' + c.main : '', c.aux ? '辅' + c.aux : ''].filter(Boolean).join('+');
@@ -510,8 +515,8 @@ export function buildShell(root) {
         '<span class="t-bact-ico">' + a.icon + '</span><span class="t-bact-body"><b>' + ESC(a.name) + '</b><i>' + sub + '</i></span></button>';
     };
     const fixed = [
-      // 防御姿态已进 main 的 basicActions（走 onAction('defend') 规则通道）；撤离仍未迁移
-      { key: 'unmigrated', icon: '🏃', name: '尝试撤离', ok: false, reason: '尝试撤离：战棋未迁移（见 P07-MIGRATION）', short: '🚧 战棋未迁移', tone: 'purple' },
+      // 防御姿态与撤离都走 main 的规则回调；撤离仅在撤离区可用
+      { key: 'retreat', icon: '🏃', name: '尝试撤离', ok: !!cmd.retreat?.ok, reason: cmd.retreat?.reason || '站在撤离区内方可撤离', short: cmd.retreat?.ok ? '⚡立即 免费' : '需进入撤离区', mode: 'instant', tone: 'purple', desc: '逐人撤离；如背负队友则一同离场' },
     ];
     els.basicList.className = 't-bact-grid';
     els.basicList.innerHTML = list.concat(fixed).map(tile).join('');
@@ -725,6 +730,7 @@ export function buildShell(root) {
   });
   els.menuBox.addEventListener('pointerleave', () => previewPips(0, 0));
   els.strip.addEventListener('click', e => {
+    if (e.target.closest('[data-nonlethal-toggle]')) { e.stopPropagation(); uiSound('select'); callCmd('onNonLethalToggle'); return; }
     const f = e.target.closest('[data-cost-filter]');
     if (f) { toggleCostFilter(f.dataset.costFilter); return; }
     if (!e.target.closest('[data-tactics-charge]')) return;
@@ -813,8 +819,8 @@ export function buildShell(root) {
   function toggleFullScreen() { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); else document.exitFullscreen().catch(() => {}); }
 
   function openResult(type, summary, onRestart) {
-    const title = type === 'victory' ? '战斗胜利' : type === 'defeat' ? '全军覆没' : '僵持';
-    const sub = type === 'victory' ? '敌方已全灭' : type === 'defeat' ? '我方已全部倒地' : '无人可继续行动';
+    const title = type === 'evacuated' || type === 'retreat' ? '撤离成功' : type === 'annihilated' ? '敌方全灭' : type === 'subdued' ? '敌方全制服' : type === 'defeated' || type === 'defeat' ? '战斗失败' : '混合胜利';
+    const sub = type === 'evacuated' || type === 'retreat' ? '我方已成功撤离' : type === 'annihilated' ? '敌方已全灭' : type === 'subdued' ? '敌方已全部制服' : type === 'defeated' || type === 'defeat' ? '我方已全部倒地' : '敌方已被击败';
     const rows = (summary || []).map(s => '<div class="t-result-row' + (s.down ? ' t-result-down' : '') + '"><span>' + ESC(s.label) + '</span><b>' + ESC(s.value) + '</b></div>').join('');
     openPanel(title, '<div class="t-result t-result-' + type + '"><div class="t-result-title">' + title + '</div><div class="t-result-sub">' + sub + '</div>' +
       '<div class="t-result-rows">' + rows + '</div><button class="t-result-restart" id="t-result-restart">🔄 重新开始</button>' +

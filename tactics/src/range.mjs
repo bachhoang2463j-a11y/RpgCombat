@@ -22,7 +22,11 @@ const DAMAGE_TAGS = ['群攻', '单体', '群散射', '散射'];
 const RANGE_TYPES = ['单体', '直线', '扇形', '圆形', '全域', '爆炸', '自身', '召唤'];
 
 function unitById(ctx, id) { return ctx.units.find(u => u.id === id) || null; }
-function isLive(u) { return !!(u && u.ref && u.ref.hp > 0); }
+function isLive(u) { return !!(u?.ref?.hp > 0 && !u.ref.isSubdued && !u.ref.isEvacuated); }
+function targetPosition(ctx, id) {
+  const carrierId = ctx.carriedUnitIds?.has(id) && Object.keys(ctx.carrying).find(key => ctx.carrying[key] === id);
+  return ctx.placementsById[carrierId || id];
+}
 // 倒地：HP<=0；正式我方英雄可被治疗救起，召唤物/敌方归零不救
 function isDowned(u) { return !!(u && u.ref && u.ref.hp <= 0); }
 function isSummon(u) {
@@ -33,7 +37,7 @@ function isSummon(u) {
 }
 function isRevivable(u) {
   return isDowned(u) && (u.side === 'hero' || u.side === 'ally') && !isSummon(u)
-    && !(u.ref && (u.ref.dead === true || u.ref.permanentlyDead === true));
+    && !(u.ref.dead || u.ref.permanentlyDead || u.ref.isRescueExpired || u.ref.isEvacuated);
 }
 // 含治疗/复活语义的槽：允许把可救起倒地英雄纳入候选
 function skillHasHeal(skill) {
@@ -93,7 +97,7 @@ export function spatialAttackModifiers(ctx, casterId, targetId, skill) {
 function buildLiveOcc(ctx) {
   const occ = new Map();
   for (const u of ctx.units) {
-    if (!isLive(u)) continue;
+    if (!isLive(u) || ctx.carriedUnitIds?.has(u.id)) continue;
     const p = ctx.placementsById[u.id];
     if (!p) continue;
     for (const c of occupiedCells(p, footprintOf(ctx, u))) occ.set(cellKey(c.col, c.row), { id: u.id, side: u.side });
@@ -134,9 +138,9 @@ function cellsToTargets(ctx, cells, { side = null, includeDowned = false } = {})
   const keys = new Set(cells.map(c => cellKey(c.col, c.row)));
   const result = [];
   for (const u of ctx.units) {
-    const selectable = isLive(u) || (includeDowned && isRevivable(u));
+    const selectable = isLive(u) && !ctx.carriedUnitIds?.has(u.id) || includeDowned && isRevivable(u);
     if (!selectable || (side && u.side !== side)) continue;
-    const p = ctx.placementsById[u.id];
+    const p = targetPosition(ctx, u.id);
     if (!p) continue;
     const occ = occupiedCells(p, footprintOf(ctx, u));
     if (occ.some(c => keys.has(cellKey(c.col, c.row)))) result.push({ unitId: u.id, side: u.side, cells: occ });
@@ -202,9 +206,9 @@ function collectSingle(ctx, caster, origin, aim, range, guaranteedHit, includeDo
   if (!aim.targetId) return { ok: false, reason: '单体技能需锁定目标', cells: [], targetIds: [], blockedBy: null };
   const target = unitById(ctx, aim.targetId);
   if (!target) return { ok: false, reason: '目标不存在', cells: [], targetIds: [], blockedBy: null };
-  const selectable = isLive(target) || (includeDowned && isRevivable(target) && target.side === caster.side);
+  const selectable = isLive(target) && !ctx.carriedUnitIds?.has(target.id) || (includeDowned && isRevivable(target) && target.side === caster.side);
   if (!selectable) return { ok: false, reason: '目标已倒地', cells: [], targetIds: [], blockedBy: null };
-  const tp = ctx.placementsById[target.id], fp = footprintOf(ctx, target), tc = unitCenter(tp, fp);
+  const tp = targetPosition(ctx, target.id), fp = footprintOf(ctx, target), tc = unitCenter(tp, fp);
   if (skipSpatialRecheck) {
     return { ok: true, cells: occupiedCells(tp, fp), targetIds: [target.id], shape: { type: '单体', from: origin, to: tc, castRange: range.castRange }, collisionPoint: tc };
   }
@@ -256,7 +260,7 @@ function slotScope(tag) {
 // 覆盖默认敌我，对范围内所有单位（含施法者）同等生效。
 export function resolveSlotTargets(ctx, casterId, skill, areaTargetIds, aimTargetId = null) {
   const caster = unitById(ctx, casterId);
-  const all = (areaTargetIds || []).map(id => unitById(ctx, id)).filter(u => isLive(u) || isRevivable(u));
+  const all = (areaTargetIds || []).map(id => unitById(ctx, id)).filter(u => isLive(u) && !ctx.carriedUnitIds?.has(u.id) || isRevivable(u));
   const rangeType = skill && skill.range && skill.range.type;
   const scope = rangeType === '自身' ? 'self' : (rangeType === '单体' ? 'single' : 'area');
   const aimUnit = all.find(u => u.id === aimTargetId) || null;

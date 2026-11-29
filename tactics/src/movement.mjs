@@ -33,7 +33,7 @@ export function hasFlying(ctx, unit) {
 function buildLiveOcc(ctx) {
   const occ = new Map();
   for (const u of ctx.units) {
-    if (!u.ref || u.ref.hp <= 0 || (ctx.carriedUnitIds && ctx.carriedUnitIds.has(u.id))) continue;
+    if (!u.ref || u.ref.hp <= 0 || u.ref.isSubdued || u.ref.isEvacuated || (ctx.carriedUnitIds && ctx.carriedUnitIds.has(u.id))) continue;
     const p = ctx.placementsById[u.id];
     if (!p) continue;
     const fp = ctx.footprintsById[u.id] || u.footprint || { width: 1, height: 1 };

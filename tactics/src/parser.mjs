@@ -964,6 +964,11 @@ export function parseHeroEntry(entry) {
     moveDistance: attrs.moveDistance, perception: attrs.perception, footprint: attrs.footprint,
   };
   const explicit = attrs._explicit || [];
+  if (entry['临时盟友'] === true) {
+    hero.isTemporaryAlly = true;
+    const time = entry['救援时间'];
+    if (Number.isFinite(time) && time >= 0) hero.rescueTime = time;
+  }
 
   // 顶层职业（典型对局样本放在 属性 外）：显式写入并纳入显式集合
   if (Object.prototype.hasOwnProperty.call(entry, '职业')) {

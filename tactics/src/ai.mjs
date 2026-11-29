@@ -21,7 +21,7 @@ const IDLE = { moveTo: null, skill: null, aim: null, action: 'wait' };
 const SPATIAL_RANGES = ['单体', '直线', '扇形', '圆形', '全域', '爆炸', '自身'];
 
 function isLive(u) {
-  return !!(u && u.ref && u.ref.hp > 0);
+  return !!(u && u.ref && u.ref.hp > 0 && !u.ref.isSubdued && !u.ref.isEvacuated);
 }
 
 function footprintOf(ctx, u) {

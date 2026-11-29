@@ -202,7 +202,7 @@ export function dispatchClock(battleState, command, rulesContext = {}) {
     case 'exitUnit': {
       const u = clock.units[command.unitId];
       if (!u) return { ok: false, events: [] };
-      u.status = command.cause === 'left' ? 'out' : 'down';
+      u.status = command.cause === 'left' ? 'out' : command.cause || 'down';
       u.stun = null;
       u.extraMain = 0;
       u.mainPointSources = [];

@@ -43,6 +43,7 @@ export const TEST_ROOM = {
   sceneId: 'sc-test-room',
   grid: { columns: 20, rows: 20, metersPerCell: 1 },
   ground: { material: 'brick' },
+  evacuationZone: { col: 3, row: 2, width: 2, height: 2 },
   // bounds = { col, row, width, height }（左上格 + 占格数）
   objects: [
     { id: 'wall-n', kind: 'wall', bounds: { col: 0, row: 0, width: 20, height: 1 } },
@@ -165,7 +166,9 @@ export function compileScene(scene) {
       if (rule.material) cell.material = rule.material;
     }
   }
-  return { grid: { columns, rows, metersPerCell }, cells, artJson, objectsIndex, style: scene.style || null, floor: hasFloor ? scene.floor.map(f => ({ ...f })) : null };
+  return { grid: { columns, rows, metersPerCell }, cells, artJson, objectsIndex, style: scene.style || null,
+    evacuationZone: scene.evacuationZone ? { ...scene.evacuationZone } : null,
+    floor: hasFloor ? scene.floor.map(f => ({ ...f })) : null };
 }
 
 export function isLowObstacleKind(kind) { return !!KIND_RULES[kind]?.lowObstacle; }

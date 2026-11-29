@@ -236,6 +236,7 @@ export function buildViewData(block, resolvedHeroes, scene, positions, combatTok
         items: Array.isArray(src.items) ? src.items : [],
         ref: src, classType: src.classType, ...(side === 'enemy' && src.attrTags?.length ? { attrTags: src.attrTags } : {}),
         ...(src.level == null ? {} : { level: src.level }),
+        ...(src.isTemporaryAlly ? { isTemporaryAlly: true, rescueTime: src.rescueTime } : {}),
       });
     };
   (resolvedHeroes || []).forEach(h => addUnit(h, 'hero'));
@@ -672,6 +673,17 @@ export function createApp(rootEl, opts = {}) {
   }
   shell.onUnitClick = (unitId) => {
     if (!currentViewData) return;
+    if (battle && isHeroTurn() && !busy && !aim && !pending && !fieldAction && !sprintArm) {
+      const target = battle.snapshot().units.find(x => x.id === unitId);
+      if (target?.status === 'down' && unitById(unitId)?.side === 'hero') {
+        const preview = battle.previewRescue(unitId);
+        if (preview.ok) {
+          const result = battle.rescue(unitId);
+          if (result.ok) { ui('heal'); shell.showLog(battle.snapshot().log.at(-1) || '扶起成功', 'heal'); refreshBattle(); afterHeroAction(); return; }
+        }
+        ui('deny'); shell.showLog(preview.reason || '无法扶起该队员', 'warn'); return;
+      }
+    }
     const c = sandbox.unitWorldCenter(unitId);
     if (c) sandbox.focusWorld(c.x, c.y);
     shell.setSelected(unitId);
@@ -685,7 +697,7 @@ export function createApp(rootEl, opts = {}) {
     rpgUi: shell.rpgUi, shell, globalHtml: () => presentationSettingsHtml(), validate: validateEditorDraft,
     onSave: (d) => {
       editorDraft = d; persistEditorDraft(); editorDraft = null;
-      battleSettings = d.battleSettings;
+      battleSettings = { ...d.battleSettings, nonLethalEnabled: !!battleSettings.nonLethalEnabled };
       try { localStorage.setItem(BATTLE_SETTINGS_KEY, JSON.stringify(battleSettings)); } catch (_) {}
       restart();
     },
@@ -959,7 +971,7 @@ export function createApp(rootEl, opts = {}) {
     return best ? { ok: true, ...best } : null;
   }
   function queueRows(snap) {
-    const ids = currentViewData.units.filter(u => shownOf(u).hp > 0 || u.id === snap.currentId).map(u => u.id);
+    const ids = currentViewData.units.filter(u => snap.units.find(x => x.id === u.id)?.status !== 'evacuated' && (shownOf(u).hp > 0 || u.id === snap.currentId)).map(u => u.id);
     const queue = getVisibleTurnQueue(battle.battleState, 'hero', { visibleUnitIds: ids }).filter(r => r.unitId !== snap.currentId);
     if (ids.includes(snap.currentId)) queue.unshift({ unitId: snap.currentId, nextActionAt: snap.now });
     return queue;
@@ -969,6 +981,7 @@ export function createApp(rootEl, opts = {}) {
     const snap = battle.snapshot();
     const u = currentUnit();
     if (!u) { syncBoost(); shell.renderCommand(null); return; }
+    if (battle.snapshot().nonLethalEnabled !== battleSettings.nonLethalEnabled) battleSettings = { ...battleSettings, nonLethalEnabled: !!battle.snapshot().nonLethalEnabled };
     const r = snap.resources;
     const hero = isPlayerUnit(u) && !snap.terminal;
     const carrying = snap.carrying[u.id] || null;
@@ -986,6 +999,7 @@ export function createApp(rootEl, opts = {}) {
       boost: syncBoost(),
       resources: r ? { ...r, moveMax: r.baseMove, mp: u.ref.mp } : null,
       carrying, preparation: snap.preparation, chargeInventory: snap.chargeInventory, endArmed: performance.now() < endArmedUntil, basic,
+      retreat: battle.previewRetreat(),
       aimHint: !hero ? null : fieldAction ? fieldHint[fieldAction] : !aim ? null : pending
         ? '【' + esc(aim.skill.name) + '】已锁定<br>再次点击目标或 Enter 发动'
         : '【' + esc(aim.skill.name) + '】请在地图上选择目标',
@@ -1007,6 +1021,14 @@ export function createApp(rootEl, opts = {}) {
       onAttack: () => handleCommand('attack'),
       onEnd: () => handleCommand('end'),
       onAction: handleFieldAction,
+      nonLethalEnabled: !!snap.nonLethalEnabled,
+      onNonLethalToggle: () => {
+        const result = battle.setNonLethal(!battle.snapshot().nonLethalEnabled);
+        if (result && !result.ok) { ui('deny'); shell.showLog(result.reason || '无法切换非致命设置', 'warn'); return; }
+        battleSettings = { ...battleSettings, nonLethalEnabled: !!battle.snapshot().nonLethalEnabled };
+        try { localStorage.setItem(BATTLE_SETTINGS_KEY, JSON.stringify(battleSettings)); } catch (_) {}
+        refreshBattle();
+      },
       onCancel: () => { if (pending) cancelStep(); cancelStep(); },
     });
     updateThreat();
@@ -1116,7 +1138,8 @@ export function createApp(rootEl, opts = {}) {
       u.bars = { ...u.bars, hp: s.hp, mp: s.mp, tp: s.tp, shield: s.shield };
     }
     if (!sceneHeld) syncScene();
-    sandbox.update(currentViewData);
+    const visibleUnits = currentViewData.units.filter(u => snap.units.find(x => x.id === u.id)?.status !== 'evacuated');
+    sandbox.update({ ...currentViewData, units: visibleUnits, carriedIds: battle.ctx.carriedUnitIds });
     threatCache.clear();
     director.ageMarks(snap.now);
     const view = sandbox.getUnitView();
@@ -1124,7 +1147,7 @@ export function createApp(rootEl, opts = {}) {
     for (const u of currentViewData.units) {
       view.setFlag(u.id, 't-unit-focus-target', targets.has(u.id));
       view.setFlag(u.id, 't-unit-alert-pending', !!snap.focusOrders[u.id]);
-      view.setFlag(u.id, 't-unit-down', shownOf(u).hp <= 0);
+      view.setFlag(u.id, 't-unit-down', ['down', 'dead', 'subdued'].includes(snap.units.find(x => x.id === u.id)?.status) || shownOf(u).hp <= 0);
       view.setFlag(u.id, 't-unit-lowhp', u.side === 'hero' && lowHp(u));
       if (u.side !== 'hero') view.setBadge(u.id, enemyBadge(u));
       view.setFlag(u.id, 't-unit-current', u.id === snap.currentId && !snap.terminal);
@@ -1149,7 +1172,7 @@ export function createApp(rootEl, opts = {}) {
     director.syncBarriers(snap.barriers || []);
     director.syncPreparations(battle.battleState.combatState.charges || {});
     syncCarried(snap);
-    shell.renderHeroes(currentViewData.units, currentViewData.heroCardIds);
+    shell.renderHeroes(visibleUnits, currentViewData.heroCardIds);
     director.playFieldFeedback(snap.events.filter(ev => !ev.attackId && (!deferPassive || ev.type !== 'passive-gain')));
     shell.setCurrent(snap.terminal ? null : snap.currentId);
     const qc = shell.renderQueue(queueRows(snap), snap.currentId);
@@ -1507,6 +1530,14 @@ export function createApp(rootEl, opts = {}) {
       ui('lock'); renderCommand();
       return true;
     }
+    const rescueTarget = hit.targetId && battle.snapshot().units.find(x => x.id === hit.targetId);
+    if (rescueTarget?.status === 'down' && unitById(hit.targetId)?.side === 'hero') {
+      const preview = battle.previewRescue(hit.targetId);
+      if (!preview.ok) { ui('deny'); shell.showLog(preview.reason || '无法扶起该队员', 'warn'); return true; }
+      const result = battle.rescue(hit.targetId);
+      if (!result.ok) { ui('deny'); shell.showLog(result.reason || '无法扶起该队员', 'warn'); return true; }
+      ui('heal'); shell.showLog(battle.snapshot().log.at(-1) || '扶起成功', 'heal'); refreshBattle(); afterHeroAction(); return true;
+    }
     if (isEnemyHit(hit)) {
       const act = resolveEnemyQuickAction(hit);
       if (!act || !act.ok) {
@@ -1552,6 +1583,16 @@ export function createApp(rootEl, opts = {}) {
 
   function handleFieldAction(kind) {
     if (!battle || !isHeroTurn() || busy) return;
+    if (kind === 'retreat') {
+      const result = battle.retreat();
+      if (!result.ok) { ui('deny'); shell.showLog(result.reason || '当前不能撤离', 'warn'); refreshBattle(); return; }
+      ui('move'); shell.showLog(battle.snapshot().log.at(-1) || '撤离成功', 'act');
+      aim = null; pending = null; fieldAction = null; sprintArm = null;
+      refreshBattle();
+      if (battle.snapshot().terminal) finishBattle(battle.snapshot().terminal);
+      else afterHeroAction();
+      return;
+    }
     if (kind === 'release') { offerPreparedRelease(true); return; }
     if (kind === 'prepare' || kind === 'stationary-prepare' || kind === 'cancel-charge') {
       const canceled = kind === 'cancel-charge';
@@ -1926,7 +1967,12 @@ export function createApp(rootEl, opts = {}) {
     if (offerPreparedRelease()) return;
     sandbox.refreshHover();
     idleOverlay();
-    if (!currentViewData.units.some(u => u.side !== 'hero' && u.ref.hp > 0)) shell.showLog('敌方已全灭 · 结束回合以结算', 'win');
+    const foes = snap.units.filter(u => u.side !== 'hero');
+    const defeated = foes.filter(u => u.status === 'dead' || u.status === 'subdued');
+    if (foes.length && defeated.length === foes.length) {
+      const kills = defeated.filter(u => u.status === 'dead').length, subdued = defeated.length - kills;
+      shell.showLog(kills && subdued ? '敌方已被击败（击杀与制服混合）· 结束回合以结算' : subdued ? '敌方已全制服 · 结束回合以结算' : '敌方已全灭 · 结束回合以结算', 'win');
+    }
   }
 
   // ---------- 轮次：取得行动 → 横幅/音 → 镜头 → 玩家操作或敌方演出 ----------
@@ -2429,16 +2475,24 @@ export function createApp(rootEl, opts = {}) {
     const view = sandbox.getUnitView();
     for (const u of currentViewData.units) view.setFlag(u.id, 't-unit-current', false);
     renderCommand();
-    shell.showLog(terminal.type === 'victory' ? '胜利：敌方已全灭' : terminal.type === 'defeat' ? '失败：我方已全部倒地' : '僵持', terminal.type === 'victory' ? 'win' : 'lose');
+    const endingText = { annihilated: '胜利：敌方已全灭', subdued: '胜利：敌方已全制服', defeated: '胜利：敌方已被击败', evacuated: '撤离成功' };
+    const endingTone = terminal.type === 'victory' || terminal.type === 'retreat' ? 'win' : 'lose';
+    shell.showLog(endingText[terminal.outcome] || (terminal.type === 'defeat' ? '失败：我方已全部倒地' : '战斗结束'), endingTone);
     const myFlow = flow;
     director.wait(700).then(ok => {
       if (!ok || myFlow !== flow) return;
       avHost.sfx(terminal.type === 'victory' ? 'herochargedone' : 'defDown', 1.2, { category: 'M' });
-      const summary = currentViewData.units.filter(u => u.side === 'hero').map(u => ({ label: u.name, value: u.ref.hp > 0 ? u.ref.hp + '/' + u.ref.maxHp : '倒地', down: u.ref.hp <= 0 }));
+      const myUnits = currentViewData.units.filter(u => u.side === 'hero');
       const foes = currentViewData.units.filter(u => u.side !== 'hero');
-      summary.push({ label: '击倒敌人', value: foes.filter(u => u.ref.hp <= 0).length + '/' + foes.length });
+      const summary = myUnits.map(u => {
+        const status = battle.getEffectiveUnit(u.id).status;
+        const value = status === 'evacuated' ? '撤离' : status === 'subdued' ? '制服' : status === 'dead' ? '阵亡' : status === 'down' ? '倒地' : u.ref.hp + '/' + u.ref.maxHp;
+        return { label: u.name + (u.isTemporaryAlly ? '（临时盟友）' : ''), value, down: status === 'down' || status === 'dead' || status === 'subdued' };
+      });
+      summary.push({ label: '击杀敌人', value: foes.filter(u => battle.getEffectiveUnit(u.id).status === 'dead').length });
+      summary.push({ label: '制服敌人', value: foes.filter(u => battle.getEffectiveUnit(u.id).status === 'subdued').length });
       summary.push({ label: '战斗时间', value: battle.snapshot().now.toFixed(1) });
-      shell.openResult(terminal.type, summary, () => restart());
+      shell.openResult(terminal.outcome || terminal.type, summary, () => restart());
     });
   }
 

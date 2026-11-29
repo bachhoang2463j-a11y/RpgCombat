@@ -81,10 +81,12 @@ export function generateScene({ theme, seed, sceneId = 'generated-scene' }) {
   const floor = structure.rooms.map(r => ({ ...r }));
   for (const [col, row, width, height] of structure.links) floor.push({ col, row, width, height });
   const objects = [...perimeterWalls(24, 22), ...cfg.objects(Number(seed) >>> 0, structure.rooms, structure.links)];
+  const evacuationZone = { col: 9, row: 2, width: 2, height: 2 };
   const scene = {
     sceneId, style: 'mini', theme, seed: Number(seed) >>> 0,
     grid: { columns: 24, rows: 22, metersPerCell: 1 },
     ground: { material: ground }, floor, objects,
+    evacuationZone,
     regions: structure.rooms.map((bounds, i) => ({ id: 'region-' + i, bounds: { ...bounds } })),
     landmarks: objects.filter(o => o.bounds || o.at).map(o => ({ id: o.id, regionId: 'region-' + (objects.indexOf(o) % structure.rooms.length), objectId: o.id })),
   };
@@ -137,6 +139,7 @@ function canPlace(scene, compiled, units, placements, unit, placement) {
   const fp = footprintOf(unit), cells = placementCells(placement, fp);
   if (cells.some(c => !Number.isInteger(c.col) || !Number.isInteger(c.row) || !cellAt(compiled, c.col, c.row))) return { ok: false, reason: 'out-of-bounds' };
   if (cells.some(c => compiled.cells[c.row * compiled.grid.columns + c.col].blocksMovement)) return { ok: false, reason: 'blocked-terrain' };
+  if (scene.evacuationZone && cells.some(c => boundsContains(scene.evacuationZone, [c]))) return { ok: false, reason: 'evacuation-zone' };
   for (const other of units) {
     const id = unitIdOf(other), existing = placements[id];
     if (!existing || id === unitIdOf(unit)) continue;
@@ -444,6 +447,8 @@ export function generateEncounter({ theme = 'stone', size, seed, sceneId = 'gene
     const bandHeight = Math.max(2, ...units.map(u => footprintOf(u).height));
     const bandWidth = Math.min(width, 10 + (width - 16) / 2);
     const left = 1 + Math.floor((width - bandWidth) / 2);
+    // 礼拜堂北墙中央是祭坛，撤离区紧靠北墙，放在祭坛和烛台东侧。
+    const evacuationZone = { col: columns / 2 - 1 + (chapel ? 6 : 0), row: 1, width: 2, height: 2 };
     // 礼拜堂：敌方列于圣坛台阶前，我方在入口门厅内侧，中间隔整段中殿
     const bands = {
       enemy: { col: left, row: chapel ? 6 : mid - 2 - bandHeight, width: bandWidth, height: bandHeight },
@@ -453,6 +458,7 @@ export function generateEncounter({ theme = 'stone', size, seed, sceneId = 'gene
       sceneId, theme, size: key, encounter: true, seed: Number(seed) >>> 0,
       style: chapel ? 'chapel' : 'mini', grid: { columns, rows, metersPerCell: 1 },
       ground: { material: cfg.ground[Math.floor(rng() * cfg.ground.length)] },
+      evacuationZone,
       floor: [floor], objects: perimeterWalls(columns, rows), regions: [{ id: 'arena', bounds: floor }], landmarks: [],
     };
     if (chapel) scene.objects.push(...chapelLayout(columns, rows, rng));

@@ -17,7 +17,7 @@ const SAMPLE_STEP = 0.2;
 
 function unitById(ctx, id) { return ctx.units.find(u => u.id === id) || null; }
 function fpOf(ctx, u) { return ctx.footprintsById[u.id] || u.footprint || { width: 1, height: 1 }; }
-function isLive(u) { return !!(u && u.ref && u.ref.hp > 0); }
+function isLive(u) { return !!(u && u.ref && u.ref.hp > 0 && !u.ref.isSubdued && !u.ref.isEvacuated); }
 function centerOf(ctx, u) {
   const p = ctx.placementsById[u.id];
   return p ? unitCenter(p, fpOf(ctx, u)) : null;

@@ -4,6 +4,7 @@ const BATTLE_SETTING_DEFAULTS = {
   mpRecoverPct: 20, tpRecoverPct: 25, basicAttackTp: 20,
   kanpoFilterEnabled: true, kanpoFilterThreshold: 100,
   mutationEnabled: false, mutationPercent: 1,
+  nonLethalEnabled: false,
 };
 export const BATTLE_SETTING_MAX = { mpRecoverPct: 100, tpRecoverPct: 100, basicAttackTp: 100, kanpoFilterThreshold: 10000, mutationPercent: 100 };
 

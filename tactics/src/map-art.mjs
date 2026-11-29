@@ -5,7 +5,7 @@
 // ==========================================
 
 import { MINI_PATTERN_DEFS, renderMiniMapArt } from './vendor/mms-map-art.mjs';
-import { renderChapelArt } from './chapel-art.mjs';
+import { CHAPEL_CELL_PX, renderChapelArt } from './chapel-art.mjs';
 
 // 占位符注入：只覆盖配色，不改画法
 function tintDefs({ brickBase, brickLine, carpetBase, carpetAlt, carpetLine, vigEdge, wallEdge, doorInk }) {
@@ -43,6 +43,19 @@ export const TACTICS_PALETTE = {
 // 渲染场景美术 JSON（scene.compileScene 产物）→ 底图 SVG 字符串
 // 传入 compiled 且场景声明 style:'chapel' 时走礼拜堂画法（格表派生墙线），否则沿用 R13 mini 底图
 export function renderSceneArt(artJson, compiled) {
-  if (compiled && compiled.style === 'chapel') return renderChapelArt(compiled);
-  return renderMiniMapArt(artJson, TACTICS_PALETTE);
+  const svg = compiled && compiled.style === 'chapel'
+    ? renderChapelArt(compiled)
+    : renderMiniMapArt(artJson, TACTICS_PALETTE);
+  const zone = compiled && compiled.evacuationZone;
+  if (!zone) return svg;
+  const chapel = compiled.style === 'chapel';
+  const qx = chapel ? CHAPEL_CELL_PX : 1000 / compiled.grid.columns;
+  const qy = chapel ? CHAPEL_CELL_PX : 1000 / compiled.grid.rows;
+  const x = zone.col * qx, y = zone.row * qy, width = zone.width * qx, height = zone.height * qy;
+  const labelX = x + width / 2, labelY = Math.max(24, y - 8);
+  const marker = '<g class="evacuation-zone" pointer-events="none">' +
+    `<rect x="${x + 3}" y="${y + 3}" width="${width - 6}" height="${height - 6}" rx="5" fill="rgba(255,196,70,0.28)" stroke="#ffe08a" stroke-width="4" stroke-dasharray="10 5"/>` +
+    `<rect x="${labelX - 86}" y="${labelY - 23}" width="172" height="30" rx="5" fill="#241b11" stroke="#ffd36a" stroke-width="2"/>` +
+    `<text x="${labelX}" y="${labelY}" text-anchor="middle" dominant-baseline="middle" fill="#fff1c2" font-family="${TACTICS_PALETTE.font}" font-size="20" font-weight="700">撤离区</text></g>`;
+  return svg.replace('</svg>', marker + '</svg>');
 }
