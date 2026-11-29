@@ -100,7 +100,28 @@ function highTierSummary({ caster, skill, tier, damageType = '近战', preparing
   return `我方 ${caster} 刚刚${actionVerb}【${skill}】（${rarity}${isItem ? '' : '，' + dmgDesc}）。${rarityDesc}。`;
 }
 
-function buildTaskSection(request, speakers) {
+// 编号（1）（2）只是记录标记：发言任务的事实文本换成戏内指代，数字只留在数据块与行首前缀。
+const NUMBERED_LABEL = /^(.+)（\d+）$/;
+const NUMBERING_NOTE = '【编号说明】（1）（2）这类括号编号只是战场记录用的标记，仅出现在行首名称里。'
+  + '引号内的台词里角色互不知晓编号，指称自己的同类就说「同族」「另一只」「旁边那个」。'
+  + '\n示范：深潜者(1):「同族倒了?!往冰线退——！」';
+
+function inWorldRenameOf(units, speakers) {
+  const kindByLabel = new Map();
+  for (const u of units) {
+    const match = typeof u.label === 'string' ? u.label.match(NUMBERED_LABEL) : null;
+    if (match) kindByLabel.set(u.label, match[1]);
+  }
+  if (!kindByLabel.size) return null;
+  const speakerLabels = new Set(speakers.map(u => u.label));
+  const speakerKinds = new Set(speakers.map(u => kindByLabel.get(u.label)).filter(Boolean));
+  const alias = new Map([...kindByLabel].map(([label, kind]) => [label,
+    speakerLabels.has(label) ? kind : (speakerKinds.has(kind) ? '另一只' + kind : '一只' + kind)]));
+  return text => [...alias.keys()].sort((a, b) => b.length - a.length)
+    .reduce((result, label) => result.split(label).join(alias.get(label)), text);
+}
+
+function buildTaskSection(request, speakers, rename) {
   const uniqueNames = list => [...new Set(list)];
   const allyNames = uniqueNames(speakers.filter(u => u.side === 'hero').map(u => u.label));
   const enemiesByRank = [0, 1, 2].map(rank => uniqueNames(speakers.filter(u => u.side === 'enemy' && enemyRankOf(u) === rank).map(u => u.label)));
@@ -121,7 +142,7 @@ function buildTaskSection(request, speakers) {
     ].join('\n\n');
   }
 
-  const facts = (request.facts || []).filter(Boolean);
+  const facts = (request.facts || []).filter(Boolean).map(f => rename ? rename(f) : f);
   const tierCasts = request.tierCasts || [];
   if (tierCasts.length) {
     const covered = new Set();
@@ -194,11 +215,12 @@ export function buildDialogueMessages(config, frame, request, context = []) {
     personas.length && '【出战角色补充人设】\n' + personas.join('\n'),
   ].filter(Boolean).join('\n\n');
   const speakerList = [...new Set(speakers.map(u => u.label))].join('、');
+  const rename = inWorldRenameOf(units, speakers);
   const user = [
     '【当前战场】\n' + field.join('\n'),
     '【战况】\n' + ((frame.digest || '').trim() || '刚进入交战。'),
     '【本次可发言角色】\n' + speakerList,
-    '【本次发言任务】\n' + buildTaskSection(request, speakers),
+    '【本次发言任务】\n' + buildTaskSection(request, speakers, rename) + (rename ? '\n\n' + NUMBERING_NOTE : ''),
   ].join('\n\n');
   const messages = [{ role: 'system', content: system }, ...context, { role: 'user', content: user }];
   if (config.endInjectionEnabled && config.endInjection?.trim()) messages.push({ role: 'user', content: config.endInjection });

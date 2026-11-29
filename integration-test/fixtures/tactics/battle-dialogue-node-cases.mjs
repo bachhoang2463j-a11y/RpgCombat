@@ -205,6 +205,29 @@ export async function runBattleDialogueCases({ dialogue = { buildDialogueMessage
     await engine.send(frame(12), request);
     assert.equal(logs.length, 4);
   });
+  result(cases, 'BDLG-16 编号单位的事实文本去编号并在任务区注入编号说明', () => {
+    const units = [
+      { id: 'h1', name: '索恩', label: '索恩', side: 'hero', hp: 10, maxHp: 10, status: 'active', buffs: [] },
+      { id: 'e1', name: '深潜者A', label: '深潜者（1）', side: 'enemy', tier: 'fodder', hp: 10, maxHp: 10, status: 'active', buffs: [] },
+      { id: 'e2', name: '深潜者B', label: '深潜者（2）', side: 'enemy', tier: 'fodder', hp: 0, maxHp: 10, status: 'dead', buffs: [] },
+      { id: 'e3', name: '食尸鬼A', label: '食尸鬼（1）', side: 'enemy', tier: 'fodder', hp: 10, maxHp: 10, status: 'active', buffs: [] },
+      { id: 'e4', name: '食尸鬼B', label: '食尸鬼（2）', side: 'enemy', tier: 'fodder', hp: 5, maxHp: 10, status: 'active', buffs: [] },
+    ];
+    const speakers = [units[1], units[4]];
+    const messages = build(settings(), { runId: 16, units, speakers, digest: '战报片段' },
+      { kind: 'auto', facts: ['敌方 深潜者（2） 刚刚被 我方 索恩 击杀', '食尸鬼（1） 受到【停滞】影响', '轮到敌方 深潜者（1） 行动（回合开始）'] });
+    const text = messages.map(m => m.content).join('\n');
+    const task = text.slice(text.indexOf('【本次发言任务】'));
+    assert.match(task, /敌方 另一只深潜者 刚刚被 我方 索恩 击杀/);
+    assert.match(task, /另一只食尸鬼 受到【停滞】影响/);
+    assert.match(task, /轮到敌方 深潜者 行动（回合开始）/);
+    assert.doesNotMatch(task, /深潜者（2）|食尸鬼（1）/);
+    assert.match(task, /【编号说明】[\s\S]*仅出现在行首名称里[\s\S]*示范：深潜者\(1\):「同族倒了/);
+  });
+  result(cases, 'BDLG-17 无编号单位时不注入编号说明', () => {
+    const messages = build(settings(), frame(17), { kind: 'auto', facts: ['甲完成行动'] });
+    assert.doesNotMatch(messages.map(m => m.content).join('\n'), /【编号说明】/);
+  });
   return cases;
 }
 export const groups = { 'BATTLE-DIALOGUE': { run: async () => ({ cases: await runBattleDialogueCases() }) } };
