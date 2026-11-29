@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createBattle } from '../../../tactics/src/battle.mjs';
-import { createBattleDialogue, labelDialogueUnits } from '../../../tactics/src/dialogue.mjs';
+import { createBattleDialogue, labelDialogueUnits, buildDialogueMessages } from '../../../tactics/src/dialogue.mjs';
 import { collectBattleNarration } from '../../../tactics/src/battle-narration.mjs';
 import { createDialogueSettings, DIALOGUE_SETTINGS_KEY } from '../../../tactics/src/dialogue-settings.mjs';
 
@@ -39,7 +39,8 @@ function collectIncrement(narration, input, state) {
   return fresh.length ? { ...result, facts: fresh } : null;
 }
 
-export async function runBattleNarrationCases({ Battle = createBattle, narration = collectBattleNarration, Settings = createDialogueSettings, Dialogue = createBattleDialogue } = {}) {
+export async function runBattleNarrationCases({ Battle = createBattle, narration = collectBattleNarration, Settings = createDialogueSettings,
+  Dialogue = createBattleDialogue, BuildMessages = buildDialogueMessages } = {}) {
   const cases = [];
   async function check(id, fn) {
     try { await fn(); cases.push({ id, pass: true }); }
@@ -95,6 +96,88 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     assert.deepEqual(Array.from(run([...prerelease, release]).facts), [firsts.facts[0], releaseOnly.facts[0]]);
     const extra = { type: 'main-point-received', seq: 2, actionId: main, unitId: 'p', natural: false };
     assert.match(run([begin(main, 'a'), row(cast('a', main, 'main'), 3, main)], { events: [extra] }).facts[0], /队友.*首次攻击/);
+  });
+  await check('N-16 智慧敌人真满充能提示受预设与总开关门控且重新满可再报', () => {
+    const wise = unit('e', 'enemy', { name: '智慧敌人', isWise: true });
+    const units = [wise].map(u => ({ ...u, label: u.name, hp: u.ref.hp, maxHp: 100, status: 'active' }));
+    const chargeEvent = (type = 'charge-gained', charge = 3, maxCharge = 3) => ({
+      seq: 1, actionId: 'charge-action', type, unitId: 'e', current: charge, max: maxCharge, skillName: '末日术式', full: type === 'charge-gained' && charge === maxCharge,
+    });
+    const run = (events, options = {}) => narration({ units, playerId: 'p', events, reports: [], allyAutoSpeak: true,
+      enemyAutoSpeak: true, enemyChargeFull: true, ...options });
+    const full = run([chargeEvent()]);
+    assert.deepEqual(Array.from(full.chargeReadyIds), ['e']);
+    assert.match(full.facts.join('\n'), /敌方 智慧敌人 的【末日术式】已蓄势就绪/);
+    assert.deepEqual(Array.from(full.speakerIds), ['e']);
+    assert.equal(run([chargeEvent()], { enemyChargeFull: false }), null, '预设关闭时不提示');
+    assert.equal(run([chargeEvent()], { enemyAutoSpeak: false }), null, '敌方总开关关闭时不提示');
+    assert.equal(run([chargeEvent('charge-gained', 2, 3)]), null, '尚未满充能不提示');
+    assert.equal(run([{ ...chargeEvent(), type: 'charge-released' }]), null, '释放事件不提示');
+    assert.equal(run([chargeEvent()], { units: units.map(u => ({ ...u, isWise: false })) }), null, '普通敌人不提示');
+    assert.equal(run([chargeEvent()], { units: units.map(u => ({ ...u, hp: 0, status: 'down' })) }), null, '不在场敌人不提示');
+    const chargedSkill = { ...strike, name: '末日术式', charge: 1 };
+    const b = make(Battle, [unit('p', 'hero'), unit('e', 'enemy', { name: '智慧敌人', isWise: true, spd: 150, skills: [chargedSkill] })],
+      { p: point(2), e: point(4) });
+    assert.equal(b.snapshot().currentId, 'e');
+    const state = { spoken: new Set() };
+    let cursor = b.snapshot().events.length;
+    const take = () => {
+      const events = b.snapshot().events.slice(cursor);
+      cursor += events.length;
+      return run(events.filter(e => e.type.startsWith('charge-')), { state });
+    };
+    const untilEnemy = () => { for (let i = 0; i < 4 && b.snapshot().currentId !== 'e'; i++) b.endAction(); };
+    b.endAction();
+    assert.match(take().facts[0], /已蓄势就绪/);
+    assert.equal(take(), null, '同一事件未进入下一批');
+    untilEnemy();
+    assert.equal(take(), null, '等待释放时不重报');
+    assert.ok(b.attack(chargedSkill, aim('p', 2)).ok);
+    b.endAction();
+    assert.equal(take(), null, '释放和本行动结束均不提示');
+    untilEnemy();
+    b.endAction();
+    assert.match(take().facts[0], /已蓄势就绪/, '再次达到满充能可再次提示');
+  });
+  await check('N-17 首位玩家击杀时向所有合格非召唤同伴广播且制服不触发', () => {
+    const units = [
+      unit('p', 'hero', { name: '首位玩家' }), unit('a', 'hero', { name: '同伴甲' }),
+      unit('b', 'hero', { name: '同伴乙' }), unit('down', 'hero', { name: '倒地同伴', hp: 0 }),
+      unit('out', 'hero', { name: '撤离同伴', hp: 0, ref: { isEvacuated: true } }), unit('summon', 'hero', { name: '召唤同伴' }),
+      unit('e', 'enemy', { name: '敌人', isWise: true }),
+    ].map(u => ({ ...u, label: u.name, hp: u.ref.hp, maxHp: 100, status: u.id === 'down' ? 'down' : 'active',
+      isSummon: u.id === 'summon', ...(u.id === 'out' ? { evacuated: true } : {}) }));
+    const down = (type = 'unit-down') => ({ seq: 1, actionId: 'kill-action', type, unitId: 'e', sourceId: 'p' });
+    const run = (events, options = {}) => narration({ units, playerId: 'p', events, reports: [], allyAutoSpeak: true,
+      enemyAutoSpeak: false, ...options });
+    const killed = run([down()]);
+    assert.deepEqual(Array.from(killed.speakerIds).sort(), ['a', 'b']);
+    assert.match(killed.facts.join('\n'), /敌方 敌人 刚刚被 我方 首位玩家 击杀/);
+    assert.equal(run([down()], { allyAutoSpeak: false }), null, '我方总开关关闭时不广播');
+    assert.equal(run([down('unit-subdued')]), null, '制服不视为击杀');
+  });
+  await check('N-18 满充能狠话、高阶反应与玩家击杀同批进入实际发言任务', () => {
+    const units = [unit('p', 'hero', { name: '首位玩家' }), unit('a', 'hero', { name: '同伴甲' }), unit('b', 'hero', { name: '同伴乙' }),
+      unit('e', 'enemy', { name: '智慧敌人', isWise: true }), unit('f', 'enemy', { name: '智慧同伙', isWise: true }),
+      unit('gone', 'enemy', { name: '战败敌人', isWise: true, hp: 0 })]
+      .map(u => ({ ...u, label: u.name, hp: u.ref.hp, maxHp: 100, status: u.id === 'gone' ? 'dead' : 'active' }));
+    const request = narration({ units, playerId: 'p', allyAutoSpeak: true, enemyAutoSpeak: true, enemyChargeFull: true,
+      events: [{ seq: 1, actionId: 'charge-action', type: 'charge-gained', unitId: 'e', current: 3, max: 3, skillName: '末日术式', full: true },
+        { seq: 2, actionId: 'kill-action', type: 'unit-down', unitId: 'gone', sourceId: 'p' }],
+      reports: [{ order: 1.5, actionId: 'kill-action', fact: { kind: 'cast', casterId: 'p', tier: '高阶', phase: '施展',
+        skillKey: 'spell', skillName: '高阶术式', isAttack: true, damageType: '法术' } }] });
+    assert.deepEqual(Array.from(request.chargeReadyIds), ['e']);
+    assert.deepEqual(Array.from(request.speakerIds).sort(), ['a', 'b', 'e', 'f']);
+    const frame = { runId: 1, units, speakers: units.filter(u => request.speakerIds.includes(u.id)), playerId: 'p', digest: '战斗继续' };
+    const prompt = BuildMessages({}, frame, request).at(-1).content;
+    const task = prompt.split('【本次发言任务】\n')[1];
+    assert.match(prompt, /【本次可发言角色】\n同伴甲、同伴乙、智慧敌人、智慧同伙\n/);
+    assert.match(task, /敌方 智慧敌人 的【末日术式】已蓄势就绪/);
+    assert.match(task, /智慧敌人（蓄势就绪）：用自己的口吻对我方放一句简短狠话/);
+    assert.match(task, /智慧敌人：「准备去死吧。」/);
+    assert.doesNotMatch(task, /智慧敌人[^\n]*敌方最高阶位/);
+    assert.match(task, /智慧同伙（敌方最高阶位/);
+    assert.match(task, /我方角色（同伴甲、同伴乙）/);
   });
   await check('N-01 高阶多段输出发言人且不重复粘贴施展战报', () => {
     const b = make(Battle, [unit('a', 'hero', { spd: 120 }), unit('e', 'enemy', { isWise: true, name: '同名' }),
@@ -366,7 +449,7 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     assert.ok(opts.every(type => type === 'character'));
   });
   await check('N-07 独立页面 localStorage 重载保留旁白和预设模型', async () => {
-    const stored = new Map([[DIALOGUE_SETTINGS_KEY, JSON.stringify({ activePreset: 4, presets: [{ enemyFirstAttack: true }, {}, {}, {},
+    const stored = new Map([[DIALOGUE_SETTINGS_KEY, JSON.stringify({ activePreset: 4, presets: [{ enemyFirstAttack: true, enemyChargeFull: true }, {}, {}, {},
       { model: '第五槽', allyFirstAttack: true, allyFirstSupport: true, allyChargeRelease: true }] })]]);
     const host = { localStorage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) } };
     const first = Settings({ host });
@@ -380,6 +463,7 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     assert.equal(loaded.config().allyFirstSupport, true);
     assert.equal(loaded.config().allyChargeRelease, true);
     assert.equal(loaded.config().enemyFirstAttack, false);
+    assert.equal(loaded.config().enemyChargeFull, false);
     const saved = JSON.parse(stored.get(DIALOGUE_SETTINGS_KEY));
     stored.set(DIALOGUE_SETTINGS_KEY, JSON.stringify({ ...saved, activePreset: 0 }));
     const switched = Settings({ host });
@@ -387,6 +471,7 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     assert.equal(switched.config().allyAutoSpeak, true);
     assert.equal(switched.config().allyFirstAttack, false);
     assert.equal(switched.config().enemyFirstAttack, true);
+    assert.equal(switched.config().enemyChargeFull, true);
   });
   return cases;
 }

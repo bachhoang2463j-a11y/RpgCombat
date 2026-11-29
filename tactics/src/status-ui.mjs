@@ -47,13 +47,19 @@ export function statusBadges(eff, extra = {}) {
       title: '【隐匿急袭】下一次非反应攻击 +' + value + '，出手后消耗；未使用时按原期限过期' }, 4);
   }
   for (const [field, s] of Object.entries(STAT)) {
-    const g = group(field).filter(b => !b.isConcealAtk);
+    const g = group(field).filter(b => !b.isConcealAtk && b.value);
     if (!g.length) continue;
     const v = g.reduce((n, b) => n + b.value, 0);
-    if (!v) continue;
+    if (!v && !extra.includeNeutral) continue;
     const rem = maxRem(g), consumable = g.every(b => b.isConsumable), t = turnsText(rem, consumable);
-    push({ key: field, icon: v < 0 && field === 'spd' ? '🐌' : s.icon, text: s.name + sign(v) + (t ? '·' + t : ''), short: s.name + sign(v), color: v < 0 ? NEG : s.color, neg: v < 0,
-      expiring: expiring(g), turns: rem, title: '【' + s.title + (v < 0 ? '下降' : '提升') + '】' + sign(v) + (t ? '，剩余 ' + t : '') }, v < 0 ? 3 : 4);
+    const value = v ? sign(v) : '±0';
+    const details = g.map(b => {
+      const time = turnsText(b.remaining, b.isConsumable);
+      return s.title + sign(b.value) + (time ? ' · 剩余 ' + time : '');
+    });
+    push({ key: field, icon: v < 0 && field === 'spd' ? '🐌' : s.icon, text: s.name + value + (t ? '·' + t : ''), short: s.name + value, color: v < 0 ? NEG : s.color, neg: v < 0,
+      expiring: expiring(g), turns: rem, neutral: !v, details,
+      title: '【' + s.title + (v < 0 ? '下降' : v > 0 ? '提升' : '') + '】' + value + (t ? '，剩余 ' + t : '') }, v < 0 ? 3 : 4);
   }
   const tauntDelta = eff.taunt - BASE_TAUNT;
   if (tauntDelta) {
@@ -93,8 +99,15 @@ export function compactStatusHtml(list, max = 4) {
 export function fullStatusHtml(list) { return list.map(b => badgeHtml(b, true)).join(''); }
 // 角色栏：图标格（角标 = 剩余回合；数值与说明进悬停提示）
 export function iconStatusHtml(list) {
-  return list.map(b => '<span class="t-sti' + (b.neg ? ' t-sti-neg' : '') + (b.expiring ? ' t-st-exp' : '') + '" data-k="' + ESC(b.key) + '" style="--c:' + b.color + '" title="' + ESC(b.text + (b.title ? ' — ' + b.title : '')) + '">' +
-    '<i>' + b.icon + '</i>' + (b.turns != null ? '<b>' + b.turns + '</b>' : '') + '</span>').join('');
+  return list.map(b => {
+    const heading = b.title?.match(/^【([^】]+)】/);
+    const name = heading?.[1] || b.text;
+    const body = b.details?.length ? (b.neutral ? '当前合计 0。' : '') + b.details.join('；')
+      : [b.text, heading ? b.title.slice(heading[0].length) : b.title].filter(Boolean).join(' — ');
+    return '<span class="t-sti' + (b.neg ? ' t-sti-neg' : '') + (b.expiring ? ' t-st-exp' : '') + '" data-k="' + ESC(b.key) + '" style="--c:' + b.color +
+      '" data-tagtip-title="' + ESC(name) + '" data-tagtip-body="' + ESC(body) + '">' +
+      '<i>' + ESC(b.icon) + '</i>' + (b.turns != null ? '<b>' + b.turns + '</b>' : '') + '</span>';
+  }).join('');
 }
 // 徽章 → 头像持续弧光种类（同种只一层，按徽章重要度由内向外，最多 max 层）；持续伤害/麻痹/护盾已有独立状态层，不重复
 export function auraList(list, max = 4) {

@@ -445,11 +445,11 @@ button:disabled { opacity: .42; cursor: default; }
 .t-res-mp em { color: #8cc4f0; } .t-res-mp .t-bar-fill { border-radius: 0; background: linear-gradient(90deg, #2a62c9, #5aa3f0); }
 .t-res-tp em { color: #e0b25a; } .t-res-tp .t-bar-fill { border-radius: 0; background: linear-gradient(90deg, #a0651c, #f0c060); box-shadow: 0 0 4px rgba(240,192,96,.6); }
 .t-hero-res .t-bar-fill { transition: width .35s ease; }
-/* 属性浮层：悬停角色栏时出现在铭牌上方（有效值，升绿降紫，悬停单项看构成） */
-.t-hero-stats { position: absolute; left: 30px; right: 0; bottom: calc(100% + 4px); z-index: 4; display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; padding: 3px;
+/* 属性浮层在状态格上方，不占用状态图标的悬停区域。 */
+.t-hero-overlays { position: absolute; left: 0; right: 0; bottom: calc(100% - 6px); z-index: 4; pointer-events: none; }
+.t-hero-stats { position: absolute; left: 30px; right: 0; bottom: calc(100% + 10px); display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; padding: 3px;
   background: rgba(11,10,8,.96); border: 1px solid var(--g-line-2); box-shadow: 0 6px 16px rgba(0,0,0,.6); opacity: 0; transform: translateY(4px); pointer-events: none; transition: opacity .15s, transform .15s; }
-.t-hero-card:hover .t-hero-stats { opacity: 1; transform: none; pointer-events: auto; }
-.t-hero-card:hover .t-hero-status { opacity: 0; }
+.t-hero-card:hover:not(:has(.t-sti:hover)) .t-hero-stats { opacity: 1; transform: none; pointer-events: auto; }
 .t-hs { display: flex; align-items: baseline; justify-content: center; gap: 2px; padding: 1px 0; background: rgba(255,255,255,.03); font: 700 10px/14px ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; }
 .t-hs em { font-style: normal; font-size: 9px; color: var(--g-mute); }
 .t-hs b { color: var(--g-text); }
@@ -465,7 +465,7 @@ button:disabled { opacity: .42; cursor: default; }
 .t-bar-shield-hit { animation: t-shield-hit .4s ease-out; }
 @keyframes t-shield-hit { 30% { filter: brightness(2.2); } }
 /* 状态图标格：铭牌右上，角标 = 剩余回合；数值与说明在悬停提示 */
-.t-hero-status { position: absolute; left: 126px; right: 0; bottom: calc(100% - 6px); display: flex; flex-wrap: wrap-reverse; justify-content: flex-end; gap: 5px; pointer-events: none; transition: opacity .15s; }
+.t-hero-status { margin-left: 126px; display: flex; flex-wrap: wrap-reverse; justify-content: flex-end; gap: 5px; }
 .t-sti { position: relative; display: grid; place-items: center; width: 20px; height: 20px; background: rgba(11,10,8,.94); border: 1px solid color-mix(in srgb, var(--c) 65%, transparent);
   box-shadow: 0 2px 5px rgba(0,0,0,.6); pointer-events: auto; cursor: help; }
 .t-sti i { font-style: normal; font-size: 11px; line-height: 1; }

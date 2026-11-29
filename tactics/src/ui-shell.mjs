@@ -159,8 +159,8 @@ export function buildShell(root) {
         '<i class="t-bar t-bar-hp"><i class="t-bar-ghost"></i><i class="t-bar-fill"></i><i class="t-bar-shield"></i><span class="t-hero-hpnum"></span></i>' +
         '<span class="t-hero-res2">' + res('t-res-mp', 'MP') + res('t-res-tp', 'TP') + '</span>' +
       '</span>' +
-      '<span class="t-hero-stats">' + STAT_KEYS.map(([k, n]) => '<span class="t-hs" data-k="' + k + '"><em>' + n + '</em><b>-</b></span>').join('') + '</span>' +
-      '<span class="t-hero-status"></span></button>';
+      '<span class="t-hero-overlays"><span class="t-hero-stats">' + STAT_KEYS.map(([k, n]) => '<span class="t-hs" data-k="' + k + '"><em>' + n + '</em><b>-</b></span>').join('') + '</span>' +
+      '<span class="t-hero-status"></span></span></button>';
   }
   // 英雄卡状态徽章（卡片上沿外侧一行，完整文案）
   function setHeroStatus(id, html) {

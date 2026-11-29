@@ -25,7 +25,8 @@ async function main() {
   const fixtures = name => pathToFileURL(path.join(__dirname, '../../integration-test/fixtures/tactics', name + '-node-cases.mjs')).href;
   const { runBattleDialogueCases } = await import(fixtures('battle-dialogue'));
   const { runBattleNarrationCases } = await import(fixtures('battle-narration'));
-  const cases = [...await runBattleDialogueCases({ dialogue }), ...await runBattleNarrationCases({ Battle, narration, Settings, Dialogue: dialogue.createBattleDialogue })];
+  const cases = [...await runBattleDialogueCases({ dialogue }), ...await runBattleNarrationCases({ Battle, narration, Settings,
+    Dialogue: dialogue.createBattleDialogue, BuildMessages: dialogue.buildDialogueMessages })];
   assert.ok(cases.length > 0);
   const failed = cases.filter(c => !c.pass);
   for (const { id, detail } of failed) console.error('✗ ' + id + '\n' + detail);

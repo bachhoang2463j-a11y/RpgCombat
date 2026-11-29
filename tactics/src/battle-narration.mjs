@@ -2,14 +2,14 @@
 import { enemyRankOf, injuryOf } from './battle-narrative.mjs';
 
 export function collectBattleNarration({ units, playerId, events, reports, allyAutoSpeak, enemyAutoSpeak,
-  allyFirstAttack, allyFirstSupport, allyChargeRelease, enemyFirstAttack, state = { spoken: new Set() }, trace }) {
+  allyFirstAttack, allyFirstSupport, allyChargeRelease, enemyFirstAttack, enemyChargeFull, state = { spoken: new Set() }, trace }) {
   const byId = new Map(units.map(unit => [unit.id, unit]));
   const alive = units.filter(u => u.hp > 0 && (!u.status || u.status === 'active'));
   const friends = alive.filter(u => u.side === 'hero' && !u.isSummon);
   const wise = alive.filter(u => u.side === 'enemy' && u.isWise);
   const strongest = Math.max(0, ...wise.map(enemyRankOf));
   const adverse = enemyAutoSpeak ? wise.filter(u => enemyRankOf(u) === strongest) : [];
-  const speakerIds = new Set(), facts = new Set(), tierCasts = [];
+  const speakerIds = new Set(), facts = new Set(), tierCasts = [], chargeReadyIds = new Set();
   const nameOf = id => byId.get(id)?.label || '一名战斗者';
   const sideOf = u => u?.side === 'hero' ? '我方' : '敌方';
   const enabled = u => u && (u.side === 'hero' ? allyAutoSpeak && !u.isSummon : enemyAutoSpeak && u.isWise);
@@ -51,15 +51,19 @@ export function collectBattleNarration({ units, playerId, events, reports, allyA
           state.turnActorId = ev.unitId;
           if (regular(unit)) add('轮到' + sideOf(unit) + ' ' + unit.label + ' 行动（回合开始）', [unit]);
         }
+      } else if (ev.type === 'charge-gained' && ev.full && enemyAutoSpeak && enemyChargeFull && wise.includes(unit)) {
+        add('敌方 ' + unit.label + ' 的【' + ev.skillName + '】已蓄势就绪。', [unit]);
+        chargeReadyIds.add(unit.id);
       } else if (ev.type === 'unit-down' && unit?.side === 'hero' && enabled(unit)) {
         add(describeDown(unit, ev), [unit, ...friends.filter(u => u.id !== unit.id)]);
       } else if (ev.type === 'unit-subdued' && unit?.side === 'enemy') {
         trace?.({ event: '敌方制服', target: unit.label, decision: '制服不是击杀，不触发死亡旁白' });
       } else if (ev.type === 'unit-down' && unit?.side === 'enemy') {
         const killer = ev.sourceId ? byId.get(ev.sourceId) : null;
-        const heroKiller = killer?.side === 'hero' && regular(killer) ? killer : null;
+        const heroSpeakers = killer?.side !== 'hero' ? [] : killer.id === playerId && allyAutoSpeak
+          ? friends.filter(u => u.id !== playerId) : regular(killer) ? [killer] : [];
         const enemySpeakers = unit.isWise && enemyAutoSpeak ? wise.filter(u => u.id !== unit.id) : [];
-        const speakers = heroKiller ? [heroKiller, ...enemySpeakers] : enemySpeakers;
+        const speakers = [...heroSpeakers, ...enemySpeakers];
         trace?.({ event: '敌方击杀', target: unit.label, source: ev.sourceId ? nameOf(ev.sourceId) : null,
           targetIsWise: Boolean(unit.isWise), decision: !enemyAutoSpeak ? '敌方旁白不可用' : !unit.isWise ? '死者无智慧标签'
             : !enemySpeakers.length ? '无存活智慧队友' : '选中发言者', candidates: enemySpeakers.map(u => u.label) });
@@ -139,5 +143,6 @@ export function collectBattleNarration({ units, playerId, events, reports, allyA
       }
     }
   }
-  return speakerIds.size ? { kind: 'auto', speakerIds: [...speakerIds], facts: [...facts], ...(tierCasts.length ? { tierCasts } : {}) } : null;
+  return speakerIds.size ? { kind: 'auto', speakerIds: [...speakerIds], facts: [...facts],
+    ...(tierCasts.length ? { tierCasts } : {}), ...(chargeReadyIds.size ? { chargeReadyIds: [...chargeReadyIds] } : {}) } : null;
 }

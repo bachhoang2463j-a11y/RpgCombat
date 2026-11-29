@@ -6,7 +6,7 @@ const DEFAULT_PRESET = Object.freeze({
   apiUrl: '', apiKey: '', model: 'gpt-4o', systemPrompt: '', characterPrompts: [],
   sendContext: false, contextLimit: 0, historyLimit: 50, digestBattle: true,
   maxTokens: 4096, disableThinking: false, endInjectionEnabled: false, endInjection: '',
-  allyFirstAttack: false, allyFirstSupport: false, allyChargeRelease: false, enemyFirstAttack: false,
+  allyFirstAttack: false, allyFirstSupport: false, allyChargeRelease: false, enemyFirstAttack: false, enemyChargeFull: false,
 });
 const copy = value => JSON.parse(JSON.stringify(value));
 const defaults = () => ({
@@ -251,6 +251,7 @@ export function createDialogueSettings({ host = globalThis, onChange = () => {} 
     const colEnemy = make('div', null, trigCols, 't-dlg-subcard t-dlg-subcard-enemy');
     make('h5', '敌方（智慧敌人）', colEnemy, 't-dlg-sub-enemy');
     addSetting(colEnemy, '回合首次攻击', 'enemyFirstAttack', 'checkbox');
+    addSetting(colEnemy, 'Charge 充满时', 'enemyChargeFull', 'checkbox');
 
     const secPrompt = make('section', null, grid, 't-dlg-card t-dlg-span2');
     make('h4', '提示词与注入', secPrompt);

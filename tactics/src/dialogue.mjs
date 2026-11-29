@@ -124,7 +124,13 @@ function inWorldRenameOf(units, speakers) {
 function buildTaskSection(request, speakers, rename) {
   const uniqueNames = list => [...new Set(list)];
   const allyNames = uniqueNames(speakers.filter(u => u.side === 'hero').map(u => u.label));
-  const enemiesByRank = [0, 1, 2].map(rank => uniqueNames(speakers.filter(u => u.side === 'enemy' && enemyRankOf(u) === rank).map(u => u.label)));
+  const readyIds = new Set(request.chargeReadyIds);
+  const enemies = speakers.filter(u => u.side === 'enemy');
+  const chargeReady = enemies.filter(u => readyIds.has(u.id));
+  const chargeNames = new Set(chargeReady.map(u => u.label));
+  const chargeCues = chargeReady.map(u => `- ${u.label}（蓄势就绪）：用自己的口吻对我方放一句简短狠话，像当面宣告下一击的威胁。`);
+  const chargeSample = chargeReady.length ? `${chargeReady[0].label}：「准备去死吧。」` : '';
+  const enemiesByRank = [0, 1, 2].map(rank => uniqueNames(enemies.filter(u => !readyIds.has(u.id) && enemyRankOf(u) === rank).map(u => u.label)));
   const formatHead = '输出格式参照（使用「本次可发言角色」中的完整名称，每人单独一行，直接输出台词本体）：';
 
   if (request.kind === 'player') {
@@ -145,9 +151,9 @@ function buildTaskSection(request, speakers, rename) {
   const facts = (request.facts || []).filter(Boolean).map(f => rename ? rename(f) : f);
   const tierCasts = request.tierCasts || [];
   if (tierCasts.length) {
-    const covered = new Set();
+    const covered = new Set(chargeNames);
     const eventLines = [...facts.map(f => '- ' + f), ...tierCasts.map(c => '- ' + highTierSummary(c))];
-    const cues = [], guidedModes = new Set();
+    const cues = [...chargeCues], guidedModes = new Set();
     for (const cast of tierCasts) {
       if (cast.ally && !covered.has(cast.ally)) {
         covered.add(cast.ally);
@@ -156,12 +162,14 @@ function buildTaskSection(request, speakers, rename) {
           : '以自身口吻说一句刚出手后的真实反应，体现动用此类压箱底手段或罕见器物时的底气、代价感或紧绷直觉';
         cues.push(`- ${cast.ally}（释放者）：${desc}。`);
       }
+      const activeEnemies = cast.enemies.filter(name => !chargeNames.has(name));
+      if (!activeEnemies.length) continue;
       const mode = cast.preparing ? 'prep' : (cast.isAttack && !cast.isItem ? 'attack' : 'support');
       const modeKey = `${mode}:${cast.enemyRank}`;
-      const freshEnemies = cast.enemies.filter(name => !covered.has(name));
+      const freshEnemies = activeEnemies.filter(name => !covered.has(name));
       freshEnemies.forEach(name => covered.add(name));
       if (freshEnemies.length || !guidedModes.has(modeKey)) {
-        const group = freshEnemies.length ? freshEnemies : cast.enemies;
+        const group = freshEnemies.length ? freshEnemies : activeEnemies;
         if (!guidedModes.has(modeKey)) {
           guidedModes.add(modeKey);
           cues.push(`- ${group.join('、')}（敌方最高阶位 · ${TIER_FULL_LABELS[cast.enemyRank]}）：${TIER_ANCHORS[cast.enemyRank]} ${HIGH_TIER_GUIDANCE[mode][cast.enemyRank]}`);
@@ -173,29 +181,29 @@ function buildTaskSection(request, speakers, rename) {
     const extraEnemies = enemiesByRank.map(list => list.filter(name => !covered.has(name)));
     cues.push(...enemyCueLines(extraEnemies, true));
     const first = tierCasts[0];
-    const mode = first.preparing ? 'prep' : (first.isAttack && !first.isItem ? 'attack' : 'support');
-    const enemySample = `角色乙：「${HIGH_TIER_SAMPLES[mode][first.enemyRank]}」`;
-    const allySample = first.ally ? (first.preparing ? '角色甲：「护住前面，给我两息时间。」\n' : '角色甲：「底匣子清空了。换你补上去。」\n') : '';
+    const spokenTier = chargeSample ? tierCasts.find(cast => cast.enemies.some(name => !chargeNames.has(name))) : first;
+    const mode = spokenTier?.preparing ? 'prep' : (spokenTier?.isAttack && !spokenTier.isItem ? 'attack' : 'support');
+    const enemySample = spokenTier ? `角色乙：「${HIGH_TIER_SAMPLES[mode][spokenTier.enemyRank]}」` : '';
+    const allySample = first.ally ? (first.preparing ? '角色甲：「护住前面，给我两息时间。」' : '角色甲：「底匣子清空了。换你补上去。」') : '';
     return [
       '刚才发生的事：\n' + eventLines.join('\n'),
       '请让「本次可发言角色」各自说一句贴合当前处境的简短台词（每人1~2句）：\n' + cues.join('\n'),
-      formatHead + '\n' + allySample + enemySample,
+      [formatHead, allySample, enemySample, chargeSample].filter(Boolean).join('\n'),
     ].join('\n\n');
   }
 
   const eventLines = facts.length ? facts.map(f => '- ' + f).join('\n') : '- 战局继续推进。';
   const cues = [
     allyNames.length && `- 我方角色（${allyNames.join('、')}）：按各自人设口吻自然开口（回合开启时自然表露当下的判断或状态，突发事件时直接作出临场反应）。`,
-    ...enemyCueLines(enemiesByRank, true),
+    ...chargeCues, ...enemyCueLines(enemiesByRank, true),
   ].filter(Boolean);
   const firstEnemyRank = enemiesByRank.findIndex(l => l.length);
   const enemySample = firstEnemyRank >= 0 ? `角色乙：「${REGULAR_ENEMY_EXAMPLES[firstEnemyRank].replace(/^例：「|」$/g, '')}」` : '';
-  const sample = allyNames.length && enemySample
-    ? '角色甲：「喘口气，我还能站住。」\n' + enemySample
-    : allyNames.length ? '角色甲：「喘口气，我还能站住。」' : (enemySample || '角色甲：「……」');
+  const sample = [allyNames.length && '角色甲：「喘口气，我还能站住。」', enemySample, chargeSample].filter(Boolean).join('\n') || '角色甲：「……」';
+  const lengthHint = chargeReady.length === speakers.length && chargeSample ? '' : '（每人1~2句）';
   return [
     '刚才发生的事：\n' + eventLines,
-    '请让「本次可发言角色」基于此刻局势与身份各自说一句贴合当下处境的台词（每人1~2句）：\n' + cues.join('\n'),
+    '请让「本次可发言角色」基于此刻局势与身份各自说一句贴合当下处境的台词' + lengthHint + '：\n' + cues.join('\n'),
     formatHead + '\n' + sample,
   ].join('\n\n');
 }

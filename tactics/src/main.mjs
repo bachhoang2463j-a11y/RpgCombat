@@ -594,7 +594,7 @@ export function createApp(rootEl, opts = {}) {
     const request = collectBattleNarration({ units, playerId, events, reports, state: narrationState,
       allyAutoSpeak: configured && settings.allyAutoSpeak, enemyAutoSpeak: configured && settings.enemyAutoSpeak,
       allyFirstAttack: settings.allyFirstAttack, allyFirstSupport: settings.allyFirstSupport,
-      allyChargeRelease: settings.allyChargeRelease, enemyFirstAttack: settings.enemyFirstAttack,
+      allyChargeRelease: settings.allyChargeRelease, enemyFirstAttack: settings.enemyFirstAttack, enemyChargeFull: settings.enemyChargeFull,
       trace: dialogue.debugEnabled() ? info => dialogueHost.console.log('[LLM Chat Debug] 敌方旁白判定', {
         ...info, apiReady: Boolean(configured), enemyAutoSpeak: settings.enemyAutoSpeak,
       }) : undefined });
@@ -885,24 +885,24 @@ export function createApp(rootEl, opts = {}) {
     }
   }
   // ---------- 状态徽章 / 检视卡（只读显示态快照与规则视图） ----------
-  function badgesOf(u) {
+  function badgesOf(u, includeNeutral = false) {
     const eff = shownEff.get(u.id) || u.effective;
     const prep = battle.battleState.combatState.charges?.[u.id]?.preparing;
-    return statusBadges(eff && { ...eff, shield: shownOf(u).shield }, { preparing: prep ? { name: prep.skill?.name || '蓄力', remaining: prep.remaining } : null });
+    return statusBadges(eff && { ...eff, shield: shownOf(u).shield }, { includeNeutral, preparing: prep ? { name: prep.skill?.name || '蓄力', remaining: prep.remaining } : null });
   }
   function renderStatus(only) {
     const view = sandbox.getUnitView();
     if (!view || !battle) return;
     for (const u of currentViewData.units) {
       if (only && u.id !== only) continue;
-      const list = shownOf(u).hp > 0 ? badgesOf(u) : [];
-      view.setStatus(u.id, compactStatusHtml(list));
-      view.setAuras(u.id, auraList(list));
-      if (u.side === 'hero') {
-        if (currentViewData.heroCardIds.has(u.id)) {
-          shell.setHeroStatus(u.id, iconStatusHtml(list.filter(b => b.key !== 'shield')));  // 护盾已写进卡片血条
-          shell.setHeroStats(u.id, shownEff.get(u.id) || battle.getEffectiveUnit(u.id), getEffectiveStats(u, []));
-        }
+      const hasCard = u.side === 'hero' && currentViewData.heroCardIds.has(u.id);
+      const list = shownOf(u).hp > 0 ? badgesOf(u, hasCard) : [];
+      const mapBadges = hasCard ? list.filter(b => !b.neutral) : list;
+      view.setStatus(u.id, compactStatusHtml(mapBadges));
+      view.setAuras(u.id, auraList(mapBadges));
+      if (hasCard) {
+        shell.setHeroStatus(u.id, iconStatusHtml(list.filter(b => b.key !== 'shield')));  // 护盾已写进卡片血条
+        shell.setHeroStats(u.id, shownEff.get(u.id) || battle.getEffectiveUnit(u.id), getEffectiveStats(u, []));
       }
     }
     renderInspector();
