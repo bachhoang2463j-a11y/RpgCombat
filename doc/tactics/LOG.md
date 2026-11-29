@@ -1274,3 +1274,9 @@
 - 目的与实现：`collectBattleNarration` 处理敌方 `unit-down` 时，若 `ev.sourceId` 指向存活且开启旁白的常规我方单位（`killer?.side === 'hero' && regular(killer)`），将该我方击杀者一并纳入 `speakerIds`，与存活智慧敌方队友共同触发 `describeDown(unit, ev)` 旁白；并在 `N-13` 补充 `allyAutoSpeak: true` 场景断言。
 - 文件：`tactics/src/battle-narration.mjs`、`integration-test/fixtures/tactics/battle-narration-node-cases.mjs`、`tactics/mvp-standalone.html`。
 - 自动验证：`BATTLE-NARRATION` 14/14、`BATTLE-DIALOGUE` 15/15；单文件 `3,336,123` 字节（SHA256 `c6ad25454a90aaa9d66ba519ef81fb2ad186650352d790a05185963d4cb19b48`，79 模块 / 60 断言 / 149 符号），单文件对白旁白 29/29 通过。
+
+## 2026-11-29 · 旁白任务区编号单位改写为戏内指代（df6ff70）
+- 目的与实现：`深潜者（2）` 这类编号标签被 LLM 当戏内称呼学舌（输出「二没了?!」）。根因是任务区事实文本（如「敌方 深潜者（2） 刚刚被 我方 索恩 击杀」）就是模型模仿的范本，换后缀字符（A→（1）（2））治不了本。本轮在 `dialogue.mjs` 提示词组装层新增 `inWorldRenameOf`：把【本次发言任务】事实文本中的编号标签按语境改写为戏内指代（发言者自身→裸种类名，发言者有同种类→「另一只+种类」，否则→「一只+种类」），数字只保留在【当前战场】【战况】数据块与行首前缀（行首名称照抄供解析）；任务区末尾追加正面表述的【编号说明】与示范（遵循 BDLG-01「不注入否定规则」设计，不含「严禁/绝不可」字眼）。战斗层、行首前缀、`parseDialogueReply` 与 `main.mjs` 的 A 字母回写旧机制均未动（后者已废弃待议）。
+- 文件：`tactics/src/dialogue.mjs`、`integration-test/fixtures/tactics/battle-dialogue-node-cases.mjs`、`tactics/mvp-standalone.html`。
+- 自动验证：源码定向 `BATTLE-DIALOGUE` 17/17（新增 `BDLG-16` 事实去编号三类改写与编号说明注入、`BDLG-17` 无编号单位不注入）；单文件 `3,337,536` 字节（SHA256 `3835e0a66fd9aee6f7b33d29f754836e79d593904ea6ed92b43001883b3c5407`，79 模块 / 60 断言 / 149 符号），单文件对白旁白 31/31 通过。
+- 内置浏览器实页（`127.0.0.1:8129/tactics/mvp-standalone.html`）：页面启动、角色面板交互、回合推进至伊塔库亚的眷族回合均正常，`dialogue` 后端接线完好；敌方回合动画结算受 IAB rAF 节流未走完（已知环境差异，真 Chrome 只会更好），未调用外部 LLM。已知残留：【战况】数据块仍含编号，模型理论上仍可能从数据块学舌，实测再议。
