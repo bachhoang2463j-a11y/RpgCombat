@@ -1315,3 +1315,10 @@
 - 文件：`tactics/src/{editor-panel,effect-definitions,effect-handlers,battle,regions,parser,demo-fixture,action-director,fx-library,status-ui,battle-report,battle-digest,ui-shell}.mjs`、`tactics/src/vendor/rpg-ui/rpg-ui.mjs`、`tactics/tools/{extract-rpg-ui,run-tests,verify-typical-artifact}.cjs`、典型对局 YAML 与契约、相关 fixtures、`tactics/mvp-standalone.html`。
 
 - 验证：本轮专项8/8、典型技能111/111、典型数据63/63；唯一一次全量在既有 FEEDBACK-AV 两项 FB-AV09/10 中断。重建单文件，典型产物65/65、Phase4 11/11、单脚本与零外部 import 检查通过（SHA256 `4649c0100b6e6761ffa907433efa9792809880ac27d6fa5f85f73b7d249cb601`）。内置浏览器实测领域回显、特效筛选与回填、飞行和括号去重、保存重置、玛德琳回合推进至索恩及共生愈合雾进入地图瞄准；未进真酒馆或安卓。
+
+## 2026-11-30 · 近战技能突进、通用冲撞及受击 TP（f6c9b89）
+- 近战：单体技能按最近占格判断贴脸与射程，默认 1 米，超一格在射程内突进至合法邻格、不扣步行；按段重算转火、落位和命中。索恩【跟腱切割】、玛德琳【关节锁】均为 2 米；弗兰克【碎骨连打】两段各用 3 米。近战直线按长度沿用冲撞扫掠，【重击推撞】和行军兽【冲撞】保留击退和专属演出。普攻及借机攻击保持原空间规则。
+- TP：防守者普通闪避、反应闪避成功共 +10；我方受击按每段实际扣血占最大 HP 的比例 <10% / [10%, 50%) / ≥50% 获得 5 / 10 / 20 TP，护盾和免伤全挡归低档；普攻引发的受击与闪避也适用。
+- 文件：`tactics/src/{range,movement,battle,class-passives,ai,main,range-overlay,action-director,fx-library,editor-panel,protocol}.mjs`、典型对局 YAML、战棋测试与打包验证脚本、`tactics/mvp-standalone.html`。
+- 验证：专项 16/16、典型成品 68/68、Phase4 成品 11/11，79 模块、单脚本且零外部 import。成品 SHA256 `5d3e2787503b546bfd4e12809571f50779daa44eb10cac24317d96c8144efc53`。IAB 最终包实际选择【碎骨连打】、锁敌并转火，两段从 (2,3)→(4,3)→(4,5)，敌人分别掉 78、60 HP，5 米移动额度不变。全量在基线已有的 FB-AV09/10 中止；分组补测的 TA-UI2、AVP-C06 亦在本轮开始前可复现。雷电前台有其他应用，未接管；未进真酒馆或真 Chrome，README 未改。
+- 目的 vs 现状：贴脸、位移、转火和 TP 档位已由专项与成品闭环验证；未将全量标为全绿。
