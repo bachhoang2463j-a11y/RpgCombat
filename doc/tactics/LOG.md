@@ -1298,3 +1298,10 @@
   5. **对话设置面板**（`dialogue-settings.mjs`、`tactics.css`）：将「旁白触发点」拆为跨两列全宽卡片并内部左右并排我方/敌方子栏，消除左栏底部黑洞与底栏遮挡。
 - 涉及文件：`tactics/tactics.css`、`tactics/src/{ui-shell,dialogue-settings,editor-panel,battle-history}.mjs`、`integration-test/fixtures/tactics/battle-report-node-cases.mjs`、`tactics/mvp-standalone.html`。
 - 验证：相关阶段 `battle-report` 24/24（含新增 `BR-24`）、`battle-digest` 18/18、`battle-narration` 15/15、`p02` 70/70、`p01` 167/167、`av-polish` 39/39、`ui-readability` 23/23 全通过；全量 `--all` 仅既有 `FB-AV09/10`（`8aa211b` 移除嘲讽采样所致，本轮未动）失败其余全绿；单文件 `mvp-standalone.html`（3,354,966 字节，SHA256 `29eb6ca8245c58f38ca4f9fccbc11ee7653d717315c74c7130ad7b22cb17b6c4`）与 3 项产物断言通过；内置浏览器 `127.0.0.1:8197` 实机四项交互与视觉验收通过。
+
+## 2026-11-29 · 智慧敌人满充能旁白、玩家击杀发言名单与头像状态详情（041c192）
+- 充能：预设新增敌方「Charge 充满时」，默认关闭且服从全局总开关。复用真实 `charge-gained/full`，只在达满边沿入队；狠话在同批提示中优先，不等待接口，不新增轮询。首位玩家击杀时把其他存活、在场、非召唤我方角色加入名单，不自动代言玩家本人，保留旧敌方反应和制服口径。
+- 状态：头像图标复用原有标签提示，属性层移到图标格上方。属性正负抵消不再吞掉头像图标及各自期限；地图仍用四项折叠和原弧光规则，护盾仍在 HP 条。
+- 文件：`tactics/src/{battle-narration,dialogue,dialogue-settings,main,status-ui,ui-shell}.mjs`、`tactics/tactics.css`、`integration-test/fixtures/tactics/{battle-narration,ui-readability}-node-cases.mjs`、`tactics/tools/verify-battle-dialogue-artifact.cjs`、`tactics/mvp-standalone.html`。
+- 验证：旁白 18、对话 17、UI 可读性 25、状态变种 19、P04 11 项定向通过；单文件 79 模块、单脚本、零外部 import，对话旁白 35/35、演出 57 项专项通过（SHA256 `64799620fbc2944b44a4dc33992bed704f8bc5da8df2e69ff7425527dca60cce`）。内置浏览器最终包实测：瞄准 +20／自盲 −20 均剩 3 回合，头像浮层可读、地图不增中性标记；索恩击杀令埃利奥特和弗兰克进入实际请求名单；寒霜守卫 1/1 满格仅产生一次狠话任务，本地替身台词入战报。
+- 边界：唯一一次全量仍在已知 `FB-AV09/10` 中断；未修改其旧嘲讽音效断言。雷电前台有其他应用，未切换；真 Chrome、酒馆未实测，README 未改。
