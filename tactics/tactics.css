@@ -545,10 +545,16 @@ button:disabled { opacity: .42; cursor: default; }
 @keyframes t-pip-break { 0% { background: #fff; box-shadow: 0 0 18px #fff; filter: brightness(2); } 50% { opacity: .3; } 100% { opacity: 1; } }
 .t-res-charge { margin-left: auto; display: flex; align-items: center; gap: 4px; width: 128px; max-width: 128px; min-width: 52px; flex: 1 1 72px; padding: 1px 7px; border: 1px solid var(--g-line-2); background: rgba(201,164,92,.08);
   color: var(--g-gold-2); font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: clip; }
+.t-charge-ico { flex: 0 0 auto; }
 .t-charge-name { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t-res-charge .t-charge-progress { color: var(--g-text); flex: 0 0 auto; }
 .t-res-charge.t-ready { color: #17120a; background: var(--g-gold-2); border-color: #fff3d6; animation: t-armed .6s ease-in-out infinite alternate; }
 .t-res-charge.t-ready b { color: #17120a; }
+/* 拥挤态：整行放不下时，非致命与蓄力只保留图标/数字，完整信息退到悬浮提示 */
+.t-res-pips.t-res-compact .t-nl-label { display: none; }
+.t-res-pips.t-res-compact .t-nonlethal-toggle { flex: 0 0 auto; padding: 1px 5px; }
+.t-res-pips.t-res-compact .t-charge-name { display: none; }
+.t-res-pips.t-res-compact .t-res-charge { flex: 0 0 auto; width: auto; min-width: 0; max-width: none; padding: 1px 6px; }
 
 /* ---- 基础行动：原版二级菜单内两列格（花费 + 立即/选目标 + 不可用原因） ---- */
 .t-bact-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(0, 1fr); gap: 4px; padding: 5px; }
@@ -631,6 +637,7 @@ button:disabled { opacity: .42; cursor: default; }
 .t-ed-source { font-size: 10px; color: var(--g-gold); }
 .t-ed-rules { padding: 7px 9px; border-radius: 0; font-size: 10.5px; line-height: 1.6; color: var(--g-mute); background: rgba(0,0,0,.35); border: 1px solid var(--g-line); border-left: 2px solid var(--g-gold); }
 .t-ed-rules b { color: var(--g-gold-2); }
+.t-ed-hint-note { padding: 4px 1px 2px; font-size: 10px; line-height: 1.55; color: var(--g-dim); }
 .t-ed-json { width: 100%; min-height: 120px; resize: vertical; padding: 7px; border-radius: 0; white-space: pre; font: 10.5px/1.45 ui-monospace, Consolas, monospace;
   color: var(--g-text); background: #0d0b08; border: 1px solid var(--g-line); }
 .t-ed-dim { opacity: .5; }
@@ -653,6 +660,9 @@ button:disabled { opacity: .42; cursor: default; }
 .t-ed-global-head { background: linear-gradient(90deg, rgba(201,164,92,.09), transparent); border-bottom: 1px solid var(--g-line); }
 .t-ed-global-head:hover { background: linear-gradient(90deg, rgba(201,164,92,.16), rgba(201,164,92,.03)); }
 .t-ed-global-title { color: var(--g-gold-2); letter-spacing: .08em; }
+.t-ed-global-head.t-ed-head-alt { background: linear-gradient(90deg, rgba(111,159,184,.12), transparent); }
+.t-ed-global-head.t-ed-head-alt:hover { background: linear-gradient(90deg, rgba(111,159,184,.2), rgba(111,159,184,.04)); }
+.t-ed-global-title.t-ed-title-alt { color: #9cc3dd; }
 .t-ed-tabs { border-bottom: 1px solid var(--g-line); }
 .t-ed-tab-group { background: rgba(0,0,0,.38); border: 1px solid var(--g-line); }
 .t-ed-tab { color: var(--g-mute); border: 1px solid transparent; }
@@ -898,6 +908,9 @@ button:disabled { opacity: .42; cursor: default; }
 .t-panel-history .t-history-tone-heal { color: #8fd8b4; font-weight: 600; }
 .t-panel-history .t-history-tone-shield { color: #9ec5e0; }
 .t-panel-history .t-history-tone-counter { color: var(--g-gold-2); font-weight: 600; }
+.t-panel-history .t-history-tone-buff { color: #b7e091; font-weight: 600; }
+.t-panel-history .t-history-tone-debuff { color: #d79bd6; font-weight: 600; }
+.t-panel-history .t-history-tone-cost { color: #b89a68; opacity: .82; }
 .t-history-field { display: flex; align-items: center; gap: 7px; padding: 6px 10px; border: 1px solid rgba(201,164,92,.4); border-left: 2px solid var(--g-gold-2); background: rgba(201,164,92,.08); color: var(--g-gold-2); font-size: 11.5px; line-height: 1.45; }
 .t-history-field-sub { margin: 2px 0; padding: 4px 8px; font-size: 11px; }
 .t-history-crit-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border: 1px solid var(--g-line-2); font-size: 11.5px; font-weight: 700; }
@@ -921,10 +934,13 @@ button:disabled { opacity: .42; cursor: default; }
 #panel-box.t-panel-result { width: min(640px, 94vw); max-height: 86vh; }
 .t-result-squad h3, .t-result-digest h3 { margin: 0 0 8px; color: var(--g-gold-2); font-size: 11px; letter-spacing: .12em; }
 .t-result-digest, .t-result-squad { width: 100%; margin: 0 0 11px; padding: 10px 12px; border: 1px solid var(--g-line); background: rgba(201,164,92,.035); text-align: left; }
-.t-result-digest-list { display: grid; gap: 4px; font-size: 11.5px; line-height: 1.5; color: var(--g-text); max-height: 185px; overflow-y: auto; padding-right: 4px; }
+.t-result-digest-list { display: grid; gap: 4px; font-size: 11.5px; line-height: 1.5; color: var(--g-text); padding-right: 4px; }
 .t-rd-item { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; padding: 2px 6px; border-left: 2px solid rgba(201,164,92,.25); background: rgba(0,0,0,.18); }
 .t-rd-item.t-rd-hit { border-left-color: rgba(224,82,94,.65); color: #f2b7bd; }
 .t-rd-item.t-rd-heal { border-left-color: rgba(95,184,146,.65); color: #a7e4c5; }
+.t-rd-item.t-rd-counter { border-left-color: var(--g-gold-2); color: var(--g-gold-2); }
+.t-rd-item.t-rd-buff { border-left-color: rgba(183,224,145,.6); color: #cfe8b0; }
+.t-rd-item.t-rd-cost { border-left-color: rgba(184,154,104,.55); color: #c9b082; opacity: .9; }
 .t-rd-note { font-style: normal; font-size: 10.5px; color: var(--g-mute); }
 .t-rd-sec { margin-top: 4px; padding: 3px 6px; font-size: 11px; font-weight: 800; color: var(--g-gold-2); background: rgba(201,164,92,.1); border: 1px solid var(--g-line); }
 .t-result-squad .t-result-rows { margin: 0; max-width: none; }
@@ -932,7 +948,7 @@ button:disabled { opacity: .42; cursor: default; }
 @media (max-width: 520px) { .t-result-grid { grid-template-columns: minmax(0, 1fr); } }
 .t-result-exact { width: 100%; margin: 0 0 12px; border: 1px solid var(--g-line); text-align: left; }
 .t-result-exact summary { padding: 7px 10px; color: var(--g-gold); cursor: pointer; font-size: 11px; }
-.t-result-exact .t-result-rows { max-height: 200px; overflow: auto; margin: 0; padding: 0 8px 8px; }
+.t-result-exact .t-result-rows { margin: 0; padding: 0 8px 8px; }
 
 
 /* ---- 面板（E33 暗金扁平弹窗，与底栏 / 指令面板 / 反应框同族） ---- */

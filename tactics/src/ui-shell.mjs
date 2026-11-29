@@ -455,7 +455,7 @@ export function buildShell(root) {
       if (!cmd || !cmd.onNonLethalToggle) return '';
       const on = !!cmd.nonLethalEnabled;
       return '<button class="t-nonlethal-toggle' + (on ? ' t-nonlethal-on' : '') + '" type="button" data-nonlethal-toggle aria-pressed="' + on +
-        '" title="切换本场非致命攻击（设置会保留至下场）"><span class="t-nl-dot" aria-hidden="true"></span><span>非致命 ' + (on ? '开' : '关') + '</span></button>';
+        '" title="切换本场非致命攻击（设置会保留至下场）"><span class="t-nl-dot" aria-hidden="true"></span><span class="t-nl-label">非致命 ' + (on ? '开' : '关') + '</span></button>';
     };
     const u = cmd && cmd.unit, r = cmd && cmd.resources;
     if (u && u.side !== 'hero' && !cmd.terminal && cmd.onNonLethalToggle) {
@@ -483,8 +483,8 @@ export function buildShell(root) {
     state.pipPrev = { main: r.main, aux: r.aux };
     const cap = state.moveCap || 1, sprint = Math.min(r.sprintRemaining || 0, r.moveRemaining), base = r.moveRemaining - sprint;
     const prep = cmd.preparation;
-    const charge = prep ? '<button class="t-res-charge' + (prep.ready ? ' t-ready' : '') + '" data-tactics-charge title="蓄力面板"><span class="t-charge-name">' +
-      (prep.ready ? '⚡ ' : '⏳ ') + ESC(prep.skill && prep.skill.name) + '</span><b class="t-charge-progress">' + (prep.ready ? '就绪' : prep.invested + '/' + (prep.invested + prep.remaining)) + '</b></button>' : '';
+    const charge = prep ? '<button class="t-res-charge' + (prep.ready ? ' t-ready' : '') + '" data-tactics-charge title="蓄力面板：' + ESC(prep.skill && prep.skill.name) + ' · ' + (prep.ready ? '就绪' : prep.invested + '/' + (prep.invested + prep.remaining)) + '"><span class="t-charge-ico" aria-hidden="true">' +
+      (prep.ready ? '⚡' : '⏳') + '</span><span class="t-charge-name">' + ESC(prep.skill && prep.skill.name) + '</span><b class="t-charge-progress">' + (prep.ready ? '就绪' : prep.invested + '/' + (prep.invested + prep.remaining)) + '</b></button>' : '';
     // 点数只靠点的个数表达；万能点为临时获得，0 点时整组隐藏
     const uni = r.universal || 0;
     const uniGroup = uni > 0 ? '<span class="t-res-action-group t-uni-group"><span class="t-res-lab t-universal" title="万能行动点：剩余 ' + uni + ' 点 · 可支付主行动或辅助行动">万能</span>' +
@@ -498,6 +498,8 @@ export function buildShell(root) {
         '<span class="t-res-action-group"><button class="t-res-lab t-aux' + (state.costFilter === 'aux' ? ' t-filter-on' : '') + '" data-cost-filter="aux" title="辅助行动：剩余 ' + r.aux + ' 点 · 跳跃、推动、辅助技能 · 点击只看消耗辅助行动的技能">辅</button>' + pips('aux', state.pipMax.aux, r.aux, prev.aux) + '</span>' +
         uniGroup + nonLethalBtnHtml() + charge + '</div>';
     if (state.moveCost != null) previewMoveCost(state.moveCost);
+    const pipsEl = els.strip.querySelector('.t-res-pips');
+    if (pipsEl) requestAnimationFrame(() => { pipsEl.classList.toggle('t-res-compact', pipsEl.scrollWidth > pipsEl.clientWidth + 1); });
   }
   function previewMoveCost(cost) {
     state.moveCost = cost;
@@ -966,7 +968,11 @@ export function buildShell(root) {
     }
     return items.map(it => {
       if (it.type === 'section') return '<div class="t-rd-sec">' + ESC(it.text) + '</div>';
-      const cls = /阵亡|倒地|重创|破盾/.test(it.text) ? ' t-rd-hit' : /治疗|护盾|复活/.test(it.text) ? ' t-rd-heal' : '';
+      const cls = /阵亡|倒地|重创|破盾/.test(it.text) ? ' t-rd-hit'
+        : /治疗|护盾|复活/.test(it.text) ? ' t-rd-heal'
+        : /看破|驱散|净化|抵消|躲过|反击|格挡/.test(it.text) ? ' t-rd-counter'
+        : /耗尽|用尽|冷却结束|弹药/.test(it.text) ? ' t-rd-cost'
+        : /获得|受到.*影响|共同受到|蓄势|再动|隐匿急袭|法力共鸣|击倒|触发/.test(it.text) ? ' t-rd-buff' : '';
       return '<div class="t-rd-item' + cls + '"><span>' + ESC(it.text) + '</span>' + (it.note ? '<em class="t-rd-note">' + ESC(it.note) + '</em>' : '') + '</div>';
     }).join('');
   }

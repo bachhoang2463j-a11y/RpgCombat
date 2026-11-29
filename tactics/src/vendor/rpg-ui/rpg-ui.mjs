@@ -563,11 +563,11 @@ function createSkillCard(hero, skill, idx) {
       notEnoughNotice = `<span class="text-[8px] text-rose-400 font-bold leading-none">⚠️ ${missingArr.join(' ')}</span>`;
     }
     let row3Html = `
-      <div class="flex items-center justify-between gap-1 w-full shrink-0 pt-0.5 border-t border-slate-800/80">
-        <div class="flex items-center gap-1 flex-wrap">
+      <div class="flex items-center gap-1 flex-wrap w-full pt-0.5 border-t border-slate-800/80">
+        <div class="contents">
           ${costBadgesHtml}
         </div>
-        <div class="flex items-center gap-1 shrink-0">
+        <div class="flex items-center gap-1 shrink-0 ml-auto">
           ${limitBadgeHtml}
           ${notEnoughNotice}
         </div>

@@ -49,6 +49,7 @@ export function createDialogueBubbles(root, anchorOf, { unitOf } = {}) {
     frame = 0;
     const vw = win.innerWidth || 1280, vh = win.innerHeight || 720;
     const offscreen = [];
+    const placed = [];
     for (const bubble of [...lines.values(), pending].filter(Boolean)) {
       const rect = anchorOf(bubble.id)?.getBoundingClientRect();
       const inView = !!(rect?.width && rect?.height && rect.right > 4 && rect.left < vw - 4 && rect.bottom > 4 && rect.top < vh - 4);
@@ -62,7 +63,20 @@ export function createDialogueBubbles(root, anchorOf, { unitOf } = {}) {
       const width = bubble.el.offsetWidth, height = bubble.el.offsetHeight;
       const x = Math.max(8, Math.min(vw - width - 8, (rect.left + rect.right - width) / 2));
       const y = Math.max(8, rect.top - height - 8);
-      bubble.el.style.transform = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0)';
+      placed.push({ bubble, x, y, width, height });
+    }
+    // 多人同时发言时按水平位置排好序，横向有重叠的气泡依次向上层叠，避免互相盖住
+    placed.sort((a, b) => a.x - b.x);
+    for (let i = 0; i < placed.length; i++) {
+      const cur = placed[i];
+      for (let j = 0; j < i; j++) {
+        const prev = placed[j];
+        const overlapX = cur.x < prev.x + prev.width + 6 && cur.x + cur.width > prev.x - 6;
+        const overlapY = cur.y < prev.y + prev.height && cur.y + cur.height > prev.y;
+        if (overlapX && overlapY) cur.y = prev.y - cur.height - 6;
+      }
+      cur.y = Math.max(8, cur.y);
+      cur.bubble.el.style.transform = 'translate3d(' + Math.round(cur.x) + 'px,' + Math.round(cur.y) + 'px,0)';
     }
     if (offscreen.length) {
       const zone = topSafeZone();
@@ -133,7 +147,8 @@ export function createDialogueBubbles(root, anchorOf, { unitOf } = {}) {
     clearTimeout(bubble.fadeTimer);
     bubble.el.remove();
   }
-  function show(speaker, text, kind = speaker.side === 'enemy' ? 'enemy' : 'ally') {
+  function show(speaker, text, kind = speaker.side === 'enemy' ? 'enemy' : 'ally', delayMs = 0) {
+    if (delayMs > 0) { setTimeout(() => show(speaker, text, kind, 0), delayMs); return; }
     const bubble = make(speaker, text, kind);
     if (!bubble) return;
     remove(lines.get(speaker.id));

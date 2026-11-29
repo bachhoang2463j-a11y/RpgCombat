@@ -557,7 +557,7 @@ export function createApp(rootEl, opts = {}) {
     if (!battle?.appendBattleDialogue(runId, lines)) return;
     refreshHistory();
     const names = createNarrativeNames(battle.narrativeUnits());
-    for (const line of lines) if (line.id) dialogueBubbles.show(line, names.speech(line.text, line.id));
+    for (const [i, line] of lines.entries()) if (line.id) dialogueBubbles.show(line, names.speech(line.text, line.id), undefined, i * 160);
   }
   async function sendPlayerDialogue(runId, text) {
     await dialogueSettings.load();
@@ -2703,12 +2703,10 @@ export function createApp(rootEl, opts = {}) {
   const presentationResource = kind => kind === 'avatar' || kind === 'missing-webm';
   function presentationSettingsHtml() {
     const rep = avHost.resourceReport();
-    return '<div class="pt-2 border-t border-slate-700/60"><h4 class="t-panel-h">演出与资源</h4>' +
-      '<label class="flex items-center justify-between gap-2 text-slate-200 cursor-pointer py-0.5"><span>重复技能精简运镜</span>' +
+    const issues = resourceIssuesHtml(rep, rep.images, presentationResource);
+    return '<label class="flex items-center justify-between gap-2 text-slate-200 cursor-pointer py-0.5"><span>重复技能精简运镜</span>' +
       '<input type="checkbox" data-audio-pref="liteCine"' + (audioPrefs.liteCine ? ' checked' : '') + '></label>' +
-      '<div class="t-res-report"><div>资源基址：<code>' + escapeText(rep.assetBase) + '</code></div>' +
-      '<div>头像：成功 ' + rep.images.filter(r => r.status === 'ok').length + ' · 失败 ' + rep.images.filter(r => r.status === 'error').length + '</div>' +
-      resourceIssuesHtml(rep, rep.images, presentationResource) + '</div></div>';
+      (issues ? '<div class="t-res-report">' + issues + '</div>' : '');
   }
   function audioMixerHtml() {
     const toggle = (key, label) => '<label class="t-mix-toggle"><span>' + label + '</span><input type="checkbox" role="switch" data-audio-pref="' + key +

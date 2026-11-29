@@ -311,7 +311,7 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
       '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2"><div class="' + card + '">' + toggle('kanpoFilterEnabled', '看破过滤 ≤', 'fuchsia') +
       number('kanpoFilterThreshold', '看破威力阈值', 'fuchsia') + '</div><div class="' + card + '">' + toggle('mutationEnabled', '敌方随机变异', 'lime') +
       number('mutationPercent', '每标签变异概率', 'lime', '%') + '</div></div>' +
-      '<div class="text-slate-400">看破过滤按来袭技能三个槽的最高威力判定；变异概率按每个敌人、每个标签独立计算。</div>';
+      '<div class="t-ed-hint-note">看破过滤按来袭技能三个槽的最高威力判定；变异概率按每个敌人、每个标签独立计算。</div>';
   }
   function readBattleSettings() {
     return normalizeBattleSettings({
@@ -350,9 +350,11 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
     const gOpen = draft.open.has('g');
     h += '<div class="t-ed-global-box overflow-hidden"><div data-ed-fold="g" data-ed-ns="t-ed-global" class="t-ed-global-head px-3 py-2 cursor-pointer flex items-center justify-between gap-2 transition-colors"><div class="flex items-center gap-2 flex-wrap min-w-0"><span class="text-xs">⚙️</span><span class="t-ed-global-title text-xs font-bold">战斗全局设置</span>' +
       '<span id="t-ed-global-summary" class="flex gap-1 flex-wrap text-[10px] font-mono-num">' + globalSummary(draft.battleSettings) + '</span></div>' + arrow('t-ed-global-arrow', gOpen) + '</div>' +
-      '<div id="t-ed-global-body" class="' + (gOpen ? '' : 'hidden') + ' p-2.5 space-y-2 text-[11px]">' + battleSettingsHtml(draft.battleSettings) + globalHtml() +
-      '<div class="t-ed-rules">💾 保存 = 写入战斗设置与我方持久档 + 立即<b>重置本场</b>（限次、冷却、行动进度清零）。本场 HP/MP 与敌方配置只留在本场内存；YAML 显式字段在后续载入时仍优先于持久档。</div>' +
-      configPackageHtml(heroes) + '</div></div>';
+      '<div id="t-ed-global-body" class="' + (gOpen ? '' : 'hidden') + ' p-2.5 space-y-2 text-[11px]">' + battleSettingsHtml(draft.battleSettings) +
+      '<div class="t-ed-rules">💾 保存 = 写入战斗设置与我方持久档 + 立即<b>重置本场</b>（限次、冷却、行动进度清零）。本场 HP/MP 与敌方配置只留在本场内存；YAML 显式字段在后续载入时仍优先于持久档。</div></div></div>';
+    const pOpen = draft.open.has('p');
+    h += '<div class="t-ed-global-box overflow-hidden"><div data-ed-fold="p" data-ed-ns="t-ed-presentation" class="t-ed-global-head t-ed-head-alt px-3 py-2 cursor-pointer flex items-center justify-between gap-2 transition-colors"><div class="flex items-center gap-2 flex-wrap min-w-0"><span class="text-xs">🎬</span><span class="t-ed-global-title t-ed-title-alt text-xs font-bold">演出与角色配置</span></div>' + arrow('t-ed-presentation-arrow', pOpen) + '</div>' +
+      '<div id="t-ed-presentation-body" class="' + (pOpen ? '' : 'hidden') + ' p-2.5 space-y-2 text-[11px]">' + globalHtml() + configPackageHtml(heroes) + '</div></div>';
     h += '<div class="t-ed-tabs flex items-center justify-between gap-2 pb-1.5"><div class="t-ed-tab-group flex items-center gap-1 p-0.5">' +
       '<button data-ed-act="tab" data-tab="hero" class="t-ed-tab px-3 py-1 text-xs font-bold transition-all flex items-center gap-1.5 ' + (tab === 'hero' ? 'is-active is-hero' : '') + '"><span>🛡️</span> 我方 <span class="t-ed-tab-cnt">' + heroes.length + '</span></button>' +
       '<button data-ed-act="tab" data-tab="enemy" class="t-ed-tab px-3 py-1 text-xs font-bold transition-all flex items-center gap-1.5 ' + (tab === 'enemy' ? 'is-active is-enemy' : '') + '"><span>👾</span> 敌方 <span class="t-ed-tab-cnt">' + foes.length + '</span></button></div>' +

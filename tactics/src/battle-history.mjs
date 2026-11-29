@@ -28,7 +28,9 @@ export function groupBattleHistory(lines, entries = []) {
     const ending = !!endLine || fact.kind === 'action-end';
     const combat = !dialogue && (critical || cast || attackKinds.has(fact.kind) || !!meta.attackId || /借机攻击|护盾|治疗|命中|反击|看破|结界|保护|伤害|消耗：/.test(text));
     const tone = /看破|驱散|净化/.test(text) ? 'counter' : /治疗|恢复|复活/.test(text) ? 'heal'
-      : /护盾|结界|保护/.test(text) ? 'shield' : /伤害|命中|背袭|暴击|自爆|碰撞/.test(text) || fact.kind === 'hit' ? 'hit' : 'plain';
+      : /护盾|结界|保护/.test(text) ? 'shield' : /伤害|命中|背袭|暴击|自爆|碰撞/.test(text) || fact.kind === 'hit' ? 'hit'
+      : fact.kind === 'buff' ? (fact.value < 0 ? 'debuff' : 'buff')
+      : fact.kind === 'cost' ? 'cost' : 'plain';
     const parsed = dialogue && text.match(/^\[对话\]\s*([^「『“"：:]+)[：:]\s*(.*)$/u);
     const row = { text, fact, event: meta.event, index, dialogue, combat, critical: !dialogue && critical, field, tone,
       speaker: parsed?.[1]?.trim(), speech: dialogue ? parsed?.[2] || text.slice(4).trim() : '' };
