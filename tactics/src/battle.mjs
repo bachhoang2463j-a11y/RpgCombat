@@ -205,7 +205,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const aimKey = barrierId || (!targetIds.length && aim ? JSON.stringify([aim.x ?? aim.col, aim.y ?? aim.row]) : null);
     addLog(formatBattleAction(caster, skill, targetIds.map(id => byId.get(id).name), { phase }),
       { kind: 'cast', casterId: caster.id, skillKey: skillKey(skill), skillName: skill.name, phase, targetIds, aimKey, tier,
-        boostTier: skill.boostTier || 0, isAttack, isItem: Boolean(skill.isItem), damageType: skill.damageType || '近战' });
+        boostTier: skill.boostTier || 0, isAttack, actionKind: skillActionKind(skill), isItem: Boolean(skill.isItem), damageType: skill.damageType || '近战' });
   }
   const narrativeSource = () => units.map(u => ({ id: u.id, name: u.name, side: u.side }));
   const openingLabels = new Map(createNarrativeNames(narrativeSource()).roster.map(u => [u.id, u.label]));

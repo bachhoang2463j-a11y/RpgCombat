@@ -45,6 +45,57 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     try { await fn(); cases.push({ id, pass: true }); }
     catch (error) { cases.push({ id, pass: false, detail: error.stack || String(error) }); }
   }
+  await check('N-15 四个预设子项由各方总开关门控并按自然行动首攻/首辅配额触发', () => {
+    const mkUnits = () => [unit('p', 'hero', { name: '玩家', spd: 200 }), unit('a', 'hero', { name: '队友', spd: 180 }),
+      unit('e', 'enemy', { name: '智慧敌人', isWise: true, spd: 100 }), unit('f', 'enemy', { name: '普通敌人', spd: 90 })];
+    const units = mkUnits().map(u => ({ ...u, label: u.name, hp: u.ref.hp, maxHp: 100, status: 'active' }));
+    const cast = (casterId, actionId, actionKind, phase = '施展') => ({
+      kind: 'cast', casterId, actionId, skillKey: casterId + ':' + actionKind, skillName: '测试术式', actionKind, phase,
+    });
+    const row = (fact, order, actionId) => ({ fact, order, actionId });
+    const run = (reports, options = {}) => narration({ units, playerId: 'p', events: [], reports, allyAutoSpeak: true, enemyAutoSpeak: true,
+      allyFirstAttack: true, allyFirstSupport: true, allyChargeRelease: true, enemyFirstAttack: true, ...options });
+    const closedCases = [
+      ['allyFirstAttack', 'allyAutoSpeak', cast('a', 'ally-main', 'main')],
+      ['allyFirstSupport', 'allyAutoSpeak', cast('a', 'ally-aux', 'aux')],
+      ['allyChargeRelease', 'allyAutoSpeak', cast('a', 'ally-release', 'main', '释放')],
+      ['enemyFirstAttack', 'enemyAutoSpeak', cast('e', 'enemy-main', 'main')],
+    ];
+    for (const [sub, master, fact] of closedCases) {
+      const reports = [row({ kind: 'action-start', targetId: fact.casterId }, 1, fact.actionId), row(fact, 2, fact.actionId)];
+      assert.equal(run(reports, { [master]: false }), null, `${sub} 不得绕过 ${master} 总开关`);
+    }
+    const begin = (actionId, targetId) => row({ kind: 'action-start', targetId }, 1, actionId);
+    const main = 'ally-natural-main', next = 'ally-natural-next';
+    const naturalReports = [begin(main, 'a'), row(cast('a', main, 'main'), 2, main), row(cast('a', main, 'aux', '使用'), 3, main)];
+    const state = { spoken: new Set() };
+    const firsts = run(naturalReports, { state });
+    assert.deepEqual(Array.from(firsts.facts), ['我方 队友 本回合首次攻击，使用了【测试术式】', '我方 队友 本回合首次辅助，使用了【测试术式】']);
+    assert.deepEqual(Array.from(firsts.speakerIds), ['a']);
+    assert.equal(run([row(cast('a', main, 'main'), 4, main), row(cast('a', main, 'aux'), 5, main)], { state }), null);
+    const muted = { spoken: new Set() };
+    assert.equal(run(naturalReports, { state: muted, allyAutoSpeak: false }), null);
+    assert.equal(run([row(cast('a', main, 'main'), 4, main)], { state: muted }), null, '半途开启总开关不把第二次攻击算作首次');
+    assert.match(run([begin(next, 'a'), row(cast('a', next, 'main'), 2, next)], { state }).facts[0], /首次攻击/);
+    const defaultOff = narration({ units, playerId: 'p', events: [], reports: naturalReports, allyAutoSpeak: true, enemyAutoSpeak: true });
+    assert.equal(defaultOff, null, '未设置的子项字段默认关闭');
+    assert.equal(run([begin('ordinary', 'f'), row(cast('f', 'ordinary', 'main'), 2, 'ordinary')]), null, '普通敌人不触发敌方首次攻击旁白');
+    const wise = run([begin('wise', 'e'), row(cast('e', 'wise', 'main'), 2, 'wise')]);
+    assert.match(wise.facts[0], /智慧敌人.*首次攻击/);
+    assert.deepEqual(Array.from(wise.speakerIds), ['e']);
+    const player = run([begin('player', 'p'), row(cast('p', 'player', 'main'), 2, 'player')]);
+    assert.match(player.facts[0], /玩家.*首次攻击/);
+    assert.deepEqual(Array.from(player.speakerIds), ['a']);
+    const prerelease = [begin('charge', 'a'), row(cast('a', 'charge', 'main', '准备'), 2, 'charge'),
+      row(cast('a', 'charge', 'main', '反应'), 3, 'charge')];
+    assert.equal(run(prerelease), null);
+    const release = row(cast('a', 'charge', 'main', '释放'), 4, 'charge');
+    const releaseOnly = run([...prerelease, release], { allyFirstAttack: false });
+    assert.deepEqual(Array.from(releaseOnly.facts), ['我方 队友 刚才释放了蓄力技能【测试术式】']);
+    assert.deepEqual(Array.from(run([...prerelease, release]).facts), [firsts.facts[0], releaseOnly.facts[0]]);
+    const extra = { type: 'main-point-received', seq: 2, actionId: main, unitId: 'p', natural: false };
+    assert.match(run([begin(main, 'a'), row(cast('a', main, 'main'), 3, main)], { events: [extra] }).facts[0], /队友.*首次攻击/);
+  });
   await check('N-01 高阶多段输出发言人且不重复粘贴施展战报', () => {
     const b = make(Battle, [unit('a', 'hero', { spd: 120 }), unit('e', 'enemy', { isWise: true, name: '同名' }),
       unit('f', 'enemy', { name: '同名' })], { a: point(2), e: point(6), f: point(8) });
@@ -315,7 +366,8 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     assert.ok(opts.every(type => type === 'character'));
   });
   await check('N-07 独立页面 localStorage 重载保留旁白和预设模型', async () => {
-    const stored = new Map([[DIALOGUE_SETTINGS_KEY, JSON.stringify({ activePreset: 4, presets: [{}, {}, {}, {}, { model: '第五槽' }] })]]);
+    const stored = new Map([[DIALOGUE_SETTINGS_KEY, JSON.stringify({ activePreset: 4, presets: [{ enemyFirstAttack: true }, {}, {}, {},
+      { model: '第五槽', allyFirstAttack: true, allyFirstSupport: true, allyChargeRelease: true }] })]]);
     const host = { localStorage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) } };
     const first = Settings({ host });
     await first.load();
@@ -324,6 +376,17 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     await loaded.load();
     assert.equal(loaded.config().allyAutoSpeak, true);
     assert.equal(loaded.config().model, '第五槽');
+    assert.equal(loaded.config().allyFirstAttack, true);
+    assert.equal(loaded.config().allyFirstSupport, true);
+    assert.equal(loaded.config().allyChargeRelease, true);
+    assert.equal(loaded.config().enemyFirstAttack, false);
+    const saved = JSON.parse(stored.get(DIALOGUE_SETTINGS_KEY));
+    stored.set(DIALOGUE_SETTINGS_KEY, JSON.stringify({ ...saved, activePreset: 0 }));
+    const switched = Settings({ host });
+    await switched.load();
+    assert.equal(switched.config().allyAutoSpeak, true);
+    assert.equal(switched.config().allyFirstAttack, false);
+    assert.equal(switched.config().enemyFirstAttack, true);
   });
   return cases;
 }

@@ -1,4 +1,5 @@
 // 直接消费真实击杀规划与自爆规则；不模拟 HP、盾或状态写入。
+import { readFileSync } from 'node:fs';
 import { createBattle } from '../../../tactics/src/battle.mjs';
 import { parseSkill } from '../../../tactics/src/parser.mjs';
 import { KILL_TIMING, killTimingFor, planKillBeat, planHitStopWaves } from '../../../tactics/src/cinematic.mjs';
@@ -47,6 +48,24 @@ export const groups = {
     check('同波不满足门槛的精英不能抬高杂兵击杀时停', planHitStopWaves(quietElite, [normal, elite], new Set([a])).get(1)?.ms === 460);
 
     const attack = parseSkill('【击杀】[伤害;power:200][必中][法术][范围:单体;射程:10]');
+    // 执行棋盘刷新的真实标记语句；规则结算与接触揭示是两个阶段。
+    const source = readFileSync(new URL('../../../tactics/src/main.mjs', import.meta.url), 'utf8');
+    const line = source.match(/^\s*view\.setFlag\(u\.id, 't-unit-down',[^\r\n]+$/m)[0];
+    const refreshDown = new Function('view', 'u', 'shownOf', 'snap', line);
+    const probe = encounter('群伤');
+    const shown = { hp: probe.foe.ref.hp };
+    const killed = drive(probe.b.beginAttack(attack, probe.aim, { deferKillSelfDestruct: true }));
+    const snap = probe.b.snapshot();
+    function downFlag() {
+      let down;
+      refreshDown({ setFlag: (_id, _flag, value) => { down = !!value; } }, probe.foe, () => shown, snap);
+      return down;
+    }
+    const beforeContact = downFlag();
+    shown.hp = killed.hits[0].segments[0].hpAfter;
+    check('攻击演出开始前刷新不画尸体，接触揭示后才允许显示倒地', snap.units.find(u => u.id === 'foe').status === 'dead' && !beforeContact && downFlag());
+    shown.hp = 1; shown.subdued = true;
+    check('已揭示的 1 HP 制服仍显示倒地', downFlag());
     for (const form of ['群伤', '群火', '群毒']) {
       const { b: battle, hero, foe, aim } = encounter(form);
       const start = [hero.ref.hp, hero.ref.shield];

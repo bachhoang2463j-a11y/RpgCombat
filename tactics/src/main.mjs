@@ -575,7 +575,7 @@ export function createApp(rootEl, opts = {}) {
   function pumpBattleNarration(snap) {
     if (narrationRun !== snap.runId) {
       narrationRun = snap.runId; narrationEvent = narrationLog = 0;
-      narrationState = { spoken: new Set(), actionId: snap.runId + ':action:' + snap.actionSerial, actorId: snap.currentId };
+      narrationState = { spoken: new Set(), actionId: snap.runId + ':action:' + snap.actionSerial, actorId: snap.currentId, turnActorId: snap.currentId };
     }
     if (!settingsLoaded) {
       if (!narrationDeferred) {
@@ -593,6 +593,8 @@ export function createApp(rootEl, opts = {}) {
     const units = dialogueUnits(snap), playerId = playerSpeaker(units)?.id;
     const request = collectBattleNarration({ units, playerId, events, reports, state: narrationState,
       allyAutoSpeak: configured && settings.allyAutoSpeak, enemyAutoSpeak: configured && settings.enemyAutoSpeak,
+      allyFirstAttack: settings.allyFirstAttack, allyFirstSupport: settings.allyFirstSupport,
+      allyChargeRelease: settings.allyChargeRelease, enemyFirstAttack: settings.enemyFirstAttack,
       trace: dialogue.debugEnabled() ? info => dialogueHost.console.log('[LLM Chat Debug] 敌方旁白判定', {
         ...info, apiReady: Boolean(configured), enemyAutoSpeak: settings.enemyAutoSpeak,
       }) : undefined });
@@ -878,7 +880,7 @@ export function createApp(rootEl, opts = {}) {
   function syncShown() {
     if (!currentViewData) return;
     for (const u of currentViewData.units) {
-      shown.set(u.id, { hp: u.ref.hp, mp: u.ref.mp, tp: u.ref.tp || 0, shield: u.ref.shield || 0 });
+      shown.set(u.id, { hp: u.ref.hp, mp: u.ref.mp, tp: u.ref.tp || 0, shield: u.ref.shield || 0, subdued: !!u.ref.isSubdued });
       if (battle) shownEff.set(u.id, battle.getEffectiveUnit(u.id));
     }
   }
@@ -1102,7 +1104,7 @@ export function createApp(rootEl, opts = {}) {
       currentViewData.footprintsById[full.id] = full.footprint || { width: 1, height: 1 };
       const pos = snap.positions?.[full.id] || battle.ctx.placementsById[full.id];
       if (pos) currentViewData.placementsById[full.id] = { col: pos.col, row: pos.row, facing: pos.facing || 0 };
-      shown.set(full.id, { hp: full.ref.hp, mp: full.ref.mp, tp: full.ref.tp || 0, shield: full.ref.shield || 0 });
+      shown.set(full.id, { hp: full.ref.hp, mp: full.ref.mp, tp: full.ref.tp || 0, shield: full.ref.shield || 0, subdued: !!full.ref.isSubdued });
     }
   }
   const PASSIVE_CARD_COLOR = { taunt: '#f87171', stealth: '#a5b4fc', haste: '#22d3ee' };
@@ -1166,7 +1168,7 @@ export function createApp(rootEl, opts = {}) {
     for (const u of currentViewData.units) {
       view.setFlag(u.id, 't-unit-focus-target', targets.has(u.id));
       view.setFlag(u.id, 't-unit-alert-pending', !!snap.focusOrders[u.id]);
-      view.setFlag(u.id, 't-unit-down', ['down', 'dead', 'subdued'].includes(snap.units.find(x => x.id === u.id)?.status) || shownOf(u).hp <= 0);
+      view.setFlag(u.id, 't-unit-down', shownOf(u).hp <= 0 || shownOf(u).subdued);
       view.setFlag(u.id, 't-unit-lowhp', u.side === 'hero' && lowHp(u));
       if (u.side !== 'hero') view.setBadge(u.id, enemyBadge(u));
       view.setFlag(u.id, 't-unit-current', u.id === snap.currentId && !snap.terminal);

@@ -1,7 +1,8 @@
 // 按结算顺序收集当前批次可发言的角色与简洁动向，主动回合开始和反应各用独立配额。
 import { enemyRankOf, injuryOf } from './battle-narrative.mjs';
 
-export function collectBattleNarration({ units, playerId, events, reports, allyAutoSpeak, enemyAutoSpeak, state = { spoken: new Set() }, trace }) {
+export function collectBattleNarration({ units, playerId, events, reports, allyAutoSpeak, enemyAutoSpeak,
+  allyFirstAttack, allyFirstSupport, allyChargeRelease, enemyFirstAttack, state = { spoken: new Set() }, trace }) {
   const byId = new Map(units.map(unit => [unit.id, unit]));
   const alive = units.filter(u => u.hp > 0 && (!u.status || u.status === 'active'));
   const friends = alive.filter(u => u.side === 'hero' && !u.isSummon);
@@ -39,14 +40,17 @@ export function collectBattleNarration({ units, playerId, events, reports, allyA
   for (const { ev, fact, actionId, reactionId } of entries) {
     if (state.actionId !== actionId) {
       state.actionId = actionId;
-      state.actorId = null;
+      state.actorId = state.turnActorId = null;
       state.spoken.clear();
     }
     if (ev) {
       const unit = byId.get(ev.unitId);
       if (ev.type === 'main-point-received') {
         state.actorId = ev.unitId;
-        if (ev.natural && regular(unit)) add('轮到' + sideOf(unit) + ' ' + unit.label + ' 行动（回合开始）', [unit]);
+        if (ev.natural) {
+          state.turnActorId = ev.unitId;
+          if (regular(unit)) add('轮到' + sideOf(unit) + ' ' + unit.label + ' 行动（回合开始）', [unit]);
+        }
       } else if (ev.type === 'unit-down' && unit?.side === 'hero' && enabled(unit)) {
         add(describeDown(unit, ev), [unit, ...friends.filter(u => u.id !== unit.id)]);
       } else if (ev.type === 'unit-subdued' && unit?.side === 'enemy') {
@@ -72,10 +76,24 @@ export function collectBattleNarration({ units, playerId, events, reports, allyA
       continue;
     }
     if (fact.kind === 'action-start') {
-      state.actorId = fact.targetId;
+      state.actorId = state.turnActorId = fact.targetId;
     } else if (fact.kind === 'cast') {
       const caster = byId.get(fact.casterId);
       if (!caster) continue;
+      if (caster.id === state.turnActorId && (fact.phase === '施展' || fact.phase === '使用' || fact.phase === '释放')) {
+        const ally = caster.side === 'hero';
+        const attack = fact.actionKind === 'main' && first('attack', caster) && (ally ? allyFirstAttack : enemyFirstAttack);
+        const support = ally && fact.actionKind === 'aux' && first('support', caster) && allyFirstSupport;
+        const release = ally && fact.phase === '释放' && allyChargeRelease;
+        if (enabled(caster) && (attack || support || release)) {
+          const speakers = ally && caster.id === playerId ? friends.filter(u => u.id !== playerId) : [regular(caster) ? caster : null];
+          const subject = sideOf(caster) + ' ' + caster.label;
+          const skill = '【' + fact.skillName + '】';
+          if (attack) add(subject + ' 本回合首次攻击，使用了' + skill, speakers);
+          if (support) add(subject + ' 本回合首次辅助，使用了' + skill, speakers);
+          if (release) add(subject + ' 刚才释放了蓄力技能' + skill, speakers);
+        }
+      }
       if (caster.side === 'hero' && fact.phase !== '反应' && trace) {
         const key = JSON.stringify([caster.id, fact.skillKey]);
         const decision = !fact.tier ? '技能没有高阶／传奇标签'

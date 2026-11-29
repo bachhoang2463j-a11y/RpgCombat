@@ -6,6 +6,7 @@ const DEFAULT_PRESET = Object.freeze({
   apiUrl: '', apiKey: '', model: 'gpt-4o', systemPrompt: '', characterPrompts: [],
   sendContext: false, contextLimit: 0, historyLimit: 50, digestBattle: true,
   maxTokens: 4096, disableThinking: false, endInjectionEnabled: false, endInjection: '',
+  allyFirstAttack: false, allyFirstSupport: false, allyChargeRelease: false, enemyFirstAttack: false,
 });
 const copy = value => JSON.parse(JSON.stringify(value));
 const defaults = () => ({
@@ -236,6 +237,14 @@ export function createDialogueSettings({ host = globalThis, onChange = () => {} 
     addSetting(secCtx, '上下文楼层数（0 为战局楼层）', 'contextLimit', 'number', false, '0');
     addSetting(secCtx, '合并战况条目', 'digestBattle', 'checkbox');
     addSetting(secCtx, '不合并时的战况条数（0 为全部）', 'historyLimit', 'number', false, '0');
+    make('h4', '旁白触发点', secCtx);
+    make('small', '子项仅在对应阵营的旁白总开关开启时生效。', secCtx);
+    make('h5', '我方', secCtx);
+    addSetting(secCtx, '回合首次攻击', 'allyFirstAttack', 'checkbox');
+    addSetting(secCtx, '回合首次辅助', 'allyFirstSupport', 'checkbox');
+    addSetting(secCtx, '蓄力技能释放', 'allyChargeRelease', 'checkbox');
+    make('h5', '敌方（智慧敌人）', secCtx);
+    addSetting(secCtx, '回合首次攻击', 'enemyFirstAttack', 'checkbox');
 
     const secPrompt = make('section', null, grid, 't-dlg-card t-dlg-span2');
     make('h4', '提示词与注入', secPrompt);
