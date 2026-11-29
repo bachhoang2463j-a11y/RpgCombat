@@ -1194,3 +1194,11 @@
 - 文件：`tactics/src/{battle-digest,battle,effect-handlers}.mjs`、`tactics/tools/{run-tests,build-demo-html,verify-battle-digest-artifact}.cjs`、`integration-test/fixtures/tactics/battle-digest-node-cases.mjs`、`tactics/mvp-standalone.html`、`integration-test/fixtures/tactics/reports/TYPICAL-BATTLE-artifact.json`。
 - 自动验证：旧版真实战报样本回放为参考；原战报专项 22/22、摘要专项 17/17，本阶段唯一一次源码全量 1701/1701。独立只读审查后收紧反击计数、结界拦截归属和清场测试；单文件真实摘要 14/14、典型产物 63/63、特效入包 57 项通过。打包大小 3,209,620 字节，SHA256 `fa930ae41441f06511c1b72bbfa1df339ece1b56af14959f17ce6d5b9f3248d2`，53 项模块与 139 个关键符号门禁通过，零外部 import、单脚本闭合。
 - Chrome 实页：使用已有预览服务上的三层礼拜堂单文件，敌方自然行动结束后，通过辅助技能菜单→选择地图目标→Enter 施放玛德琳「寂静指令」，确认辅助点 1→0、MP-2；「记录」仍逐条展示七行完整事实，摘要把实际两人的增攻及瞄准由四行归成两行，读取前后原日志一致。页头图标请求 404，不影响战斗验证。README 未更新；阶段4提示词和窗口范围另行审批。
+
+## 2026-11-29 · 阶段4A：战棋角色对话、设置与自动旁白（d5ad6f6）
+- 目的与范围：模型只依据本地已结算事实扮演角色；不参与战斗决策、走位、命中、伤害、消费或敌方选招。沿用顶部「对话」和底部输入、发送及旁白开关，保留「设置」数据覆写与「记录」完整原文；友方按已审批位置优先挂底部卡片，敌方和无卡实例挂地图。阶段4B「导演兜底」、4C 战后小说／总结待独立审批，不放空壳、不接 MMS 或自动向酒馆发消息。
+- 实现：5 个预设独立草稿／保存／取消，战棋专用键走 character 变量优先、独立页 localStorage；配置 Base URL、API Key、模型、max_tokens、关闭思考、末尾注入、人物及摘要／上下文。POST OpenAI 兼容接口，传当前出战者、事实摘要或原文；可读原生／助手聊天、补当前楼、剥 Combat_block。按唯一实例分配台词，未知原文保留；自动旁白从真实结算批次读取行动、治疗、倒下、保命、看破、高阶／传奇、蓄势及智慧敌方事件。按批次消费、不轮询，重置和换局取消旧请求、清空气泡和旧局记录。
+- 文件：`tactics/src/{dialogue,dialogue-settings,dialogue-bubbles,battle-narration,battle,main,ui-shell}.mjs`、`tactics/tactics.css`、`tactics/tools/{build-demo-html,run-tests,verify-battle-dialogue-artifact}.cjs`、`integration-test/fixtures/tactics/{battle-dialogue,battle-narration}-node-cases.mjs`、`tactics/mvp-standalone.html`、`integration-test/fixtures/tactics/reports/TYPICAL-BATTLE-artifact.json`。
+- 自动验证：对话 10/10、旁白 6/6，阶段4A 唯一一次源码全量 1717/1717；独立只读审查后将消费游标置于提交之前，并按真实攻击栈判断收口。产物对话／旁白 16/16、摘要 14/14、典型产物 63/63、特效 57 项；入包门禁 57 模块／144 关键符号，零外部 import、单脚本闭合、无裸围栏。单文件 3,240,572 字节，SHA256 `1ed5dd7064498aee367ea78e89f94e3f1732809a93fa944f440a110be148c3f3`。
+- 真实 API：本地以私有配置向两个授权模型发实际请求均 HTTP 200；主动回应含两位同名实例，旁白以真实结算摘要为输入。旧布尔关闭参数仍出现思考字段；结构化 `thinking: {type:"disabled"}` 在实测代理／模型正常返回台词且无思考字段。另确认已换代后真实旧回包不发布。私有配置由用户在浏览器内填写；暂存区检查确认未包含密钥或 `private/`。
+- Chrome 页面门禁：五槽切换／保存／取消及刷新均通过；预设 2 的实际玩家发送收到三位队友回复，按卡片显示并写入「记录」。玛德琳正常施放「寂静指令」扣辅助点和 MP，友方旁白仅一次真实请求；智慧敌自然行动收到真实回复并挂地图实例。思考中点重置后换局、气泡清空、旧对话未进入新局、预设保存；测试旁白开关已恢复。酒馆助手实际 iframe 未接入本次页面验证，character／楼层接口已做契约及离线回归；README 未修改。
