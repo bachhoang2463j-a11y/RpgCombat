@@ -1251,3 +1251,9 @@
 - 对白：结算后即时消费战斗事实，敌我首次攻击技能与我方在敌回合的首次反应独立去重；队友真正回血才触发治疗对白，保留倒下、保命、看破及智慧敌低血等事件。不改气泡样式；敌方三档提示词文案待确认，未进入本轮产物。
 - 文件：`tactics/src/{battle,battle-digest,battle-narration,main}.mjs`、`integration-test/fixtures/tactics/{battle-digest,battle-narration,battle-report}-node-cases.mjs`、`tactics/mvp-standalone.html`。
 - 验证：源码对白 13/13、旁白 10/10、摘要 18/18、记录 23/23；全量仍停在已知 `FB-AV09/10`。单文件对白与旁白 23/23、战报 15/15、79 模块入包、无外部业务 import、仅一个脚本闭合。IAB 单文件实点玛德琳防御，主行动耗尽、TP +25、无攻击对白；实页未跑通完整攻击对白链路。未调用外部 LLM，未测安卓。
+
+## 2026-11-29 · 敌方旁白判定与完整对话调试（f6b080d）
+- 沿用 `rpg_llm_debug=1`，正式对话逐次读开关。控制台记录完整 `messages`、实际发言名单、原始回复、解析匹配与请求失败；敌方击杀／制服及我方施术在无请求时也记录排除原因。不打印鉴权，不改提示词和发言策略。
+- 对照回合制：高阶／传奇首秀合并旁白、治疗、普通施术按优先级互斥；战棋仅迁移部分发言筛选，首次蓄势和三档提示词仍未对齐。
+- 文件：`tactics/src/{battle-narration,dialogue,main}.mjs`、`integration-test/fixtures/tactics/{battle-dialogue,battle-narration}-node-cases.mjs`、`tactics/mvp-standalone.html`。
+- 验证：源码对白与旁白 24/24、单文件专项 24/24；IAB 独立试玩页防御正常扣主行动、TP +25；未动用户对局，未调用外部 LLM。唯一全量停在既有 `FB-AV09/10`。
