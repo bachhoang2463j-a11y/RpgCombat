@@ -19,6 +19,7 @@ export function createDialogueBubbles(root, anchorOf, {
   function resolveUnit(speaker) {
     const u = unitOf?.(speaker.id);
     return {
+      name: u?.name || speaker.name || '',
       side: speaker.side || u?.side || 'ally',
       emoji: speaker.emoji || u?.emoji || '',
       avatarUrl: speaker.avatarUrl || u?.avatarUrl || '',
@@ -116,7 +117,7 @@ export function createDialogueBubbles(root, anchorOf, {
     const head = doc.createElement('div');
     head.className = 't-dialogue-head';
     const heading = doc.createElement('b');
-    heading.textContent = speaker.label || speaker.name || '';
+    heading.textContent = info.name || speaker.label || '';
     const offTag = doc.createElement('span');
     offTag.className = 't-dialogue-offtag';
     offTag.textContent = '屏幕外';

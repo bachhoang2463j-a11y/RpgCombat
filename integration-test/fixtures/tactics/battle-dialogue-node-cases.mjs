@@ -297,7 +297,7 @@ export async function runBattleDialogueCases({ dialogue = { buildDialogueMessage
       e1: { getBoundingClientRect: () => ({ left: 500, right: 560, top: 240, bottom: 300, width: 60, height: 60 }) },
     };
     const mgr = createDialogueBubbles(root, id => anchors[id], {
-      unitOf: id => ({ id, side: id.startsWith('e') ? 'enemy' : 'hero', emoji: '👤' }),
+      unitOf: id => ({ id, name: { e1: '深潜者A', e2: '深潜者B' }[id], side: id.startsWith('e') ? 'enemy' : 'hero', emoji: '👤' }),
       now: () => clock, setTimer, clearTimer,
     });
     const layer = root.children[0];
@@ -332,6 +332,10 @@ export async function runBattleDialogueCases({ dialogue = { buildDialogueMessage
 
     mgr.show(speaker('e1', '深潜者', 'enemy'), '敌方插话');
     assert.ok(shownIds().includes('e1'), '敌方气泡不受我方排队等待');
+    assert.equal(layer.children.find(el => el.dataset.speakerId === 'e1')?.children?.[0]?.children?.[1]?.children?.[0]?.children?.[0]?.textContent, '深潜者A', '气泡标题优先显示真实单位名');
+
+    mgr.show({ id: 'e2', label: '深潜者（1）' }, '编号名不外显');
+    assert.equal(layer.children.find(el => el.dataset.speakerId === 'e2')?.children?.[0]?.children?.[1]?.children?.[0]?.children?.[0]?.textContent, '深潜者B', 'LLM 编号叙述名不得出现在气泡标题');
 
     mgr.show(speaker('h3', '埃利奥特', 'hero'), '待清理');
     mgr.clear();
