@@ -52,11 +52,14 @@ export function collectBattleNarration({ units, playerId, events, reports, allyA
       } else if (ev.type === 'unit-subdued' && unit?.side === 'enemy') {
         trace?.({ event: '敌方制服', target: unit.label, decision: '制服不是击杀，不触发死亡旁白' });
       } else if (ev.type === 'unit-down' && unit?.side === 'enemy') {
-        const speakers = wise.filter(u => u.id !== unit.id);
+        const killer = ev.sourceId ? byId.get(ev.sourceId) : null;
+        const heroKiller = killer?.side === 'hero' && regular(killer) ? killer : null;
+        const enemySpeakers = unit.isWise && enemyAutoSpeak ? wise.filter(u => u.id !== unit.id) : [];
+        const speakers = heroKiller ? [heroKiller, ...enemySpeakers] : enemySpeakers;
         trace?.({ event: '敌方击杀', target: unit.label, source: ev.sourceId ? nameOf(ev.sourceId) : null,
           targetIsWise: Boolean(unit.isWise), decision: !enemyAutoSpeak ? '敌方旁白不可用' : !unit.isWise ? '死者无智慧标签'
-            : !speakers.length ? '无存活智慧队友' : '选中发言者', candidates: speakers.map(u => u.label) });
-        if (unit.isWise && enemyAutoSpeak) add(describeDown(unit, ev), speakers);
+            : !enemySpeakers.length ? '无存活智慧队友' : '选中发言者', candidates: enemySpeakers.map(u => u.label) });
+        if (speakers.length) add(describeDown(unit, ev), speakers);
       } else if (ev.type === 'fatal-prevented' && unit?.side === 'hero' && enabled(unit)) {
         add(sideOf(unit) + ' ' + unit.label + ' 刚才从致命一击中撑住了', [unit]);
       } else if (ev.type === 'effect-resolved' && ev.kind === 'heal' && ev.value > 0 && ev.casterId !== ev.targetId) {

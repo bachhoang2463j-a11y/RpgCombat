@@ -158,6 +158,10 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     const r = narration(dialogueInput(b, before, 0, { allyAutoSpeak: false }));
     assert.deepEqual(Array.from(r.speakerIds), ['e2']);
     assert.match(r.facts.join('\n'), /敌方 深潜者 刚刚被 我方 索恩 击杀/);
+    const rHeroOnly = narration(dialogueInput(b, before, 0, { allyAutoSpeak: true, enemyAutoSpeak: false }));
+    assert.deepEqual(Array.from(rHeroOnly.speakerIds), ['a']);
+    const rBoth = narration(dialogueInput(b, before, 0, { allyAutoSpeak: true, enemyAutoSpeak: true }));
+    assert.deepEqual(Array.from(rBoth.speakerIds), ['a', 'e2']);
     const synthetic = narration({
       units: [unit('e2', 'enemy', { name: '眷族', isWise: true, hp: 100, ref: { maxHp: 100 } })].map(u => ({ ...u, label: u.name })),
       playerId: 'p', allyAutoSpeak: false, enemyAutoSpeak: true,
