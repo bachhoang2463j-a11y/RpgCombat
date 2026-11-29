@@ -1367,3 +1367,9 @@
 - 变更：`tactics/src/dialogue-bubbles.mjs` 的 `resolveUnit` 补真实名取值（`unitOf(id).name` 优先），标题改为 `info.name || speaker.label`；编号名仅作单位不可查时的兜底。提示词侧编号机制不动。
 - 验证：新增两条气泡标题断言，`battle-dialogue` 18/18；重打 `tactics/mvp-standalone.html`（3,401,614 字节，SHA256 `f8d9e29091b697e7abc7dc0b23dc0b75515263084b1295118134456d0cfb716b`），`battle-dialogue-artifact` 36/36。全量仍止于既有 `FB-AV09/10`。IAB 实页玩家发言气泡标题「埃利奥特」、思索气泡「弗兰克」均为真实名；敌方编号气泡需 LLM，实页未复现，由单测覆盖。
 - 目的 vs 现状：真实名显示已在实页与单测双确认；LLM 提示词编号消歧不受影响。
+
+## 2026-11-30 · 文档同步与推送（19dd55d）
+- 目的：推送前统一文档现状，使 STATUS.md 覆盖 11-30 全部未推送业务提交，产物报告与当前单文件一致。
+- 变更：`doc/tactics/STATUS.md` 里程碑表补配置包（`9e372a4`）、三项特效音效正式移植（`12c5608`）、界面与记录七项改版（`5bb2ef8`/`fcec483`/`c7cd4c1`/`95fa639`）；规则层/表现层模块清单补齐（效果槽、守护结界、感知区域、记录/摘要/旁白/气泡/音乐导演等）；「LLM 接入」条目改为展示层就绪、真实接口未接；新增「回归债」条目记录全量止于既有 `FB-AV09/10`。重跑 `verify-typical-artifact` 68/68，`TYPICAL-BATTLE-artifact.json` 从过期旧哈希更新为当前 `f8d9e290…`（3,401,614 字节）。
+- 验证：文档轮无代码改动；产物报告 68/68 通过。
+- 目的 vs 现状：文档与推送内容一致；随后推送 `origin/tactics`。
