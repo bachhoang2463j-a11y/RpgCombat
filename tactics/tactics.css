@@ -924,17 +924,35 @@ button:disabled { opacity: .42; cursor: default; }
 .t-panel-history .t-history-tone-buff { color: #b4c08f; }
 .t-panel-history .t-history-tone-debuff { color: #b89aab; }
 .t-panel-history .t-history-tone-cost { color: #b3a179; opacity: .82; }
-/* 前置符号▸ + emoji 标志的语气徽标（低饱和暗金配色，呼吸微动效复用 t-vital-breathe） */
-.t-history-tag { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; margin-top: 1px; padding: 1px 4px; font-size: 9px; border-radius: 0; line-height: 1.3;
-  animation: t-vital-breathe 3.2s ease-in-out infinite; }
-.t-history-tag-ico { font-style: normal; font-size: 7px; opacity: .7; }
-.t-history-tag-hit { background: rgba(150,85,75,.16); border: 1px solid rgba(190,130,115,.32); --vital-glow: rgba(190,130,115,.3); }
-.t-history-tag-heal { background: rgba(80,130,100,.15); border: 1px solid rgba(130,175,145,.3); --vital-glow: rgba(130,175,145,.28); }
-.t-history-tag-shield { background: rgba(70,105,135,.15); border: 1px solid rgba(120,160,185,.3); --vital-glow: rgba(120,160,185,.28); }
-.t-history-tag-counter { background: rgba(201,164,92,.12); border: 1px solid var(--g-line-2); --vital-glow: rgba(201,164,92,.28); }
-.t-history-tag-buff { background: rgba(130,155,90,.14); border: 1px solid rgba(175,195,135,.3); --vital-glow: rgba(175,195,135,.26); }
-.t-history-tag-debuff { background: rgba(135,90,130,.15); border: 1px solid rgba(180,140,170,.3); --vital-glow: rgba(180,140,170,.26); }
-.t-history-tag-cost { background: rgba(150,125,85,.13); border: 1px solid rgba(190,160,110,.3); --vital-glow: rgba(190,160,110,.24); }
+/* 无框前置引导符号（▸ + 语义符号）与行动关键词/伤害红字微动效 */
+.t-history-tag { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; margin-top: 1px; font-size: 10.5px; line-height: 1.35; opacity: .92; }
+.t-history-tag-ico { font-style: normal; font-size: 8px; opacity: .72; color: var(--tag-ico, var(--g-gold)); }
+.t-history-tag-hit { --tag-ico: #e09c98; }
+.t-history-tag-heal { --tag-ico: #8ec59e; }
+.t-history-tag-shield { --tag-ico: #8fb8d0; }
+.t-history-tag-counter { --tag-ico: var(--g-gold-2); }
+.t-history-tag-buff { --tag-ico: #b4c887; }
+.t-history-tag-debuff { --tag-ico: #c498b8; }
+.t-history-tag-cost { --tag-ico: #c4a66a; }
+.t-history-tag-ammo { --tag-ico: #b8a882; }
+.t-history-tag-dodge { --tag-ico: #9ec4cc; }
+.t-history-tag-miss { --tag-ico: #a69898; }
+.t-history-ammo { color: var(--g-gold-2); opacity: .88; font-weight: 600; }
+.t-history-ktag { position: relative; display: inline-flex; align-items: baseline; overflow: hidden; vertical-align: baseline; padding: 0 3px; margin: 0 1px; line-height: 1.3;
+  font-weight: 700; letter-spacing: .02em; color: var(--ktag-fg, #ebd196); background: var(--ktag-bg, rgba(201,164,92,.1));
+  border-bottom: 1px solid var(--ktag-line, rgba(201,164,92,.35)); animation: t-vital-breathe 3.4s ease-in-out infinite; }
+.t-history-ktag::after { content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(115deg, transparent 34%, var(--ktag-sheen, rgba(255,243,214,.32)) 48%, transparent 62%);
+  translate: -130% 0; animation: t-ktag-sheen 5.2s ease-in-out infinite; animation-delay: var(--ktag-delay, 0s); }
+@keyframes t-ktag-sheen { 0%, 62% { translate: -130% 0; } 90%, 100% { translate: 130% 0; } }
+.t-ktag-control { --ktag-fg: #c6b8e8; --ktag-bg: rgba(135,112,188,.13); --ktag-line: rgba(176,154,224,.38); --vital-glow: rgba(176,154,224,.28); --ktag-sheen: rgba(233,224,255,.32); --ktag-delay: .4s; }
+.t-ktag-poison { --ktag-fg: #9bd1ae; --ktag-bg: rgba(78,138,104,.14); --ktag-line: rgba(132,196,156,.38); --vital-glow: rgba(132,196,156,.28); --ktag-sheen: rgba(220,255,232,.3); --ktag-delay: 1.1s; }
+.t-ktag-hazard { --ktag-fg: #e8a78c; --ktag-bg: rgba(168,84,64,.15); --ktag-line: rgba(216,136,108,.4); --vital-glow: rgba(216,136,108,.3); --ktag-sheen: rgba(255,232,220,.32); --ktag-delay: 1.7s; }
+.t-ktag-stun { --ktag-fg: #e5c678; --ktag-bg: rgba(165,130,58,.14); --ktag-line: rgba(220,182,96,.4); --vital-glow: rgba(220,182,96,.28); --ktag-sheen: rgba(255,244,208,.34); --ktag-delay: 2.3s; }
+.t-ktag-boon { --ktag-fg: #ebd196; --ktag-bg: rgba(201,164,92,.12); --ktag-line: rgba(229,196,122,.38); --vital-glow: rgba(229,196,122,.28); --ktag-sheen: rgba(255,246,218,.34); --ktag-delay: .1s; }
+.t-history-dmg { display: inline-block; font-size: 1.12em; line-height: 1.15; font-weight: 800; font-family: ui-monospace, Consolas, monospace;
+  font-variant-numeric: tabular-nums; color: #f4727c; text-shadow: 0 0 6px rgba(244,86,102,.42); animation: t-dmg-pulse 2.6s ease-in-out infinite; }
+@keyframes t-dmg-pulse { 0%, 100% { color: #f06e79; text-shadow: 0 0 4px rgba(240,72,92,.32); } 50% { color: #ff98a0; text-shadow: 0 0 10px rgba(248,92,108,.68); } }
 .t-history-field { display: flex; align-items: center; gap: 7px; padding: 6px 10px; border: 1px solid rgba(201,164,92,.4); border-left: 2px solid var(--g-gold-2); background: rgba(201,164,92,.08); color: var(--g-gold-2); font-size: 11.5px; line-height: 1.45; }
 .t-history-field-sub { margin: 2px 0; padding: 4px 8px; font-size: 11px; }
 .t-history-crit-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border: 1px solid var(--g-line-2); font-size: 11.5px; font-weight: 700; }

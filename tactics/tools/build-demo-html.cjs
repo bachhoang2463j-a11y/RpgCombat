@@ -49,7 +49,7 @@ const REQUIRED_SYMBOLS = ['playEnemyWindup', 'playAttackIdentityFx', 'playHitFee
   'createBgmDirector', 'createBattleMood', 'BGM_TRACKS', 'BGM_POOLS', 'COMEBACK_POOL',
   'sprintReachable', 'previewApproach', 'dismissField', 'dismissOwnField',
   'resolveBoostModifiers', 'applyBoostSkill', 'boostAffordable', 'cycleBoost', 'consumeBoost', 'awardBoostKill',
-  'formatBattleAction', 'formatBattleCosts', 'formatBattleEvent', 'formatBattlePreparation', 'buildBattleDigest', 'getBattleDigest', 'createNarrativeNames', 'reportEntries',
+  'formatBattleAction', 'formatBattleCosts', 'formatBattleEvent', 'formatBattlePreparation', 'buildBattleDigest', 'getBattleDigest', 'createNarrativeNames', 'reportEntries', 'resolveHistoryPrefix', 'formatHistoryRowHtml',
   'createBattleDialogue', 'createDialogueSettings', 'collectBattleNarration', 'createDialogueBubbles', 'appendBattleDialogue',
   'normalizeBattleSettings', 'applyOpeningMutations', 'audioMixerHtml'];
 

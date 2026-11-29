@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { buildDialogueMessages, createBattleDialogue, fetchDialogueModels, parseDialogueReply, postBattleDialogue, readDialogueContext, testDialogueConnection } from '../../../tactics/src/dialogue.mjs';
+import { createDialogueBubbles } from '../../../tactics/src/dialogue-bubbles.mjs';
 
 function result(cases, id, fn) {
   try { fn(); cases.push({ id, pass: true }); }
@@ -227,6 +228,116 @@ export async function runBattleDialogueCases({ dialogue = { buildDialogueMessage
   result(cases, 'BDLG-17 无编号单位时不注入编号说明', () => {
     const messages = build(settings(), frame(17), { kind: 'auto', facts: ['甲完成行动'] });
     assert.doesNotMatch(messages.map(m => m.content).join('\n'), /【编号说明】/);
+  });
+  result(cases, 'BDLG-18 我方多角色气泡撤回堆高并严格间隔 1.5 秒出现', () => {
+    let clock = 0, nextTid = 1, rafId = 1;
+    const timers = new Map(), rafs = new Map();
+    const setTimer = (fn, ms) => { const id = nextTid++; timers.set(id, { fn, at: clock + Math.max(0, ms) }); return id; };
+    const clearTimer = id => { timers.delete(id); };
+    const advanceTo = target => {
+      while (true) {
+        let pick = null;
+        for (const [id, entry] of timers) if (entry.at <= target && (!pick || entry.at < pick.entry.at)) pick = { id, entry };
+        if (!pick) break;
+        clock = pick.entry.at;
+        timers.delete(pick.id);
+        pick.entry.fn();
+      }
+      clock = target;
+    };
+    const mkClassList = el => ({
+      _set: new Set(),
+      add(...xs) { xs.forEach(x => this._set.add(x)); },
+      remove(...xs) { xs.forEach(x => this._set.delete(x)); },
+      contains(x) { return this._set.has(x); },
+    });
+    const mkEl = (tag = 'div') => {
+      const el = {
+        tagName: tag.toUpperCase(),
+        children: [],
+        style: {},
+        dataset: {},
+        className: '',
+        offsetWidth: 160,
+        offsetHeight: 50,
+        parent: null,
+        setAttribute() {},
+        append(...nodes) {
+          for (const n of nodes) {
+            if (!n || typeof n === 'string') continue;
+            n.parent = el;
+            el.children.push(n);
+          }
+        },
+        appendChild(n) { el.append(n); return n; },
+        addEventListener() {},
+        remove() {
+          if (!el.parent) return;
+          const idx = el.parent.children.indexOf(el);
+          if (idx >= 0) el.parent.children.splice(idx, 1);
+          el.parent = null;
+        },
+      };
+      el.classList = mkClassList(el);
+      return el;
+    };
+    const win = {
+      innerWidth: 1280, innerHeight: 720,
+      requestAnimationFrame: fn => { const id = rafId++; rafs.set(id, fn); return id; },
+      cancelAnimationFrame: id => { rafs.delete(id); },
+    };
+    const doc = { defaultView: win, createElement: tag => mkEl(tag) };
+    const root = mkEl('div');
+    root.ownerDocument = doc;
+    root.querySelector = () => null;
+    const anchors = {
+      h1: { getBoundingClientRect: () => ({ left: 100, right: 200, top: 600, bottom: 660, width: 100, height: 60 }) },
+      h2: { getBoundingClientRect: () => ({ left: 140, right: 240, top: 600, bottom: 660, width: 100, height: 60 }) },
+      h3: { getBoundingClientRect: () => ({ left: 360, right: 460, top: 600, bottom: 660, width: 100, height: 60 }) },
+      e1: { getBoundingClientRect: () => ({ left: 500, right: 560, top: 240, bottom: 300, width: 60, height: 60 }) },
+    };
+    const mgr = createDialogueBubbles(root, id => anchors[id], {
+      unitOf: id => ({ id, side: id.startsWith('e') ? 'enemy' : 'hero', emoji: '👤' }),
+      now: () => clock, setTimer, clearTimer,
+    });
+    const layer = root.children[0];
+    const shownIds = () => layer.children.map(el => el.dataset.speakerId);
+
+    mgr.show(speaker('h1', '玛德琳', 'hero'), '第一句');
+    mgr.show(speaker('h2', '索恩', 'hero'), '第二句');
+    mgr.show(speaker('h3', '埃利奥特', 'hero'), '第三句');
+    assert.deepEqual(shownIds(), ['h1'], 't=0 仅展示首位我方气泡');
+
+    advanceTo(1499);
+    assert.deepEqual(shownIds(), ['h1'], '未满 1.5s 前第二个气泡不得提前出现');
+
+    advanceTo(1500);
+    assert.deepEqual(shownIds(), ['h1', 'h2'], '满 1.5s 后第二个气泡出现且不提前移除首个');
+    for (const fn of [...rafs.values()]) { rafs.clear(); fn(); }
+    const ys = layer.children.map(el => el.style.transform);
+    assert.equal(ys[0].split(',')[1], ys[1].split(',')[1], '撤回高度上移后，重叠气泡保持各自原始锚点高度');
+
+    advanceTo(3000);
+    assert.deepEqual(shownIds(), ['h1', 'h2', 'h3'], '第 3 个气泡在第 2 个出现 1.5s 后出现');
+
+    clock = 3500;
+    mgr.show(speaker('h1', '玛德琳', 'hero'), '玩家发话', 'player');
+    clock = 3800;
+    mgr.show(speaker('h2', '索恩', 'hero'), '接话');
+    assert.deepEqual(shownIds().filter(id => id === 'h2').length, 1);
+    advanceTo(4999);
+    assert.equal(layer.children.find(el => el.dataset.speakerId === 'h2')?.children?.[0]?.children?.[1]?.children?.[1]?.textContent, '第二句', '玩家发话后至少 1.5s 内不替换新接话');
+    advanceTo(5000);
+    assert.equal(layer.children.find(el => el.dataset.speakerId === 'h2')?.children?.[0]?.children?.[1]?.children?.[1]?.textContent, '接话', '距离玩家发言满 1.5s 后接话气泡出现');
+
+    mgr.show(speaker('e1', '深潜者', 'enemy'), '敌方插话');
+    assert.ok(shownIds().includes('e1'), '敌方气泡不受我方排队等待');
+
+    mgr.show(speaker('h3', '埃利奥特', 'hero'), '待清理');
+    mgr.clear();
+    assert.deepEqual(shownIds(), []);
+    advanceTo(20000);
+    assert.deepEqual(shownIds(), [], 'clear 后不得残留定时气泡');
   });
   return cases;
 }

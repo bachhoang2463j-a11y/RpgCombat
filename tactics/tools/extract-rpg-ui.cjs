@@ -269,6 +269,8 @@ function build() {
     "else if (cleanTag.includes('伤害') || cleanTag.includes('攻') || cleanTag.includes('单体') || cleanTag.includes('穿透'))", 1, '胶囊配色识别规范伤害标签');
   js = patch(js, "'单体': '对单一目标造成 {N} 点伤害，受目标护甲减免。',",
     "'伤害': '按空间范围命中目标，造成 {N} 点伤害，受护甲减免。', '单体': '对单一目标造成 {N} 点伤害，受目标护甲减免。',", 1, '伤害标签悬浮说明');
+  js = patch(js, '      <div class="flex items-center justify-between gap-1 w-full shrink-0 pt-0.5 border-t border-slate-800/80">\n        <div class="flex items-center gap-1 flex-wrap">\n          ${costBadgesHtml}\n        </div>\n        <div class="flex items-center gap-1 shrink-0">',
+    '      <div class="flex items-center gap-1 flex-wrap w-full pt-0.5 border-t border-slate-800/80">\n        <div class="contents">\n          ${costBadgesHtml}\n        </div>\n        <div class="flex items-center gap-1 shrink-0 ml-auto">', 1, '技能卡消耗限次行展平');
 
   // HTML：行动条导轨 + 菜单 + 悬浮提示容器
   const railA = L.findIndex(l => l.includes('<!-- 左侧：行动顺序队列与能量导轨 -->'));

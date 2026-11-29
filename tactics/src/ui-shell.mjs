@@ -12,13 +12,9 @@ import { DAMAGE_CATEGORIES, normalizeEffectTag } from './effect-definitions.mjs'
 import { skillActionKind, actionPayment } from './actions.mjs';
 import { CLASS_STYLE } from './unit-style.mjs';
 import { createHeroFlameFx } from './hero-flame-fx.mjs';
-import { groupBattleHistory, filterBattleHistory, compactHistoryRounds } from './battle-history.mjs';
+import { groupBattleHistory, filterBattleHistory, compactHistoryRounds, formatHistoryRowHtml } from './battle-history.mjs';
 
 const ESC = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-// 记录行语气徽标：低饱和暗金配色 + 前置符号▸ + emoji 标志（plain 不挂徽标，避免常规行视觉噪音）
-const HISTORY_TONE_TAG = { hit: '💥', heal: '💚', shield: '🛡️', counter: '✨', buff: '📈', debuff: '📉', cost: '⬇️' };
-const historyToneTag = tone => HISTORY_TONE_TAG[tone]
-  ? '<i class="t-history-tag t-history-tag-' + tone + '" aria-hidden="true"><b class="t-history-tag-ico">▸</b>' + HISTORY_TONE_TAG[tone] + '</i>' : '';
 // 禁用原因短标签（卡面一行可读；完整原因仍写入 title/aria 与点击后的战报）
 export function shortReason(reason) {
   const r = String(reason || '');
@@ -502,8 +498,8 @@ export function buildShell(root) {
         '<span class="t-res-action-group"><button class="t-res-lab t-aux' + (state.costFilter === 'aux' ? ' t-filter-on' : '') + '" data-cost-filter="aux" title="辅助行动：剩余 ' + r.aux + ' 点 · 跳跃、推动、辅助技能 · 点击只看消耗辅助行动的技能">辅</button>' + pips('aux', state.pipMax.aux, r.aux, prev.aux) + '</span>' +
         uniGroup + nonLethalBtnHtml() + charge + '</div>';
     if (state.moveCost != null) previewMoveCost(state.moveCost);
-    const pipsEl = els.strip.querySelector('.t-res-pips');
-    if (pipsEl) requestAnimationFrame(() => { pipsEl.classList.toggle('t-res-compact', pipsEl.scrollWidth > pipsEl.clientWidth + 1); });
+    const pipsEl = els.strip.querySelector?.('.t-res-pips');
+    if (pipsEl && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { pipsEl.classList.toggle('t-res-compact', pipsEl.scrollWidth > pipsEl.clientWidth + 1); });
   }
   function previewMoveCost(cost) {
     state.moveCost = cost;
@@ -879,7 +875,7 @@ export function buildShell(root) {
           if (row.critical) return critBanner(row);
           if (row.field) return '<div class="t-history-field t-history-field-sub"><span aria-hidden="true">🏟️</span><span>' + ESC(row.text) + '</span></div>';
           const tip = row.tooltip ? ' title="' + ESC(row.tooltip) + '"' : '';
-          return '<div class="t-history-row t-history-tone-' + row.tone + '"' + tip + '>' + historyToneTag(row.tone) + '<span>' + ESC(row.text) + '</span></div>';
+          return '<div class="t-history-row t-history-tone-' + row.tone + '"' + tip + '>' + formatHistoryRowHtml(row) + '</div>';
         }).join('');
         return '<article class="t-history-card' + (isEnemy ? ' t-history-card-enemy' : '') + '">' +
           (hasHead ? '<div class="t-history-head">' + actors + title + '</div>' : '') +

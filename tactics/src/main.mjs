@@ -557,7 +557,7 @@ export function createApp(rootEl, opts = {}) {
     if (!battle?.appendBattleDialogue(runId, lines)) return;
     refreshHistory();
     const names = createNarrativeNames(battle.narrativeUnits());
-    for (const [i, line] of lines.entries()) if (line.id) dialogueBubbles.show(line, names.speech(line.text, line.id), undefined, i * 160);
+    for (const line of lines) if (line.id) dialogueBubbles.show(line, names.speech(line.text, line.id));
   }
   async function sendPlayerDialogue(runId, text) {
     await dialogueSettings.load();

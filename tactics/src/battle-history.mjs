@@ -111,3 +111,101 @@ export function compactHistoryRounds(rounds) {
     return cards.length ? [{ ...round, cards }] : [];
   }).flat();
 }
+
+const ESC_HTML = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const HISTORY_TONE_ICON = { hit: '💥', heal: '💚', shield: '🛡️', counter: '✨', buff: '📈', debuff: '📉', cost: '⬇️' };
+const LEADING_ICON_RE = /^((?:[\u{1F300}-\u{1FAFF}\u{2300}-\u{27BF}\u{2B00}-\u{2BFF}](?:\uFE0F)?)(?:\u200D[\u{1F300}-\u{1FAFF}\u{2300}-\u{27BF}\u{2B00}-\u{2BFF}](?:\uFE0F)?)*)\s+/u;
+const HISTORY_ACTION_PREFIX_RULES = [
+  { test: (t) => t.startsWith('弹药：【'), icon: '🔹', tone: 'ammo' },
+  { test: (t) => t.startsWith('施展材料：'), icon: '🧪', tone: 'cost' },
+  { test: (t, k) => k === 'dodge' || /闪避了|闪避成功|闪避奖励|\s闪避$/.test(t), icon: '💨', tone: 'dodge' },
+  { test: (t, k) => k === 'effect-miss' || /妨害随攻击一同落空|未能施加到|免疫了|免疫眩晕|被场地结界拦截|推动 .+ 失败|目标不合法|取消准备|无法力可供抽取|已耗尽，重施不恢复|没有负面状态可驱散|未增加行动点/.test(t), icon: '🚫', tone: 'miss' },
+  { test: (t) => /(?:·\s*|^\s*|\s)中毒(?:[-\s(]|$)|被淬毒|毒素侵蚀/.test(t), icon: '🧪', tone: 'debuff' },
+  { test: (t) => /(?:·\s*|^\s*|\s)燃烧(?:[-\s]|$)|灼烧/.test(t), icon: '🔥', tone: 'debuff' },
+  { test: (t) => /被击晕|眩晕了|麻痹第\d+层|麻痹僵直/.test(t), icon: '💫', tone: 'debuff' },
+  { test: (t) => /再动\s*\+|万能行动点|加速库存/.test(t), icon: '⚡', tone: 'buff' },
+  { test: (t) => /进入冷却|冷却结束|声明蓄力|驻足咏唱|蓄力−|充能/.test(t), icon: '⏳', tone: 'plain' },
+  { test: (t, k) => k === 'leech' || /【吸血】/.test(t), icon: '🩸', tone: 'heal' },
+  { test: (t) => /恢复\s+\d+\s+MP|抽取\s+\d+\s+MP|回防聚气/.test(t), icon: '💧', tone: 'buff' },
+  { test: (t) => /恢复\s+\d+\s+TP|法力回响|闪现奖励/.test(t), icon: '⚡', tone: 'buff' },
+  { test: (t) => /隐匿[-+]|隐匿值/.test(t), icon: '🌫️', tone: 'buff' },
+  { test: (t) => /【暴露】|仇恨[+-]/.test(t), icon: '🎯', tone: 'debuff' },
+  { test: (t) => /防卫姿态|反击架势/.test(t), icon: '🛡️', tone: 'shield' },
+  { test: (t) => /借机攻击/.test(t), icon: '⚔️', tone: 'hit' },
+  { test: (t) => /召唤了/.test(t), icon: '✨', tone: 'buff' },
+  { test: (t) => /整备，祛除/.test(t), icon: '✨', tone: 'heal' },
+  { test: (t, k) => k === 'displacement' || /\s(?:背起|放下|推动)\s/.test(t), icon: '🔀', tone: 'plain' },
+  { test: (t) => /传令集火/.test(t), icon: '🎯', tone: 'plain' },
+  { test: (t) => /触发职业被动|获得【.+】特性|被施加【/.test(t), icon: '✨', tone: 'buff' },
+];
+
+export function resolveHistoryPrefix(row) {
+  const text = String(row?.text || '');
+  const tone = row?.tone || 'plain';
+  const kind = row?.fact?.kind;
+  const lead = text.match(LEADING_ICON_RE);
+  if (lead) return { icon: lead[1], tone, body: text.slice(lead[0].length) };
+  if (kind === 'hit' || kind === 'counter-hit' || kind === 'self-destruct-hit') return { icon: '💥', tone: 'hit', body: text };
+  if (kind === 'cost') return { icon: '⬇️', tone: 'cost', body: text };
+  for (const rule of HISTORY_ACTION_PREFIX_RULES) {
+    if (rule.test(text, kind)) return { icon: rule.icon, tone: rule.tone, body: text };
+  }
+  if (HISTORY_TONE_ICON[tone]) return { icon: HISTORY_TONE_ICON[tone], tone, body: text };
+  return { icon: '', tone, body: text };
+}
+
+function classifyTagTone(name) {
+  if (/^(?:停滞|致盲|降防|弱攻|缓速|降移|自盲|自降|自弱|自滞|自缓|暴露)$/.test(name)) return 'control';
+  if (/^(?:中毒|淬毒|毒素)$/.test(name)) return 'poison';
+  if (/^(?:燃烧|灼烧)/.test(name) || /^自爆/.test(name)) return 'hazard';
+  if (/^(?:眩晕|麻痹)/.test(name)) return 'stun';
+  return 'boon';
+}
+
+const HISTORY_TOKEN_RE = /(【[^】]+】)|((?:^|·\s*|\s)(?:中毒(?:\(可叠加\))?|燃烧|灼烧)(?=[\s，。！,.\-]|$)|被淬毒|被击晕|眩晕了|麻痹第\d+层|麻痹僵直)|((?:碰撞)?(?<![A-Za-z])-\d+\s*HP|碰撞-\d+|反弹\s+\d+\s*HP)/g;
+
+export function formatHistoryTextHtml(text) {
+  const src = String(text || '');
+  let out = '';
+  let last = 0;
+  HISTORY_TOKEN_RE.lastIndex = 0;
+  for (const m of src.matchAll(HISTORY_TOKEN_RE)) {
+    const idx = m.index;
+    if (idx > last) out += ESC_HTML(src.slice(last, idx));
+    const token = m[0];
+    if (m[1]) {
+      const inner = token.slice(1, -1);
+      const before = src.slice(0, idx);
+      const after = src.slice(idx + token.length);
+      const isAmmoOrRef = /(?:^|[\s：:])弹药：\s*$/.test(before)
+        || (/的\s*$/.test(before) && /^(?:进入冷却|冷却结束)/.test(after))
+        || /撤销\s*$/.test(before);
+      if (isAmmoOrRef) out += '<span class="t-history-ammo">' + ESC_HTML(token) + '</span>';
+      else out += '<span class="t-history-ktag t-ktag-' + classifyTagTone(inner) + '">' + ESC_HTML(token) + '</span>';
+    } else if (m[2]) {
+      const lead = token.match(/^(\s*·\s*|\s+)/);
+      const pad = lead ? lead[0] : '';
+      const word = token.slice(pad.length);
+      const tone = /中毒|淬毒/.test(word) ? 'poison' : /燃烧|灼烧/.test(word) ? 'hazard' : 'stun';
+      out += ESC_HTML(pad) + '<span class="t-history-ktag t-ktag-' + tone + '">' + ESC_HTML(word) + '</span>';
+    } else if (m[3]) {
+      const prefix = token.match(/^(碰撞|反弹\s+)/);
+      if (prefix) {
+        out += ESC_HTML(prefix[0]) + '<span class="t-history-dmg">' + ESC_HTML(token.slice(prefix[0].length)) + '</span>';
+      } else {
+        out += '<span class="t-history-dmg">' + ESC_HTML(token) + '</span>';
+      }
+    }
+    last = idx + token.length;
+  }
+  if (last < src.length) out += ESC_HTML(src.slice(last));
+  return out;
+}
+
+export function formatHistoryRowHtml(row) {
+  const { icon, tone, body } = resolveHistoryPrefix(row);
+  const tag = icon
+    ? '<i class="t-history-tag t-history-tag-' + ESC_HTML(tone) + '" aria-hidden="true"><b class="t-history-tag-ico">▸</b>' + icon + '</i>'
+    : '';
+  return tag + '<span>' + formatHistoryTextHtml(body) + '</span>';
+}

@@ -1,4 +1,4 @@
-import { groupBattleHistory, filterBattleHistory, compactHistoryRounds } from '../../../tactics/src/battle-history.mjs';
+import { groupBattleHistory, filterBattleHistory, compactHistoryRounds, resolveHistoryPrefix, formatHistoryTextHtml, formatHistoryRowHtml } from '../../../tactics/src/battle-history.mjs';
 import assert from 'node:assert/strict';
 import { createBattle } from '../../../tactics/src/battle.mjs';
 
@@ -437,6 +437,76 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
       '埃利奥特 等3人 · 增攻 +10（3回）',
       '命中 敌兵 -120 HP · HP 200/200→80/200',
     ]);
+  });
+
+  check('BR-25 记录前置符号补全去重、关键标签微动效与伤害红字排误伤', () => {
+    assert.equal(resolveHistoryPrefix({ text: '弹药：【.45子弹】第1发 · 消耗1发，剩29发', tone: 'plain' }).icon, '🔹');
+    assert.equal(resolveHistoryPrefix({ text: '索恩 · 砷弹射击 → 深潜者B 闪避', tone: 'plain', fact: { kind: 'dodge' } }).icon, '💨');
+    assert.equal(resolveHistoryPrefix({ text: '【停滞】妨害随攻击一同落空，未能施加到 深潜者B', tone: 'plain', fact: { kind: 'effect-miss' } }).icon, '🚫');
+    assert.equal(resolveHistoryPrefix({ text: '索恩 再动 +1 万能行动点', tone: 'plain' }).icon, '⚡');
+    assert.equal(resolveHistoryPrefix({ text: '玛德琳 隐匿-30 · 2回', tone: 'plain' }).icon, '🌫️');
+    assert.equal(resolveHistoryPrefix({ text: '深潜者B · 中毒 -12 HP', tone: 'plain' }).icon, '🧪');
+    assert.equal(resolveHistoryPrefix({ text: '深潜者B · 燃烧 -15 HP', tone: 'plain' }).icon, '🔥');
+    assert.equal(resolveHistoryPrefix({ text: '食尸鬼B 被击晕，将跳过下一次行动！', tone: 'plain' }).icon, '💫');
+    assert.equal(resolveHistoryPrefix({ text: '索恩 的【生体流转】进入冷却 2回', tone: 'plain' }).icon, '⏳');
+
+    const charge = resolveHistoryPrefix({ text: '⏳ 犹格索托斯之子 充能 1/2', tone: 'plain' });
+    assert.equal(charge.icon, '⏳');
+    assert.equal(charge.body, '犹格索托斯之子 充能 1/2');
+    const regen = resolveHistoryPrefix({ text: '🌿 守卫 【再生】回复 40 HP', tone: 'heal' });
+    assert.equal(regen.icon, '🌿');
+    assert.equal(regen.body, '守卫 【再生】回复 40 HP');
+
+    const hitHtml = formatHistoryRowHtml({ text: '命中 深潜者B -49 HP · HP 140/140→91/140 · 抗性减伤50', tone: 'hit', fact: { kind: 'hit' } });
+    assert.match(hitHtml, /<i class="t-history-tag t-history-tag-hit"[^>]*><b class="t-history-tag-ico">▸<\/b>💥<\/i>/);
+    assert.match(hitHtml, /<span class="t-history-dmg">-49 HP<\/span>/);
+    assert.equal((hitHtml.match(/t-history-dmg/g) || []).length, 1);
+
+    const missTagHtml = formatHistoryTextHtml('【停滞】妨害随攻击一同落空');
+    assert.match(missTagHtml, /<span class="t-history-ktag t-ktag-control">【停滞】<\/span>/);
+    const dotHtml = formatHistoryTextHtml('深潜者B · 中毒 -12 HP');
+    assert.match(dotHtml, /<span class="t-history-ktag t-ktag-poison">中毒<\/span>/);
+    assert.match(dotHtml, /<span class="t-history-dmg">-12 HP<\/span>/);
+    const boonHtml = formatHistoryTextHtml('玛德琳 隐匿值突破 90，触发【再动】！');
+    assert.match(boonHtml, /<span class="t-history-ktag t-ktag-boon">【再动】<\/span>/);
+
+    const ammoHtml = formatHistoryTextHtml('弹药：【.45子弹】第1发 · 消耗1发，剩29发');
+    assert.match(ammoHtml, /<span class="t-history-ammo">【\.45子弹】<\/span>/);
+    assert.doesNotMatch(ammoHtml, /t-history-ktag/);
+
+    const thornHtml = formatHistoryTextHtml('守卫 的【荆棘】反弹 18 HP → 索恩');
+    assert.match(thornHtml, /<span class="t-history-dmg">18 HP<\/span>/);
+    const costHtml = formatHistoryTextHtml('消耗：HP-30 · 限次-1（剩1）');
+    assert.doesNotMatch(costHtml, /t-history-dmg/);
+    const healHtml = formatHistoryTextHtml('玛德琳 【吸血】回复 20 HP');
+    assert.doesNotMatch(healHtml, /t-history-dmg/);
+    assert.doesNotMatch(formatHistoryTextHtml('<script>alert(1)</script>'), /<script>/);
+
+    // 串联真实 groupBattleHistory + compactHistoryRounds 验证 tone 优先级不劫持细粒度图标
+    const pipeLines = [
+      '玛德琳 施展【测试技】 · 普通 → 索恩',
+      '玛德琳 恢复 15 MP',
+      '玛德琳 恢复 10 TP',
+      '玛德琳 【吸血】回复 20 HP',
+      '索恩 本场的【复活】机会已耗尽，重施不恢复次数',
+      '索恩 没有负面状态可驱散',
+      '玛德琳 隐匿-30 · 2回',
+      '玛德琳 治疗 索恩 +30 HP',
+      '深潜者B 燃烧-15 HP',
+    ];
+    const pipeEntries = [
+      { at: 10, actionId: 'p1', attackId: 'c1', fact: { kind: 'cast', skillName: '测试技' } },
+      { at: 10, actionId: 'p1', attackId: 'c1', fact: {} },
+      { at: 10, actionId: 'p1', attackId: 'c1', fact: {} },
+      { at: 10, actionId: 'p1', attackId: 'c1', fact: { kind: 'leech' } },
+      { at: 10, actionId: 'p1', attackId: 'c1', fact: {} },
+      { at: 10, actionId: 'p1', attackId: 'c1', fact: {} },
+      { at: 10, actionId: 'p1', attackId: 'c1', fact: { kind: 'buff', tag: '隐匿', value: -30, turns: 2 } },
+      { at: 10, actionId: 'p1', attackId: 'c1', fact: { kind: 'heal' } },
+      { at: 10, actionId: 'p1', attackId: 'c1', fact: {} },
+    ];
+    const pipeRows = compactHistoryRounds(groupBattleHistory(pipeLines, pipeEntries))[0].cards[0].rows;
+    assert.deepEqual(pipeRows.map(r => resolveHistoryPrefix(r).icon), ['💧', '⚡', '🩸', '🚫', '🚫', '🌫️', '💚', '🔥']);
   });
 
   return { cases };

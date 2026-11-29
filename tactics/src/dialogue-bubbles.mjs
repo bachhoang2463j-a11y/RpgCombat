@@ -1,12 +1,20 @@
 // 气泡挂在当前实例的卡片或棋盘头像上，跟随镜头和卡片位置；目标在屏幕外时停靠顶部安全区并带单位图标。
-export function createDialogueBubbles(root, anchorOf, { unitOf } = {}) {
+export function createDialogueBubbles(root, anchorOf, {
+  unitOf,
+  allyIntervalMs = 1500,
+  now = () => Date.now(),
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+  clearTimer = id => clearTimeout(id),
+} = {}) {
   const doc = root.ownerDocument, win = doc.defaultView;
   const layer = doc.createElement('div');
   layer.className = 't-dialogue-layer';
   layer.setAttribute('aria-live', 'polite');
   root.append(layer);
   const lines = new Map();
-  let pending = null, frame = 0;
+  const allyQueue = [];
+  const delayTimers = new Set();
+  let pending = null, frame = 0, allyTimer = 0, lastAllyShownAt = -Infinity;
 
   function resolveUnit(speaker) {
     const u = unitOf?.(speaker.id);
@@ -49,7 +57,6 @@ export function createDialogueBubbles(root, anchorOf, { unitOf } = {}) {
     frame = 0;
     const vw = win.innerWidth || 1280, vh = win.innerHeight || 720;
     const offscreen = [];
-    const placed = [];
     for (const bubble of [...lines.values(), pending].filter(Boolean)) {
       const rect = anchorOf(bubble.id)?.getBoundingClientRect();
       const inView = !!(rect?.width && rect?.height && rect.right > 4 && rect.left < vw - 4 && rect.bottom > 4 && rect.top < vh - 4);
@@ -63,20 +70,7 @@ export function createDialogueBubbles(root, anchorOf, { unitOf } = {}) {
       const width = bubble.el.offsetWidth, height = bubble.el.offsetHeight;
       const x = Math.max(8, Math.min(vw - width - 8, (rect.left + rect.right - width) / 2));
       const y = Math.max(8, rect.top - height - 8);
-      placed.push({ bubble, x, y, width, height });
-    }
-    // 多人同时发言时按水平位置排好序，横向有重叠的气泡依次向上层叠，避免互相盖住
-    placed.sort((a, b) => a.x - b.x);
-    for (let i = 0; i < placed.length; i++) {
-      const cur = placed[i];
-      for (let j = 0; j < i; j++) {
-        const prev = placed[j];
-        const overlapX = cur.x < prev.x + prev.width + 6 && cur.x + cur.width > prev.x - 6;
-        const overlapY = cur.y < prev.y + prev.height && cur.y + cur.height > prev.y;
-        if (overlapX && overlapY) cur.y = prev.y - cur.height - 6;
-      }
-      cur.y = Math.max(8, cur.y);
-      cur.bubble.el.style.transform = 'translate3d(' + Math.round(cur.x) + 'px,' + Math.round(cur.y) + 'px,0)';
+      bubble.el.style.transform = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0)';
     }
     if (offscreen.length) {
       const zone = topSafeZone();
@@ -143,25 +137,70 @@ export function createDialogueBubbles(root, anchorOf, { unitOf } = {}) {
   }
   function remove(bubble) {
     if (!bubble) return;
-    clearTimeout(bubble.timer);
-    clearTimeout(bubble.fadeTimer);
+    clearTimer(bubble.timer);
+    clearTimer(bubble.fadeTimer);
     bubble.el.remove();
   }
-  function show(speaker, text, kind = speaker.side === 'enemy' ? 'enemy' : 'ally', delayMs = 0) {
-    if (delayMs > 0) { setTimeout(() => show(speaker, text, kind, 0), delayMs); return; }
+  function presentNow(speaker, text, kind) {
     const bubble = make(speaker, text, kind);
-    if (!bubble) return;
+    if (!bubble) return false;
     remove(lines.get(speaker.id));
     lines.set(speaker.id, bubble);
     const ttl = kind === 'player' ? 5000 : 6000;
-    bubble.fadeTimer = setTimeout(() => bubble.el.classList.add('t-dialogue-leaving'), Math.max(0, ttl - 240));
-    bubble.timer = setTimeout(() => { remove(bubble); lines.delete(speaker.id); }, ttl);
+    bubble.fadeTimer = setTimer(() => bubble.el.classList.add('t-dialogue-leaving'), Math.max(0, ttl - 240));
+    bubble.timer = setTimer(() => { remove(bubble); lines.delete(speaker.id); }, ttl);
+    return true;
+  }
+  function pumpAllyQueue() {
+    if (allyTimer) { clearTimer(allyTimer); allyTimer = 0; }
+    const current = now();
+    while (allyQueue.length) {
+      const next = allyQueue[0];
+      const readyAt = Math.max(lastAllyShownAt + allyIntervalMs, next.readyAt);
+      if (current < readyAt) {
+        allyTimer = setTimer(pumpAllyQueue, readyAt - current);
+        return;
+      }
+      allyQueue.shift();
+      if (presentNow(next.speaker, next.text, next.kind)) {
+        lastAllyShownAt = now();
+      }
+    }
+  }
+  function show(speaker, text, kind = resolveUnit(speaker).side === 'enemy' ? 'enemy' : 'ally', delayMs = 0) {
+    if (kind === 'enemy') {
+      if (delayMs > 0) {
+        const id = setTimer(() => { delayTimers.delete(id); presentNow(speaker, text, kind); }, delayMs);
+        delayTimers.add(id);
+        return;
+      }
+      presentNow(speaker, text, kind);
+      return;
+    }
+    if (kind === 'player' && delayMs <= 0) {
+      if (presentNow(speaker, text, kind)) {
+        lastAllyShownAt = now();
+        if (allyQueue.length) pumpAllyQueue();
+      }
+      return;
+    }
+    // 我方多角色发言通过排队严格保证前一个出现后至少间隔 allyIntervalMs 才展示下一个
+    const item = { speaker, text, kind, readyAt: now() + Math.max(0, delayMs) };
+    const idx = allyQueue.findIndex(q => q.readyAt > item.readyAt);
+    if (idx >= 0) allyQueue.splice(idx, 0, item);
+    else allyQueue.push(item);
+    pumpAllyQueue();
   }
   function thinking(speaker) {
     remove(pending);
     pending = speaker ? make(speaker, '思考中…', 'thinking') : null;
   }
   function clear() {
+    if (allyTimer) { clearTimer(allyTimer); allyTimer = 0; }
+    allyQueue.length = 0;
+    lastAllyShownAt = -Infinity;
+    for (const id of delayTimers) clearTimer(id);
+    delayTimers.clear();
     for (const bubble of lines.values()) remove(bubble);
     lines.clear(); thinking(null);
     if (frame) win.cancelAnimationFrame(frame);
