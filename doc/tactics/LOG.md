@@ -1229,3 +1229,13 @@
 - 文件：`tactics/src/{battle,battle-digest,battle-narrative,battle-narration,battle-history,dialogue,dialogue-settings,main,ui-shell}.mjs`、`tactics/tactics.css`、定向测试、构建与产物断言、`tactics/mvp-standalone.html`。
 - 验证：唯一源码全量 1739/1739；单文件 60 项模块输入及 149 项符号门禁、零外部 import、单一脚本闭合和全部 13 个产物专项核验通过。典型产物断言先因打包局部变量重命名失败，修正该断言后 63/63。产物 SHA256 `289a0d030cda094e589edd5599b6babed888216c4061236c4520433a0edfa504`。
 - Chrome 单文件：记录四筛选、最新轮默认展开、对白及完整原文逐行校对；实际礼拜堂战斗走到失败，结算精确区默认收起、可展开，重开无旧结局，LLM 请求数为零。预览 favicon 404 不影响流程；未调用外部 LLM，未做安卓模拟器或真机验证。
+
+## 2026-11-29 · 反击格挡音与 E33 暗金全界面美化（8aa211b）
+- 目的：去除反击获得嘲讽时的咆哮音并在普通反击前补中档格挡音；去除攻击命中后的顶部红色悬浮条，统一撤离区、非致命按钮、LLM 设置、技能编辑器、战局记录窗口与战斗对话气泡为 E33 暗金扁平美学，补齐屏幕外怪物顶端带图标气泡。
+- 实现：
+  - 音效与顶栏：`fx-library.mjs` 移除 `PASSIVE_FX.taunt` 咆哮音（保留飘字红环与主动 `[嘲讽]` 音）；`action-director.mjs` 在普通反击（`counter`）`wait(300)` 前预热并播 `parry_2`（强力反击维持蓄力爆发音），同时修复 `prepareAudio` 对无 `audioUrls` 桩的空保护；`main.mjs` 去除 `revealHit` 命中红条与 `onSelfDestruct` 命中红条。
+  - HUD 与设置面板：`map-art.mjs` 重绘 SVG 暗金折角撤离区与斜切铭牌；`ui-shell.mjs` 将撤离按钮改用暗金 `.t-bact-evac`、去除非致命内联样式并改为 `.t-nonlethal-toggle`（将辅助函数内联进 `renderStrip` 以兼容 `eval` 隔离单测）；`dialogue-settings.mjs` 按暗金分组卡片与滑块开关重构；`editor-panel.mjs` 与 `tactics.css` 在不改动 `vendor/rpg-ui/*` 前提下将编辑器同化为 E33 暗金直角扁平风。
+  - 记录与气泡：`battle-history.mjs` 识别场地/环境事件；`ui-shell.mjs` 借鉴原回合制结构用暗金风重铸记录窗（760px 宽、`ROUND XX` 分隔线胶囊、外置头像斜切气泡、分色子行、场地/战况横幅）；`dialogue-bubbles.mjs` 解耦定位与内层浮现/思考动画，采用扁平无衬线字栈与暗金风格，屏幕外单位不再隐藏而在顶部安全区横向并排停靠并内置怪物图标。
+- 文件：`tactics/src/{fx-library,action-director,main,map-art,ui-shell,dialogue-settings,editor-panel,battle-history,dialogue-bubbles}.mjs`、`tactics/tactics.css`、`integration-test/fixtures/tactics/{counter-av,audio-gait-passive}-node-cases.mjs`、`tactics/mvp-standalone.html`。
+- 验证：定向组 `battle-dialogue` (10/10)、`battle-report` (23/23)、`counter-av` (14/14)、`audio-gait-passive` (7/7)、`rescue-evacuation` (11/11) 与 `--self-check` 全绿；唯一全量除 `stealth-threshold`（已修复 `renderStrip` 作用域并复跑 14/14 通过）外全部通过；打包产物 `mvp-standalone.html`（3317443 字节，SHA256 `6391e10d03e0af4036cb094aa1393655c28037151dc451b2f0a81be6cd3b67b3`，79 模块 / 60 断言 / 149 符号 / 零外链）。
+- IAB 单文件实页：HTTP 200 无控制台报错；撤离区暗金折角/铭牌、非致命切换 `.t-nonlethal-on`、索恩三连发命中食尸鬼B无 `.t-log-hit` 红窗、记录窗（758.7px，`ROUND` 分隔线与子行）、对话设置暗金分组卡、技能编辑器暗金直角风均实机验证通过。
