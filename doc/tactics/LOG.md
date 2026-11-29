@@ -1361,3 +1361,9 @@
 - 变更：`tactics/src/ui-shell.mjs` 与 `tactics/tactics.css` 将卡头目标改为可换行的头像＋姓名；`tactics/src/battle-history.mjs` 使用正式效果表覆盖增益、减益和持续状态数值，补免伤与施法中断的无框前缀，持续伤害数字与关键记录继续使用放大红字。更新 `integration-test/fixtures/tactics/battle-report-node-cases.mjs` 并重打 `tactics/mvp-standalone.html`。
 - 验证：记录专项 26/26，产物单脚本、零外部 import、零裸围栏、记录模块入包与格式行为 5/5。唯一一次全量仍在上轮同样的 `FB-AV09/10` 中止。IAB 真实战斗移动后施展【寂静指令】，确认四名目标完整、明细仍为「等4人」、效果和值共用扫光与呼吸，390px 两行无遮挡；未做真酒馆与安卓复测。
 - 目的 vs 现状：卡头完整名单与标签动效均在本轮单文件上验证；明细缩写保持不变。
+
+## 2026-11-30 · 对话气泡标题显示真实单位名（95fa639）
+- 目的：气泡说话人直接显示地图与记录中的真实名（如「深潜者B」），不再显示 LLM 消歧用的编号叙述名「深潜者（1）」。编号名确认为程序生成（`battle-narrative.mjs` 的 `createNarrativeNames`，同名敌人多于一个时编号，仅用于提示词与解析），非 LLM 返回。
+- 变更：`tactics/src/dialogue-bubbles.mjs` 的 `resolveUnit` 补真实名取值（`unitOf(id).name` 优先），标题改为 `info.name || speaker.label`；编号名仅作单位不可查时的兜底。提示词侧编号机制不动。
+- 验证：新增两条气泡标题断言，`battle-dialogue` 18/18；重打 `tactics/mvp-standalone.html`（3,401,614 字节，SHA256 `f8d9e29091b697e7abc7dc0b23dc0b75515263084b1295118134456d0cfb716b`），`battle-dialogue-artifact` 36/36。全量仍止于既有 `FB-AV09/10`。IAB 实页玩家发言气泡标题「埃利奥特」、思索气泡「弗兰克」均为真实名；敌方编号气泡需 LLM，实页未复现，由单测覆盖。
+- 目的 vs 现状：真实名显示已在实页与单测双确认；LLM 提示词编号消歧不受影响。
