@@ -1,3 +1,4 @@
+import { groupBattleHistory, filterBattleHistory } from '../../../tactics/src/battle-history.mjs';
 import assert from 'node:assert/strict';
 import { createBattle } from '../../../tactics/src/battle.mjs';
 
@@ -381,6 +382,21 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
     const dropped = b.drop();
     assert.ok(dropped.ok);
     assert.match(text(b), /放下 c · 位置\(3,4\)/);
+  });
+
+  check('BR-23 虚拟轮次含同刻两次行动，关键筛选与原文互不影响', () => {
+    const lines = ['t=100.00 · 甲 行动', '甲 施展【火球】 → 乙', '乙 破盾', 't=100.00 · 乙 行动', '未揭示原文',
+      't=125.00 · 甲 行动', '[对话] 甲：「站稳。」'];
+    const entries = [{ at: 100, actionId: 'first' }, { at: 100, actionId: 'first', attackId: 'cast', fact: { kind: 'cast' } },
+      { at: 100, actionId: 'first', attackId: 'cast', fact: { kind: 'hit', vitals: { shieldBefore: 5, shieldAfter: 0 } } },
+      { at: 100, actionId: 'second' }, { at: 100, actionId: 'second', hidden: true }, { at: 125, actionId: 'third' }, { at: 125, actionId: 'third' }];
+    const original = lines.slice();
+    const rounds = groupBattleHistory(lines, entries);
+    assert.deepEqual(rounds.map(round => round.key), [1, 2]);
+    assert.deepEqual(rounds[0].cards.map(card => card.actionId), ['first', 'first', 'second']);
+    assert.deepEqual(filterBattleHistory(rounds, 'key').flatMap(r => r.cards.flatMap(c => c.rows.map(row => row.text))), ['乙 破盾']);
+    assert.equal(filterBattleHistory(rounds, 'dialogue')[0].cards[0].rows[0].speaker, '甲');
+    assert.deepEqual(lines, original);
   });
 
   return { cases };

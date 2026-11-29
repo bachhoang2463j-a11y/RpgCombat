@@ -137,10 +137,10 @@ export function createDialogueSettings({ host = globalThis, onChange = () => {} 
       p.maxTokens = Number(p.maxTokens) || 4096;
       p.contextLimit = Number(p.contextLimit) || 0;
       p.historyLimit = Number(p.historyLimit) || 0;
-      p.systemPrompt = p.systemPrompt.trim();
       p.characterPrompts = [...list.children].map(row => ({
         name: row.querySelector('[data-name]').value.trim(),
-        prompt: row.querySelector('[data-prompt]').value.trim(),
+        prompt: row.querySelector('[data-prompt]').value,
+        ...(row.dataset.unitId && row.querySelector('[data-name]').value.trim() === row.dataset.unitName ? { id: row.dataset.unitId } : {}),
       }));
     };
     const addSetting = (label, key, type = 'text', multiline = false) => { controls[key] = field(label, key, type, multiline); };
@@ -163,6 +163,7 @@ export function createDialogueSettings({ host = globalThis, onChange = () => {} 
     };
     const addCharacterRow = (item = { name: '', prompt: '' }) => {
       const row = make('div', null, list);
+      if (item.id) { row.dataset.unitId = item.id; row.dataset.unitName = item.name; }
       const name = doc.createElement('input'); name.dataset.name = ''; name.value = item.name;
       name.setAttribute('list', 'tactics-dialogue-name-suggestions');
       const prompt = doc.createElement('textarea'); prompt.dataset.prompt = ''; prompt.value = item.prompt;
@@ -176,8 +177,8 @@ export function createDialogueSettings({ host = globalThis, onChange = () => {} 
     root.appendChild(suggestions);
     addSetting('传入聊天上下文', 'sendContext', 'checkbox');
     addSetting('上下文楼层数（0 为战局楼层）', 'contextLimit', 'number');
-    addSetting('战况摘要化', 'digestBattle', 'checkbox');
-    addSetting('战局原文条数（0 为全部）', 'historyLimit', 'number');
+    addSetting('合并战况条目', 'digestBattle', 'checkbox');
+    addSetting('不合并时的战况条数（0 为全部）', 'historyLimit', 'number');
 
     function showPreset(index, saveCurrent = true) {
       if (saveCurrent) collect();

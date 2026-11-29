@@ -687,6 +687,42 @@ button:disabled { opacity: .42; cursor: default; }
 .tactics-dialogue-settings details div > div { display: grid; grid-template-columns: minmax(70px, 1fr) minmax(100px, 3fr) auto; gap: 4px; margin: 5px 0; }
 .tactics-dialogue-settings [role=alert] { color: #fca5a5; }
 .t-panel-history .t-history-row { white-space: pre-wrap; }
+.t-history-filters { position: sticky; top: -14px; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px; margin: -14px -15px 10px; padding: 9px 15px; background: #110e0a; border-bottom: 1px solid var(--g-line); }
+.t-history-filters button { border: 1px solid var(--g-line); background: rgba(201,164,92,.04); color: var(--g-mute); padding: 5px 8px; font: inherit; font-size: 11px; cursor: pointer; }
+.t-history-filters button[aria-pressed=true] { color: var(--g-gold-2); border-color: var(--g-line-2); background: rgba(201,164,92,.12); }
+.t-history-filters [data-history-view] { margin-inline-start: auto; }
+.t-history-round { margin: 8px 0 13px; border-bottom: 1px solid var(--g-line); padding-bottom: 6px; }
+.t-history-round > summary { display: flex; gap: 8px; align-items: center; padding: 6px 4px; cursor: pointer; color: var(--g-gold-2); font-size: 12px; }
+.t-history-round > summary::after { content: '▸'; margin-left: auto; }
+.t-history-round[open] > summary::after { content: '▾'; }
+.t-history-round > summary > span { color: var(--g-mute); font-size: 10px; }
+.t-history-card { margin: 5px 0; padding: 6px 9px; border: 1px solid var(--g-line); background: rgba(201,164,92,.035); }
+.t-history-face { flex: none; width: 25px; height: 25px; display: inline-grid; place-items: center; object-fit: cover; overflow: hidden; border: 1px solid var(--g-line); color: var(--g-gold-2); background: rgba(201,164,92,.08); }
+.t-history-face img { width: 100%; height: 100%; object-fit: cover; }
+.t-history-face.t-face-emoji { font-size: 15px; }
+.t-history-head { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; color: var(--g-gold-2); font-size: 11px; margin-bottom: 4px; }
+.t-history-badge { margin-inline-start: auto; padding: 2px 6px; border: 1px solid var(--g-line-2); color: var(--g-gold-2); }
+.t-panel-history .t-history-row { padding: 2px 0; border: 0; color: var(--g-mute); overflow-wrap: anywhere; }
+.t-panel-history .t-history-tone-hit { color: #e1ab94; }
+.t-panel-history .t-history-tone-heal { color: #a9cba0; }
+.t-panel-history .t-history-tone-shield { color: #b3c5d4; }
+.t-panel-history .t-history-tone-counter { color: var(--g-gold-2); }
+.t-panel-history .t-history-critical { border-left: 2px solid #9d5b4a; padding-left: 6px; background: rgba(132,60,48,.14); }
+.t-history-bubble { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-size: 12px; }
+.t-history-bubble > div { max-width: 82%; padding: 5px 9px; border: 1px solid var(--g-line); background: rgba(201,164,92,.10); }
+.t-history-bubble b { color: var(--g-gold-2); font-size: 10px; }
+.t-history-bubble p { margin: 2px 0 0; color: var(--g-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.t-history-enemy { flex-direction: row-reverse; }
+.t-history-enemy > div { border-color: #75443b; background: rgba(133,56,44,.23); }
+.t-history-enemy b { color: #e7b2a0; }
+.t-history-transcript { width: 100%; min-height: 44vh; resize: vertical; padding: 9px; border: 1px solid var(--g-line); background: #100d09; color: var(--g-text); font: 11px/1.55 monospace; user-select: text; }
+.t-result-squad h3, .t-result-digest h3 { margin: 0 0 7px; color: var(--g-gold-2); font-size: 11px; letter-spacing: .12em; }
+.t-result-digest, .t-result-squad { max-width: 390px; margin: 0 auto 13px; padding: 9px 11px; border: 1px solid var(--g-line); background: rgba(201,164,92,.035); text-align: left; }
+.t-result-digest p { margin: 0; color: var(--g-text); font-size: 12px; line-height: 1.6; white-space: pre-wrap; }
+.t-result-squad .t-result-rows { margin: 0; max-width: none; }
+.t-result-exact { max-width: 390px; margin: 0 auto 14px; border: 1px solid var(--g-line); text-align: left; }
+.t-result-exact summary { padding: 7px 10px; color: var(--g-gold); cursor: pointer; font-size: 11px; }
+.t-result-exact .t-result-rows { max-height: 220px; overflow: auto; margin: 0; padding: 0 8px 8px; }
 
 
 /* ---- 面板（E33 暗金扁平弹窗，与底栏 / 指令面板 / 反应框同族） ---- */

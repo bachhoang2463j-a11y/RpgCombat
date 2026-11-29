@@ -12,6 +12,7 @@ import { normalizeEffectTag } from './effect-definitions.mjs';
 import { skillActionKind, actionPayment } from './actions.mjs';
 import { CLASS_STYLE } from './unit-style.mjs';
 import { createHeroFlameFx } from './hero-flame-fx.mjs';
+import { groupBattleHistory, filterBattleHistory } from './battle-history.mjs';
 
 const ESC = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 // 禁用原因短标签（卡面一行可读；完整原因仍写入 title/aria 与点击后的战报）
@@ -78,7 +79,7 @@ export function buildShell(root) {
     strip: $('t-res-strip'), chargeMenu: $('charge-menu'), basicList: root.querySelector('#basic-menu > div:last-child'),
     editorModal: $('editor-modal'),
   };
-  const state = { units: [], selectedId: null, onUnitClick: null, onReset: null, history: [],
+  const state = { units: [], selectedId: null, onUnitClick: null, onReset: null, history: [], historyEntries: [], historyFilter: 'all', historyFolds: new Map(), historyRaw: false,
     settings: null, onUiSound: null, busy: false, currentId: null, cmd: null, menuKey: '',
     pipKey: '', pipMax: { main: 0, aux: 0 }, pipPrev: null, moveCap: 0, basicKey: '', chargeKey: '', chargeAside: false, moveCost: null };
   const uiSound = (kind) => { if (state.onUiSound) state.onUiSound(kind); };
@@ -783,7 +784,7 @@ export function buildShell(root) {
   }
 
   function clearBattle() {
-    state.history = []; state.currentId = null; state.cmd = null; state.menuKey = '';
+    state.history = []; state.historyEntries = []; state.historyFilter = 'all'; state.historyFolds.clear(); state.historyRaw = false; state.currentId = null; state.cmd = null; state.menuKey = '';
     els.heroes.dataset.key = ''; els.turnOrder.dataset.key = '';
     els.allies.replaceChildren(); els.allies.dataset.key = ''; els.allies.hidden = true;
     refs.clear(); rpgUi.resetQueue(); rpgUi.markRoundStart(); closeMenus();
@@ -800,13 +801,76 @@ export function buildShell(root) {
   }
   function closePanel() { els.overlay.style.display = 'none'; els.panelBody.replaceChildren(); }
   function historyHtml() {
-    return state.history.length ? state.history.map(h => '<div class="t-history-row">' + ESC(h) + '</div>').join('') : '<div class="t-submenu-empty">当前无记录。</div>';
+    const filters = [['all', '全部'], ['dialogue', '对话'], ['combat', '攻防'], ['key', '要闻']];
+    const bar = '<nav class="t-history-filters" aria-label="记录筛选">' + filters.map(([key, label]) =>
+      '<button type="button" data-history-filter="' + key + '" aria-pressed="' + (!state.historyRaw && state.historyFilter === key) + '">' + label + '</button>').join('')
+      + '<button type="button" data-history-view aria-pressed="' + state.historyRaw + '">' + (state.historyRaw ? '返回卡片' : '完整原文') + '</button>'
+      + (state.historyRaw ? '<button type="button" data-history-copy>复制</button>' : '') + '</nav>';
+    if (state.historyRaw) return bar + '<textarea class="t-history-transcript" aria-label="完整原文" readonly spellcheck="false"></textarea>';
+    const rounds = filterBattleHistory(groupBattleHistory(state.history, state.historyEntries), state.historyFilter);
+    if (!rounds.length) return bar + '<div class="t-submenu-empty">当前筛选下无记录。</div>';
+    const units = new Map(state.units.map(unit => [unit.id, unit]));
+    const face = unit => unit ? faceHtml(unit, 't-history-face') : '';
+    return bar + rounds.map(round => {
+      const open = state.historyFolds.get(round.key) ?? (round === rounds.at(-1));
+      const count = round.cards.reduce((n, card) => n + card.rows.length, 0);
+      const cards = round.cards.map(card => {
+        const head = card.head || card.rows[0];
+        const { fact, event } = head;
+        if (head.dialogue) {
+          const unit = units.get(fact.speakerId) || state.units.find(u => u.name === head.speaker);
+          const label = head.speaker || unit?.name || '对话';
+          return '<article class="t-history-bubble' + (unit?.side === 'enemy' ? ' t-history-enemy' : '') + '">' + face(unit) + '<div><b>'
+            + ESC(label) + '</b><p>' + ESC(head.speech) + '</p></div></article>';
+        }
+        const caster = units.get(fact.casterId || fact.targetId || event?.unitId);
+        const targets = (fact.targetIds || (fact.casterId && fact.targetId ? [fact.targetId] : [])).map(id => units.get(id)).filter(Boolean);
+        const actors = face(caster) + (caster ? '<b>' + ESC(caster.name) + '</b>' : '') + (targets.length ? '<span>→</span>' + targets.map(u => face(u) + '<span>' + ESC(u.name) + '</span>').join('') : '');
+        const title = fact.kind === 'cast' && fact.skillName ? '<span class="t-history-badge">' + ESC(fact.skillName) + '</span>' : '';
+        const rows = card.rows.map((row, i) => '<div class="t-history-row t-history-tone-' + row.tone + (row.critical ? ' t-history-critical' : '') + '">'
+          + (i > 0 || title && row !== head ? '<span aria-hidden="true">↳ </span>' : '') + ESC(row.text) + '</div>').join('');
+        return '<article class="t-history-card">' + (actors || title ? '<div class="t-history-head">' + actors + title + '</div>' : '') + rows + '</article>';
+      }).join('');
+      return '<details class="t-history-round" data-history-round="' + round.key + '"' + (open ? ' open' : '') + '><summary>第 ' + round.key
+        + ' 轮 <span>' + count + ' 条</span></summary>' + cards + '</details>';
+    }).join('');
   }
-  function setHistory(lines) {
-    state.history = lines.slice();
-    if (els.overlay.style.display === 'flex' && els.panelBox.classList.contains('t-panel-history')) els.panelBody.innerHTML = historyHtml();
+  function bindHistoryActions() {
+    const body = els.panelBody;
+    body.querySelectorAll('[data-history-filter]').forEach(button => button.onclick = () => {
+      state.historyFilter = button.dataset.historyFilter; state.historyRaw = false; renderHistoryPanel();
+    });
+    body.querySelectorAll('[data-history-round]').forEach(details => details.querySelector('summary').onclick = () => {
+      state.historyFolds.set(Number(details.dataset.historyRound), !details.open);
+    });
+    const view = body.querySelector('[data-history-view]');
+    if (view) view.onclick = () => { state.historyRaw = !state.historyRaw; renderHistoryPanel(); };
+    const transcript = body.querySelector('.t-history-transcript');
+    if (transcript) {
+      transcript.value = state.history.join('\n');
+      const copy = body.querySelector('[data-history-copy]');
+      copy.onclick = async () => {
+        try { await navigator.clipboard.writeText(transcript.value); copy.textContent = '已复制'; }
+        catch { transcript.focus(); transcript.select(); copy.textContent = '已选中'; }
+      };
+    }
   }
-  function showHistory() { openPanel('📜 记录', historyHtml(), 't-panel-history'); }
+  function renderHistoryPanel() {
+    const body = els.panelBody;
+    const top = body.scrollTop;
+    body.innerHTML = historyHtml(); bindHistoryActions(); body.scrollTop = top;
+  }
+  function setHistory(lines, entries = []) {
+    state.history = lines.slice(); state.historyEntries = entries;
+    if (els.overlay.style.display !== 'flex' || !els.panelBox.classList.contains('t-panel-history')) return;
+    const transcript = els.panelBody.querySelector('.t-history-transcript');
+    if (transcript) {
+      const { selectionStart, selectionEnd, scrollTop } = transcript;
+      transcript.value = state.history.join('\n');
+      transcript.setSelectionRange(selectionStart, selectionEnd); transcript.scrollTop = scrollTop;
+    } else renderHistoryPanel();
+  }
+  function showHistory() { openPanel('📜 记录', historyHtml(), 't-panel-history'); bindHistoryActions(); }
   function showEditor() {
     const rows = state.units.map(u => '<tr><td>' + ESC((u.emoji ? u.emoji + ' ' : '') + u.name) + '</td><td>' + ESC(u.side === 'hero' ? '我方' : '敌方') + '</td><td>' +
       (u.footprint ? u.footprint.width + '×' + u.footprint.height : '1×1') + '</td><td>' + (u.bars.hp == null ? '-' : Math.max(0, u.bars.hp) + '/' + u.bars.maxHp) + '</td></tr>').join('');
@@ -818,12 +882,16 @@ export function buildShell(root) {
   function showWorldbook() { openPanel('📚 世界书', '<div class="t-submenu-empty">世界书管理属后续阶段接线。</div>'); }
   function toggleFullScreen() { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); else document.exitFullscreen().catch(() => {}); }
 
-  function openResult(type, summary, onRestart) {
-    const title = type === 'evacuated' || type === 'retreat' ? '撤离成功' : type === 'annihilated' ? '敌方全灭' : type === 'subdued' ? '敌方全制服' : type === 'defeated' || type === 'defeat' ? '战斗失败' : '混合胜利';
-    const sub = type === 'evacuated' || type === 'retreat' ? '我方已成功撤离' : type === 'annihilated' ? '敌方已全灭' : type === 'subdued' ? '敌方已全部制服' : type === 'defeated' || type === 'defeat' ? '我方已全部倒地' : '敌方已被击败';
-    const rows = (summary || []).map(s => '<div class="t-result-row' + (s.down ? ' t-result-down' : '') + '"><span>' + ESC(s.label) + '</span><b>' + ESC(s.value) + '</b></div>').join('');
+  function openResult(type, options, onRestart) {
+    const result = options;
+    const title = type === 'evacuated' || type === 'retreat' ? '撤离成功' : type === 'annihilated' ? '敌方全灭' : type === 'subdued' ? '敌方全制服' : type === 'defeat' ? '战斗失败' : '混合胜利';
+    const sub = type === 'evacuated' || type === 'retreat' ? '我方已成功撤离' : type === 'annihilated' ? '敌方已全灭' : type === 'subdued' ? '敌方已全部制服' : type === 'defeat' ? '我方已全部倒地' : '敌方已被击败';
+    const rowsHtml = rows => (rows || []).map(row => '<div class="t-result-row' + (row.down ? ' t-result-down' : '') + '"><span>' + ESC(row.label) + '</span><b>' + ESC(row.value) + '</b></div>').join('');
+    const digest = result.digest ? '<section class="t-result-digest"><h3>战局摘要</h3><p>' + ESC(result.digest) + '</p></section>' : '';
+    const squad = (result.squad || []).length ? '<section class="t-result-squad"><h3>队伍结果</h3><div class="t-result-rows">' + rowsHtml(result.squad) + '</div></section>' : '';
+    const exact = (result.exact || []).length ? '<details class="t-result-exact"><summary>战后状态（精确数值）</summary><div class="t-result-rows">' + rowsHtml(result.exact) + '</div></details>' : '';
     openPanel(title, '<div class="t-result t-result-' + type + '"><div class="t-result-title">' + title + '</div><div class="t-result-sub">' + sub + '</div>' +
-      '<div class="t-result-rows">' + rows + '</div><button class="t-result-restart" id="t-result-restart">🔄 重新开始</button>' +
+      (squad + digest + exact) + '<button class="t-result-restart" id="t-result-restart">🔄 重新开始</button>' +
       '<div class="t-submenu-empty">本 Demo 不同步 MMS；也可用右上「重置」。</div></div>', 't-panel-result');
     const btn = root.querySelector('#t-result-restart');
     if (btn) btn.onclick = () => { closePanel(); if (onRestart) onRestart(); };

@@ -26,7 +26,7 @@ const REQUIRED_INPUTS = [
   'src/reaction-prompt.mjs', 'src/ui-shell.mjs', 'src/hero-flame-fx.mjs',
   'src/screen-atmos.mjs', 'src/screen-showpiece.mjs', 'src/guard-barrier-fx.mjs', 'src/status-ui.mjs', 'src/lore.mjs',
   'src/scenario-data.mjs', 'src/regions.mjs', 'src/perception.mjs', 'src/barriers.mjs', 'src/unit-view.mjs',
-  'src/bgm-library.mjs', 'src/bgm-director.mjs', 'src/battle-report.mjs', 'src/battle-digest.mjs',
+  'src/bgm-library.mjs', 'src/bgm-director.mjs', 'src/battle-report.mjs', 'src/battle-digest.mjs', 'src/battle-narrative.mjs', 'src/battle-history.mjs',
   'src/dialogue.mjs', 'src/dialogue-settings.mjs', 'src/battle-narration.mjs', 'src/dialogue-bubbles.mjs',
   '典型对局-战棋版.yaml',
 ];
@@ -49,7 +49,7 @@ const REQUIRED_SYMBOLS = ['playEnemyWindup', 'playAttackIdentityFx', 'playHitFee
   'createBgmDirector', 'createBattleMood', 'BGM_TRACKS', 'BGM_POOLS', 'COMEBACK_POOL',
   'sprintReachable', 'previewApproach', 'dismissField', 'dismissOwnField',
   'resolveBoostModifiers', 'applyBoostSkill', 'boostAffordable', 'cycleBoost', 'consumeBoost', 'awardBoostKill',
-  'formatBattleAction', 'formatBattleCosts', 'formatBattleEvent', 'formatBattlePreparation', 'buildBattleDigest', 'getBattleDigest',
+  'formatBattleAction', 'formatBattleCosts', 'formatBattleEvent', 'formatBattlePreparation', 'buildBattleDigest', 'getBattleDigest', 'createNarrativeNames', 'reportEntries',
   'createBattleDialogue', 'createDialogueSettings', 'collectBattleNarration', 'createDialogueBubbles', 'appendBattleDialogue',
   'normalizeBattleSettings', 'applyOpeningMutations', 'audioMixerHtml'];
 

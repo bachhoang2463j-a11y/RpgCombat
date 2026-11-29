@@ -10,10 +10,10 @@ async function asyncResult(cases, id, fn) {
   catch (error) { cases.push({ id, pass: false, detail: error.stack || String(error) }); }
 }
 const speaker = (id, name, side = 'hero') => ({ id, name, side, label: name });
-const frame = (runId, speakers = [speaker('hero-1', '甲')]) => ({ runId, speakers,
+const frame = (runId, speakers = [speaker('hero-1', '甲')]) => ({ runId, speakers, playerId: speakers[0]?.id,
   units: speakers.map(s => ({ id: s.id, name: s.name, label: s.label, side: s.side, hp: 8, maxHp: 10, status: 'active', position: { col: 2, row: 3 }, buffs: [] })),
-  digest: '压缩战况摘要', log: ['原始战况第一条', '原始战况第二条'] });
-const request = { kind: 'auto', facts: ['事件事实'], tasks: ['角色回应'] };
+  digest: '压缩战况摘要', log: ['不可发送的原始战况行', '不应传给消息构造器的原文'] });
+const request = { kind: 'auto', facts: ['已发生的行动'], tasks: ['旧格式写作任务不应读取'] };
 const settings = extra => ({ apiUrl: 'https://unit.invalid/v1', apiKey: 'secret', model: 'dialogue-test', digestBattle: true,
   characterPrompts: [], sendContext: false, ...extra });
 
@@ -21,16 +21,22 @@ export async function runBattleDialogueCases({ dialogue = { buildDialogueMessage
   const cases = [];
   const { buildDialogueMessages: build, createBattleDialogue: create, parseDialogueReply: parse,
     postBattleDialogue: post, readDialogueContext: read } = dialogue;
-  result(cases, 'BDLG-01 摘要/原文、人设及末尾注入', () => {
-    const f = frame(1), config = settings({ systemPrompt: '全局扮演要求', endInjectionEnabled: true, endInjection: '末尾注入内容',
-      characterPrompts: [{ id: 'hero-1', name: '甲', prompt: '只按甲的性格说话。' }] });
-    const messages = build(config, f, request, [{ role: 'assistant', content: '上下文原文' }]);
-    assert.match(messages[0].content, /当前战场/); assert.match(messages[0].content, /可发言角色/);
-    assert.match(messages[0].content, /全局扮演要求/); assert.match(messages[0].content, /只按甲的性格说话。/);
-    assert.equal(messages[1].content, '上下文原文'); assert.match(messages[2].content, /压缩战况摘要/);
-    assert.equal(messages.at(-1).content, '末尾注入内容');
-    const raw = build(settings({ digestBattle: false, historyLimit: 1 }), f, request);
-    assert.match(raw.at(-1).content, /原始战况第二条/); assert.doesNotMatch(raw.at(-1).content, /压缩战况摘要/);
+  result(cases, 'BDLG-01 仅发送定性快照与事实，用户设置原样传入且不注入写作要求', () => {
+    const f = frame(1), config = settings({ systemPrompt: '用户自定义完整要求  保持原样', endInjectionEnabled: true, endInjection: '用户末尾设置原样',
+      characterPrompts: [{ id: 'hero-1', name: '甲', prompt: '用户角色设定原样。' }] });
+    const facts = ['甲完成行动'];
+    const messages = build(config, f, { kind: 'auto', facts }, [{ role: 'assistant', content: '既有上下文' }]);
+    const content = messages.map(message => message.content).join('\n');
+    assert.match(messages[0].content, /用户自定义完整要求  保持原样/);
+    assert.doesNotMatch(content, /不可发送的原始战况行|不应传给消息构造器的原文/);
+    assert.doesNotMatch(content, /SYSTEM_START|SYSTEM_END|台词任务|写作要求|HP 8\/10|\(2,3\)/);
+    assert.match(content, /当前战场/);
+    assert.match(content, /甲 · 我方 · 擦伤 · 同处/);
+    assert.match(content, /本次可发言角色/);
+    assert.match(content, /甲完成行动/);
+    assert.match(content, /既有上下文/);
+    assert.match(content, /用户角色设定原样。/);
+    assert.equal(messages.at(-1).content, '用户末尾设置原样');
   });
   await asyncResult(cases, 'BDLG-02 原生聊天、当前楼和 Combat_block 清理', async () => {
     const host = { getCurrentMessageId: () => 2, SillyTavern: { getContext: () => ({ chat: [
@@ -76,6 +82,10 @@ export async function runBattleDialogueCases({ dialogue = { buildDialogueMessage
     const got = await engine.send(frame(7), request); assert.equal(got.raw, '甲：「回应。」');
     assert.equal(observed.filter(x => x[0] === 'present').length, 1); assert.equal(observed.filter(x => x[0] === 'failure').length, 0);
     assert.equal(observed[0][0], 'https://unit.invalid/v1/chat/completions'); assert.notEqual(globalThis.fetch, host.fetch);
+    const sent = JSON.parse(observed[0][1].body).messages.map(message => message.content).join('\n');
+    assert.doesNotMatch(sent, /不可发送的原始战况行|不应传给消息构造器的原文/);
+    assert.match(sent, /甲 · 我方 · 擦伤/);
+    assert.doesNotMatch(sent, /HP 8\/10|\[object Object\]/);
   });
   await asyncResult(cases, 'BDLG-07 错误回报并释放当前请求', async () => {
     const calls = [], host = { fetch: async () => { throw new Error('network unavailable'); } };

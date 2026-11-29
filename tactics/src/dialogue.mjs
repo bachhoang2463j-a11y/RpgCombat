@@ -1,6 +1,6 @@
 // 只编排台词；请求及其返回不参与战斗规则。
-const SYSTEM_START = '你在扮演这场战棋中的角色。根据已经发生的战况、当前战场和人物设定，让角色以自己的口吻说话。战报和战场快照描述既成事实；台词只表达角色在此刻所知、所感或打算做什么。';
-const SYSTEM_END = '使用发言名单中的完整名称。每位发言者单独一行，每行一到两句台词；让台词从本次事件自然接下去。格式如下：\n示例角色甲：「我还站得住，你先顾好自己。」\n示例角色乙：「听见了。只要你还能说话，我就还守在这里。」';
+import { createNarrativeNames, narrativeHealth, relativePosition } from './battle-narrative.mjs';
+import { narrativeStatusName } from './battle-digest.mjs';
 const COMBAT_OPEN = /<Combat_block>/i;
 const COMBAT_BLOCK = /<Combat_block>[\s\S]*?(?:<\/Combat_block>|$)/gi;
 
@@ -42,30 +42,26 @@ export async function readDialogueContext(host, limit) {
 }
 
 export function labelDialogueUnits(units) {
-  const names = new Map();
-  for (const { name } of units) names.set(name, (names.get(name) || 0) + 1);
-  return units.map(u => ({ ...u, label: names.get(u.name) > 1 ? u.name + '（' + u.id + '）' : u.name }));
+  return createNarrativeNames(units).roster;
 }
 
 export function buildDialogueMessages(config, frame, request, context = []) {
   const { units, speakers } = frame;
+  const origin = units.find(u => u.id === frame.playerId)?.position;
   const field = units.map(u => {
-    const position = u.position ? ' · (' + u.position.col + ',' + u.position.row + ')' : '';
-    const status = u.status === 'active' ? '在场' : u.status === 'down' ? '倒地' : '阵亡';
-    const buffs = (u.buffs || []).map(b => b.variant || b.type);
-    return u.label + ' · ' + (u.side === 'hero' ? '我方' : '敌方') + position + ' · HP ' + u.hp + '/' + u.maxHp
-      + (u.shield ? ' · 护盾 ' + u.shield : '') + ' · ' + status + (buffs.length ? ' · ' + buffs.join('、') : '');
+    const position = u.status === 'active' || u.status === 'down' ? relativePosition(origin, u.position) : '';
+    const buffs = [...new Set((u.buffs || []).map(narrativeStatusName).filter(Boolean))];
+    return [u.label, u.side === 'hero' ? '我方' : '敌方', narrativeHealth(u), position, u.shield > 0 ? '有护盾' : '', ...buffs].filter(Boolean).join(' · ');
   });
   const personas = units.flatMap(unit => (config.characterPrompts || [])
-    .filter(p => p.prompt.trim() && ((p.id && p.id === unit.id) || (!p.id && (p.name === unit.name || p.name === unit.label))))
-    .map(p => unit.label + '：' + p.prompt.trim()));
-  const system = [SYSTEM_START, '【当前战场】\n' + field.join('\n'), '【本次可发言角色】\n' + speakers.map(u => u.label).join('、'),
-    config.systemPrompt?.trim() && '【全局扮演要求】\n' + config.systemPrompt.trim(),
-    personas.length && '【出战角色补充人设】\n' + personas.join('\n'), SYSTEM_END].filter(Boolean).join('\n\n');
-  const history = config.digestBattle !== false ? frame.digest : frame.log.slice(config.historyLimit > 0 ? -config.historyLimit : 0).join('\n');
-  const last = request.kind === 'player' ? '【玩家发言】\n' + request.speaker.label + '：「' + request.text + '」\n\n请让本次可发言角色回应这句话。'
-    : '【本次已发生的事件】\n' + request.facts.join('\n') + '\n\n【台词任务】\n' + request.tasks.join('\n');
-  const messages = [{ role: 'system', content: system }, ...context, { role: 'user', content: '【战况】\n' + history + '\n\n' + last }];
+    .filter(p => p.prompt.trim() && ((p.id && p.id === unit.id) || (!p.id && (p.name === unit.name || p.name === unit.label || p.name === unit.name + '（' + unit.id + '）'))))
+    .map(p => unit.label + '：' + p.prompt));
+  const system = ['【当前战场】\n' + field.join('\n'), '【本次可发言角色】\n' + [...new Set(speakers.map(u => u.label))].join('、'),
+    config.systemPrompt?.trim() && '【全局扮演要求】\n' + config.systemPrompt,
+    personas.length && '【出战角色补充人设】\n' + personas.join('\n')].filter(Boolean).join('\n\n');
+  const last = request.kind === 'player' ? '【玩家发言】\n' + request.speaker.label + '：「' + request.text + '」'
+    : '【本次已发生的事件】\n' + request.facts.join('\n');
+  const messages = [{ role: 'system', content: system }, ...context, { role: 'user', content: '【战况】\n' + (frame.digest || '') + '\n\n' + last }];
   if (config.endInjectionEnabled && config.endInjection?.trim()) messages.push({ role: 'user', content: config.endInjection });
   return messages;
 }

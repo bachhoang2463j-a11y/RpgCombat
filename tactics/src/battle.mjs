@@ -25,6 +25,7 @@ import { statusKeyOf, ROUND_TIME, DEFAULT_RESCUE_TIME } from './scheduler.mjs';
 import { skillActionKind, actionBalance, actionPayment, spendAction } from './actions.mjs';
 import { applyBoostSkill, boostAffordable, nextBoostTier } from './boost.mjs';
 import { buildBattleDigest } from './battle-digest.mjs';
+import { createNarrativeNames } from './battle-narrative.mjs';
 import { normalizeBattleSettings } from './battle-settings.mjs';
 import { formatBattleAction, formatBattleCosts, formatBattlePosition, formatBattleEvent, formatBattlePreparation } from './battle-report.mjs';
 
@@ -205,29 +206,39 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     addLog(formatBattleAction(caster, skill, targetIds.map(id => byId.get(id).name), { phase, aim }),
       { kind: 'cast', casterId: caster.id, skillKey: skillKey(skill), skillName: skill.name, phase, targetIds, aimKey, tier, boostTier: skill.boostTier || 0 });
   }
-  function dialogueFacts(from) {
-    const rows = [];
-    for (let i = from; i < reportRefs.length; i++) {
-      const { fact, attackId, order } = reportRefs[i];
-      if (fact && (fact.kind === 'cast' || fact.kind === 'preparation-ready' || fact.kind === 'fatal-prevented' || fact.vitals)) {
-        rows.push({ fact, attackId, order, text: log[i] });
-      }
-    }
-    return rows;
+  const narrativeSource = () => units.map(u => ({ id: u.id, name: u.name, side: u.side,
+    openingPosition: opening.positions[u.id] || u.narrativeArrival }));
+  const openingLabels = new Map(createNarrativeNames(narrativeSource()).roster.map(u => [u.id, u.label]));
+  const narrativeUnits = () => narrativeSource().map(u => ({ ...u, narrativeLabel: openingLabels.get(u.id) }));
+  function reportEntries(from = 0, to = reportRefs.length) {
+    return structuredClone(reportRefs.slice(from, to).map(ref => ({ ...ref, event: domainEvents[ref.eventIndex] })));
+  }
+  function reportCost(caster, skill, payment, costs) {
+    const exhausted = [];
+    if (costs.item?.remaining === 0) exhausted.push({ name: costs.item.name, limited: parentItemFor(caster, skill)?.category === '道具' });
+    if (costs.uses > 0 && costs.usesRemaining === 0 && !costs.item) exhausted.push({ name: skill.name, limited: true });
+    addLog(formatBattleCosts(caster, skill, payment, costs), { kind: 'cost', casterId: caster.id, exhausted });
+  }
+  function dialogueFacts(from, to = reportRefs.length) {
+    return reportRefs.slice(from, to).filter(({ fact }) => fact && (fact.kind === 'cast' || fact.kind === 'preparation-ready'
+      || fact.kind === 'fatal-prevented' || fact.vitals));
   }
   function appendBattleDialogue(expectedRunId, lines) {
     if (expectedRunId !== runId) return false;
-    for (const line of lines) addLog('[对话] ' + line);
+    for (const line of lines) {
+      const { raw, id, authored } = typeof line === 'string' ? { raw: line } : line;
+      addLog('[对话] ' + raw, { kind: 'dialogue', speakerId: id, authored });
+    }
     return true;
   }
-  function getBattleDigest({ final = false } = {}) {
+  function getBattleDigest({ final = false, compact = true, limit = 0 } = {}) {
     const terminal = state.combatState.clock?.terminal;
     if (!digestMemo || digestMemo.runId !== runId || digestMemo.logLength !== log.length || digestMemo.terminal !== terminal) {
       digestMemo = { runId, logLength: log.length, terminal };
     }
-    const mode = final ? 'final' : 'ongoing';
-    return digestMemo[mode] ??= buildBattleDigest({ log, refs: reportRefs, events: domainEvents, units, terminal,
-      openingShields: opening.resources.map(({ id, shield }) => [id, shield]) }, { final });
+    const mode = final ? 'final' : compact ? 'ongoing' : 'expanded:' + limit;
+    return digestMemo[mode] ??= buildBattleDigest({ log, refs: reportRefs, events: domainEvents, units: narrativeUnits(), terminal,
+      openingShields: opening.resources.map(({ id, shield }) => [id, shield]) }, { final, compact, limit });
   }
   function emit(type, fields = {}) {
     const seq = domainEvents.length + 1;
@@ -866,7 +877,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
     emit('unit-down', { unitId: target.id, cause, sourceId, isSummon: !!target.isSummon, summonOwnerId: target.summonOwnerId || null,
       position: { ...placementsById[target.id] }, hpAfter: target.ref.hp });
-    addLog(target.name + (isDownedAlly(target) ? ' 倒地' : ' 死亡'), { kind: 'down', targetId: target.id, casterId: sourceId, cause });
+    addLog(target.name + (isDownedAlly(target) ? ' 倒地' : ' 死亡'), { kind: 'down', targetId: target.id, casterId: sourceId, cause, status: isDownedAlly(target) ? 'down' : 'dead' });
     scheduleRescue(target);
     creditEnemyDefeat(target, sourceId);
     awardBoostKill(target, sourceId);
@@ -976,7 +987,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     charge.inventory -= pay.inventory;
     spendAction(resources, { mainCost: pay.main, auxCost: pay.aux, universalCost: pay.universal, skillMainCost: pay.skillMain });
     if (investDelay(prep, prep.remaining - pay.after)) addLog(formatBattlePreparation(u, prep, pay),
-      prep.remaining === 0 ? { kind: 'preparation-ready', targetId: u.id } : undefined);
+      prep.remaining === 0 ? { kind: 'preparation-ready', targetId: u.id, skillName: prep.skill.name } : undefined);
     return pay;
   }
   // 麻痹行动僵直：每次自然行动掷骰 5%×层数（≤20%），命中消耗一层并跳过本次行动（原版麻痹语义）
@@ -1016,7 +1027,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       }
     }
     emit('charge-gained', { unitId: u.id, skillName: cs.name, current: next, max: cs.charge, full });
-    addLog('⏳ ' + u.name + ' 充能 ' + next + '/' + cs.charge + (full ? '（已满，待施放【' + cs.name + '】）' : ''));
+    addLog('⏳ ' + u.name + ' 充能 ' + next + '/' + cs.charge + (full ? '（已满，待施放【' + cs.name + '】）' : ''), { kind: 'charge', unitId: u.id, skillName: cs.name, full });
   }
   function advance() {
     resources = null;
@@ -1039,7 +1050,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         resources.jumpsRemaining = jumpLimit(u);
         resources.chargeFullAtStart = chargeFull(u);
         actionSerial++;
-        addLog('t=' + next.time.toFixed(2) + ' · ' + u.name + ' 行动');
+        addLog('t=' + next.time.toFixed(2) + ' · ' + u.name + ' 行动', { kind: 'action-start', targetId: u.id });
         if (tryParalyzeSkip(u)) {
           finishExposureTurn(u.id);
           gainNaturalCharge(u);
@@ -1928,8 +1939,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       usesLeft: usesLeft(responder.id, rskill), cooldownAt: skillCooldownAt(responder.id, key) });
     reportReactionId = reactionUsed.eventId;
     reportCast(responder, rskill, [attacker.id], '反应');
-    addLog(formatBattleCosts(responder, rskill, {}, { ...reactionUsed.costs, uses: rskill.maxUses > 0 ? 1 : 0, usesRemaining: reactionUsed.usesLeft }), { kind: 'cost' });
-    if (bindings) addLog('施展材料：' + bindings);
+    reportCost(responder, rskill, {}, { ...reactionUsed.costs, uses: rskill.maxUses > 0 ? 1 : 0, usesRemaining: reactionUsed.usesLeft });
+    if (bindings) addLog('施展材料：' + bindings, { kind: 'materials' });
     const rCrit = rollSkillCrit(responder, rskill);
     // 看破：整个来袭技能被无效化（先于其它槽位）
     if (rskill.kanpoTarget) {
@@ -1942,7 +1953,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         }
       }
       addLog('⛔ ' + responder.name + ' 施展【' + rskill.name + '】看穿了敌方气路，【' + incomingSkill.name + '】被彻底无效化！',
-        { kind: 'cast-prevented', casterId: responder.id, targetId: attacker.id, tag: '被看破' });
+        { kind: 'cast-prevented', casterId: responder.id, targetId: attacker.id, skillName: incomingSkill.name, tag: '被看破' });
       return { ok: true, canceled: true, dodged: false, shift: null, crit: rCrit.crit, reactionUsed, fxTag: rskill.fxTag || null,
         drained: drainedEffects.reduce((n, e) => n + (e.drained || 0), 0), effects: drainedEffects };
     }
@@ -2132,6 +2143,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         const selected = query.summonPlacements?.[created.length] || query.summonPlacement || query.summon?.anchor || { col: Math.floor(query.aim.x), row: Math.floor(query.aim.y) };
         placementsById[id] = { ...selected, facing: placementsById[caster.id].facing };
         dispatchBattleClock({ type: 'registerUnit', unit: { id, side: unit.side, name: unit.name, baseSpd: unit.ref.spd } });
+        unit.narrativeArrival = { ...placementsById[id] };
+        openingLabels.set(id, createNarrativeNames(narrativeUnits()).nameOf(id));
         emit('unit-summoned', { unitId: id, casterId: caster.id, placement: { ...placementsById[id] } });
         addLog(caster.name + ' 召唤了 ' + unit.name);
         created.push(unit);
@@ -2231,7 +2244,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       collision.shieldAfter = target.ref.shield;
     }
     addLog(caster.name + ' 对 ' + target.name + ' 施加【' + rule.type + '】 · 位移 ' + traced.distance.toFixed(2) + 'm · ' + formatBattlePosition(from) + '→' + formatBattlePosition(p)
-      + (collision ? ' · 碰撞-' + Math.min(collision.hpBefore, collision.hpDmg) + ' HP · 破盾' + Math.min(collision.shieldBefore, collision.shieldDmg) : ''));
+      + (collision ? ' · 碰撞-' + Math.min(collision.hpBefore, collision.hpDmg) + ' HP · 破盾' + Math.min(collision.shieldBefore, collision.shieldDmg) : ''),
+      { kind: 'displacement', casterId: caster.id, targetId: target.id, tag: rule.type, vitals: collision });
     const move = emit('unit-displaced', { attackId: currentAttackId(), casterId: caster.id, unitId: target.id, mode: rule.type,
       from, to: { col: p.col, row: p.row }, requestedDistance: distance, distance: traced.distance, path: traced.path,
       blockedBy: blocked, collision, logIndex, logEnd: log.length, ...(chargeStep == null ? {} : { chargeStep }) });
@@ -2374,8 +2388,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
     costSummary.bindings = consumeBindings(u, skill);
     consumeParentItem(u, skill, costSummary);
-    addLog(formatBattleCosts(u, skill, valid, { ...costSummary, usesRemaining: usesLeft(u.id, skill) }), { kind: 'cost' });
-    if (costSummary.bindings) addLog('施展材料：' + costSummary.bindings);
+    reportCost(u, skill, valid, { ...costSummary, usesRemaining: usesLeft(u.id, skill) });
+    if (costSummary.bindings) addLog('施展材料：' + costSummary.bindings, { kind: 'materials' });
     if (skill.cooldownTurns > 0) {
       dispatchClock(state, { type: 'applyCooldown', unitId: u.id, skillKey: key, duration: skill.cooldownTurns * ROUND_TIME });
       addLog(u.name + ' 的【' + skill.name + '】进入冷却 ' + skill.cooldownTurns + '回');
@@ -2462,8 +2476,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       notifyManaSpent(u, skill.cost || 0);
       costSummary.bindings = consumeBindings(u, skill, { excludeAmmo: damageSlots.length > 0 });
       consumeParentItem(u, skill, costSummary);
-      addLog(formatBattleCosts(u, skill, valid, { ...costSummary, usesRemaining: usesLeft(u.id, skill) }), { kind: 'cost' });
-      if (costSummary.bindings) addLog('施展材料：' + costSummary.bindings);
+      reportCost(u, skill, valid, { ...costSummary, usesRemaining: usesLeft(u.id, skill) });
+      if (costSummary.bindings) addLog('施展材料：' + costSummary.bindings, { kind: 'materials' });
     } else addLog(u.name + ' · 【' + skill.name + '】释放：准备时已支付费用，本次不再扣费', { kind: 'cost' });
     consumeBoost(skill);
     // 大招释放：预检通过并付费后清空充能；看破取消效果，不返还施法成本。
@@ -2931,7 +2945,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       + ' · HP ' + hpBefore + '/' + maxHp + '→' + target.ref.hp + '/' + maxHp + ' · 护盾 ' + shieldBefore + '→' + shieldAfter
       + ' · TP ' + targetTpBefore + '→' + target.ref.tp + (totalShots > 1 ? ' · 第' + shotIndex + '段' : '')
       + (raw0 !== raw ? ' · 抗性减伤' + (raw0 - raw) : ''),
-      { kind: 'hit', casterId: caster.id, targetId: target.id, slot: slotIndex, vitals: { hpBefore, hpAfter: target.ref.hp, maxHp, shieldBefore, shieldAfter } });
+      { kind: 'hit', casterId: caster.id, targetId: target.id, slot: slotIndex, backstab: tactics.backstab, lowCover: tactics.lowCover, vitals: { hpBefore, hpAfter: target.ref.hp, maxHp, shieldBefore, shieldAfter } });
     if (subdue !== null) subdueEnemy(target, 'attack', caster.id);
     // 眩晕槽附带（钢体免疫）
     if (slot.definition.stun && activeCombatant(target)) {
@@ -3190,7 +3204,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (charge?.preparing && (charge.preparing.ready || !resources.preparationContinued)) cancelPreparation(id);
     finishExposureTurn(id);
     gainNaturalCharge(byId.get(id));
-    addLog('t=' + ctx.now().toFixed(2) + ' · ' + byId.get(id).name + ' 行动结束');
+    addLog('t=' + ctx.now().toFixed(2) + ' · ' + byId.get(id).name + ' 行动结束', { kind: 'action-end', targetId: id });
     dispatchClock(state, { type: 'endAction', unitId: id });
     return advance();
   }
@@ -3278,7 +3292,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     activeSegment = null;
     // 召唤物退场（本战斗基线不含召唤）：单位/占位/足迹/时钟记录一并移除
     for (const u of units.filter(x => x.isSummon && !opening.positions[x.id])) {
-      byId.delete(u.id); delete placementsById[u.id]; delete ctx.footprintsById[u.id];
+      byId.delete(u.id); openingLabels.delete(u.id); delete placementsById[u.id]; delete ctx.footprintsById[u.id];
       ctx.carriedUnitIds.delete(u.id);
     }
     for (let i = units.length - 1; i >= 0; i--) if (units[i].isSummon && !opening.positions[units[i].id]) units.splice(i, 1);
@@ -3325,7 +3339,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     setVisibleUnitIds(ids) { visibleIds = ids ? ids.slice() : null; },
     canUseSkill, skillStatus, canUseReaction, canUseItem, itemSkill: itemAsSkill, startPreparation, canStationaryPrepare, stationaryStatus, previewStationaryStart, canAdvancePreparation, advancePreparation, cancelPreparation,
     previewAttack, previewApproach, previewRetarget, teleportCells, beginAttack, attack, beginUseItem, useItem, resolveSelfDestruct, predictAttack, defend, recoverEnemyMp, previewReady, ready,
-    getEffectiveUnit, statsOf, buffsOf, getBattleDigest, dialogueFacts, appendBattleDialogue, getRunId: () => runId, isAttackResolving: () => attackStack.length > 0,
+    getEffectiveUnit, statsOf, buffsOf, getBattleDigest, narrativeUnits, reportEntries, dialogueFacts, appendBattleDialogue, getRunId: () => runId, isAttackResolving: () => attackStack.length > 0,
     previewGuardCandidates, queryBarrierTargets(skill) {
       return ctx.barriers.map(barrier => queryAttack(ctx, currentId(), effectiveSkill(skill), { barrierId: barrier.id }))
         .filter(q => q.ok).map(q => ({ ...q.barrierTargets[0], query: q }));

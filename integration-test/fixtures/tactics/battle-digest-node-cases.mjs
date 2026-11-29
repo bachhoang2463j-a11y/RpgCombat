@@ -39,30 +39,27 @@ function result(cases, id, fn) {
   catch (error) { cases.push({ id, pass: false, detail: error.stack || String(error) }); }
 }
 
-// 单独锁定纯函数边界：无 refs 的对话/未知行必须按原序、原文保留。
 function runPureBehaviorCases(cases) {
-  result(cases, 'BD-P00 旧版摘要在真实战报样本上的行为基线', () => {
-    const src = readFileSync(new URL('../../../index.html', import.meta.url), 'utf8');
-    const raw = readFileSync(new URL('../real-battle-log.txt', import.meta.url), 'utf8');
-    const chunk = src.slice(src.indexOf('const DIGEST_RULES ='), src.indexOf('function buildBattleDigest(type)'));
-    const text = runInNewContext(chunk + '\nrenderDigest(digestTrackTiers(mergeDigest(parseBattleDigest(raw))), "victory");', { raw,
-      heroesData: ['索恩', '弗兰克', '埃利奥特', '玛德琳'].map(name => ({ name })), enemiesData: [],
-    });
-    assert.match(text, /障壁术 ×3 » 屏障挡下×3/);
-    assert.match(text, /玛德琳「这股魔力波动/);
-    assert.match(text, /乘风隐没之影.*成功闪避×2/);
-    assert.match(text, /被击溃了！/);
+  result(cases, 'BD-P00 buildBattleDigest 结构化输入丢弃机制数值并保留关键事实', () => {
+    const log = ['甲施展【烈焰】', '乙死亡', '乙 · HP 档位 → 重创', '原始机制量 9999'];
+    const refs = [
+      { fact: { kind: 'cast', casterId: 'a', skillName: '烈焰', phase: '施展', targetIds: ['b'] }, at: 1, attackId: 'atk-1' },
+      { fact: { kind: 'down', targetId: 'b' }, at: 2, attackId: 'atk-1' },
+      { fact: { kind: 'vitals', targetId: 'b', vitals: { hpBefore: 100, hpAfter: 25, maxHp: 100, shieldBefore: 0, shieldAfter: 0 } }, at: 3, attackId: 'atk-1' },
+      { fact: { kind: 'mechanic', rawDamage: 9999, shieldValue: 888, exactHp: 777 }, at: 4 },
+    ];
+    const input = { log, refs, events: [], units: [{ id: 'a', name: '甲' }, { id: 'b', name: '乙' }], terminal: null };
+    const text = buildBattleDigest(input);
+    assert.match(text, /烈焰/);
+    assert.match(text, /乙 阵亡/);
+    assert.doesNotMatch(text, /9999|888|777/);
+    assert.equal(buildBattleDigest(input, { compact: false }), text);
   });
-  result(cases, 'BD-P01 对话与未知事实原文、顺序不变', () => {
-    const log = ['[对话] 甲：「原文  不改」', '未知条目 <原样>', '未知条目 <原样>', '后续事实'];
-    assert.equal(buildBattleDigest({ log, units: [] }), log.join('\n'));
-  });
-  result(cases, 'BD-P02 final 才输出结局，非 final 不输出关键术式标题', () => {
-    const input = { log: [], terminal: { type: 'victory', at: 12 }, units: [] };
-    const regular = buildBattleDigest(input);
+  result(cases, 'BD-P01 final 结局摘要不包含对白', () => {
+    const input = { log: ['[对话] 甲：「最终对白不进摘要」'], refs: [], events: [], units: [], terminal: { type: 'victory', at: 12 } };
     const final = buildBattleDigest(input, { final: true });
-    assert.doesNotMatch(regular, /【结局】|【关键术式】/);
     assert.match(final, /【结局】胜利/);
+    assert.doesNotMatch(final, /最终对白|\[对话\]/);
   });
 }
 
@@ -90,12 +87,14 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
     assert.equal(text.split('施展【真实辅助】').length - 1, 1);
   });
 
-  result(cases, 'BD-03 自然行动中异类未知日志原文仍可见', () => {
+  result(cases, 'BD-03 自然行动去掉时间但保留行动事实', () => {
     const b = make(Battle, [unit('h', 'hero'), unit('e', 'enemy')]);
     const before = b.snapshot().log.slice();
     assert.ok(before.length > 0);
     const text = digest(b);
-    for (const line of before) assert.ok(text.includes(line), line);
+    assert.match(text, /h 行动/);
+    assert.ok(before.some(line => line.startsWith('t=')));
+    assert.doesNotMatch(text, /t=|虚拟时间/);
   });
 
   result(cases, 'BD-04 实际群体增益只汇总真实命中对象', () => {
@@ -105,8 +104,8 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
     const b = make(Battle, [h, unit('ally', 'hero'), unit('e', 'enemy')], { h: at(4), ally: at(5), e: at(12) });
     assert.ok(act(b, group).ok);
     const text = digest(b);
-    assert.match(text, /(?:h、ally|ally、h) · 共同获得【增攻】 \+10/);
-    assert.doesNotMatch(text, /e · 共同获得/);
+    assert.match(text, /(?:h、ally|ally、h) · 共同受到【增攻】影响/);
+    assert.doesNotMatch(text, /e · 共同受到/);
   });
 
   result(cases, 'BD-05 同一目标的两项妨害落空归并，未伪称施加成功', () => {
@@ -127,7 +126,22 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
     assert.ok(act(b, strike, 'e1').ok);
     const text = digest(b);
     assert.match(text, /同名定位/);
-    assert.match(text, /同名（e1）/);
+    assert.match(text, /左翼的同名/);
+  });
+
+  result(cases, 'BD-15 同伴字母不从列表和模型旧对白回流，原文逐字保留', () => {
+    const b = make(Battle, [unit('h', 'hero'), unit('e1', 'enemy', { name: '深潜者A' }),
+      unit('e2', 'enemy', { name: '深潜者B' }), unit('e3', 'enemy', { name: '食尸鬼B' })], { h: at(2), e1: at(5), e2: at(7), e3: at(9) });
+    assert.ok(act(b, hitSkill, 'e1').ok);
+    const raw = '深潜者A：「B……血的气味不对。护住食尸鬼B！」';
+    b.appendBattleDialogue(b.getRunId(), [{ id: 'e1', raw }]);
+    for (const compact of [true, false]) {
+      const text = b.getBattleDigest({ compact });
+      assert.match(text, /左翼的深潜者：「右翼的深潜者……血的气味不对。护住食尸鬼！/);
+      assert.doesNotMatch(text, /深潜者[AB]|食尸鬼B|B……|\d+ HP|t=/);
+    }
+    assert.ok(b.snapshot().log.includes('[对话] ' + raw));
+    assert.doesNotMatch(b.getBattleDigest({ final: true }), /血的气味/);
   });
 
   result(cases, 'BD-07 真实三段命中和嵌套反击分别归属、不重复消费', () => {
@@ -140,9 +154,9 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
     assert.equal(r.hits.flatMap(hit => hit.segments).length, 3);
     assert.equal(r.events.filter(e => e.type === 'reaction-damage').length, 1);
     const text = digest(b, true);
-    for (const line of b.snapshot().log.filter(line => / · 自然三段 →|趁势反击/.test(line))) {
-      assert.equal(text.split(line).length - 1, 1, line);
-    }
+    assert.equal((b.getBattleDigest({ compact: false }).match(/h 命中 e/g) || []).length, 3);
+    assert.equal((text.match(/e 反击命中 h/g) || []).length, 1);
+    assert.doesNotMatch(text, /HP|TP/);
     assert.match(text, /【自然三段】高阶 · 施放 ×1 · 命中 ×3/);
     assert.match(text, /【反击探针】传奇 · 施放 ×1 · 命中 ×1/);
   });
@@ -150,11 +164,11 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
   result(cases, 'BD-08 HP 与护盾按真实值跨档', () => {
     const b = make(Battle, [unit('h', 'hero', { atk: 0 }), unit('e', 'enemy', { hp: 100, ref: { shield: 40 } })]);
     assert.ok(act(b, { ...hitSkill, power: 35 }, 'e').ok);
-    assert.match(digest(b), /护盾档位 → 削薄/);
+    assert.match(digest(b), /护盾削薄/);
     b.battleState.combatState.clock.currentAction.resources.main = 1;
     assert.ok(act(b, { ...hitSkill, power: 90 }, 'e').ok);
-    assert.match(digest(b), /HP 档位 → 受创/);
-    assert.match(digest(b), /护盾档位 → 破碎/);
+    assert.match(digest(b), /当前伤势：受创/);
+    assert.match(digest(b), /破盾/);
   });
 
   result(cases, 'BD-09 复活、最终死亡与结局按规则时序出现', () => {
@@ -166,7 +180,7 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
     assert.ok(act(b, lethal, 'e').ok);
     b.endAction();
     const text = digest(b, true);
-    assert.match(text, /触发【复活】[\s\S]*e 死亡[\s\S]*【结局】胜利/);
+    assert.match(text, /e 复活[\s\S]*e 阵亡[\s\S]*【结局】胜利/);
     assert.doesNotMatch(text, /施展【摘要直击】.*×2/);
   });
 
@@ -193,14 +207,15 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
     assert.ok(b.snapshot().log.every(line => !line.includes('舊局術式')));
   });
 
-  result(cases, 'BD-12 換局新實例不沿用前局事件與 refs', () => {
+  result(cases, 'BD-12 换局新实实例不沿用前局事件与 refs', () => {
     const first = make(Battle, [unit('h', 'hero', { skills: [{ ...hitSkill, name: '前局' }] }), unit('e', 'enemy')]);
     assert.ok(act(first, first.ctx.units[0].skills[0], 'e').ok);
     digest(first);
     const second = make(Battle, [unit('h', 'hero'), unit('e', 'enemy')]);
     const text = digest(second);
     assert.doesNotMatch(text, /前局/);
-    for (const line of second.snapshot().log) assert.ok(text.includes(line));
+    assert.match(text, /h 行动/);
+    assert.doesNotMatch(text, /t=/);
   });
 
   result(cases, 'BD-13 高阶结界档位、拦截、破碎归属实际结界实例', () => {
@@ -211,7 +226,7 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
     for (let i = 0; i < 8 && b.snapshot().currentId !== 'e'; i++) b.endAction();
     assert.equal(b.snapshot().currentId, 'e');
     assert.ok(act(b, { ...hitSkill, power: 40 }, 'h').ok);
-    assert.match(digest(b), /结界【摘要屏障】 · 档位 → 削薄/);
+    assert.match(digest(b), /结界【摘要屏障】 · 结界承伤 · 结界削薄/);
     b.battleState.combatState.clock.currentAction.resources.main = 1;
     assert.ok(act(b, { ...hitSkill, power: 80 }, 'h').ok);
     assert.match(digest(b, true), /结界【摘要屏障】破碎[\s\S]*【摘要屏障】高阶 · 施放 ×1 · 拦截攻击 ×2 · 结界破碎 ×1/);

@@ -14,7 +14,7 @@ function check(id, pass, detail = '') { cases.push({ id, pass: !!pass, detail })
 check('单个脚本及闭合标签', scripts.length === 1 && (html.match(/<\/script>/g) || []).length === 1);
 check('零外部业务脚本或样式', !/<script[^>]+src=|<link[^>]+stylesheet/i.test(html));
 check('零外部import', !/\bimport\s*(?:\(|[{*'"\w])/.test(scripts[0][1]));
-check('伤害槽与父子菜单分类及阵营收益修复入包', html.includes('some(isAttackSkill)') && html.includes('skillSlots(skill).some') && /\bbeneficial\s*=\s*def\.debuff/.test(html));
+check('伤害槽与父子菜单分类及阵营收益修复入包', html.includes('some(isAttackSkill)') && /\bskillSlots\(skill\d*\)\.some\(/.test(html) && /\bbeneficial\s*=\s*def\.debuff/.test(html));
 check('唯一显式特效协议与中性反馈入包', /id:\s*["']neutral-impact["']/.test(html) && /pool\.find\(e\s*=>\s*e\.fxTags\?\.includes\(input\.fxTag\)\)/.test(html) && !html.includes('SUBTYPE_RE'));
 check('原版逐发记录与转火专用预览入包', html.includes('result.shots') && /previewRetarget\(r\.skill,\s*a,\s*r\.casterId,\s*r\.slotIndex\)/.test(html) && html.includes('segment.shotIndex'));
 check('编辑器特效清单来自注册表', html.includes('function getFxTagOptions()') && html.includes('[...getFxTagOptions()]') && html.includes('fxOptions(s.fxTag,s.fxTagInferred)'));

@@ -16,6 +16,7 @@ import { buildShell } from './ui-shell.mjs';
 import { createDialogueSettings } from './dialogue-settings.mjs';
 import { createBattleDialogue, labelDialogueUnits } from './dialogue.mjs';
 import { collectBattleNarration } from './battle-narration.mjs';
+import { createNarrativeNames, narrativeHealth } from './battle-narrative.mjs';
 import { createDialogueBubbles } from './dialogue-bubbles.mjs';
 import { resolveAvatarUrl, splitEmojiName } from './unit-view.mjs';
 import { TEST_ROOM } from './scene.mjs';
@@ -484,7 +485,7 @@ export function createApp(rootEl, opts = {}) {
         renderStatus(u.id);
         if (t.hpDmg > 0 || t.shieldDmg > 0) revealCounter({ ...t, casterId: event.unitId });
       }
-      shell.setHistory(visibleLog());
+      refreshHistory();
       shell.showLog(battle.snapshot().log[event.logFrom], 'hit');
     },
     onObstacleBreak: () => releaseScene(),
@@ -538,21 +539,25 @@ export function createApp(rootEl, opts = {}) {
   let narrationRun = null, narrationEvent = 0, narrationLog = 0;
 
   function dialogueUnits(snap) {
+    const arrival = new Map(battle.narrativeUnits().map(u => [u.id, u]));
     return labelDialogueUnits(snap.units.map(u => {
       const source = battle.ctx.units.find(entry => entry.id === u.id);
       return { ...u, maxHp: source.ref.maxHp, isSummon: !!source.isSummon, level: source.level,
-        isWise: !!(source.isWise || source.ref.isWise), position: snap.positions[u.id] };
+        isWise: !!(source.isWise || source.ref.isWise), position: snap.positions[u.id], openingPosition: arrival.get(u.id)?.openingPosition, narrativeLabel: arrival.get(u.id)?.narrativeLabel };
     }));
   }
   const playerSpeaker = units => units.find(u => u.side === 'hero' && isPlayerUnit(u) && !u.isSummon);
-  const canSpeak = u => u.hp > 0 && (u.side === 'hero' || u.isWise);
+  const canSpeak = u => u.hp > 0 && u.status === 'active' && (u.side === 'hero' || u.isWise);
   function dialogueFrame(snap, units, speakers, settings) {
-    return { runId: snap.runId, units, speakers, log: snap.log, digest: settings.digestBattle !== false ? battle.getBattleDigest() : '' };
+    const compact = settings.digestBattle !== false;
+    return { runId: snap.runId, units, speakers, playerId: playerSpeaker(units)?.id,
+      digest: battle.getBattleDigest({ compact, limit: compact ? 0 : settings.historyLimit }) };
   }
   function presentDialogue(runId, lines) {
-    if (!battle?.appendBattleDialogue(runId, lines.map(line => line.raw))) return;
-    shell.setHistory(visibleLog());
-    for (const line of lines) if (line.id) dialogueBubbles.show(line, line.text);
+    if (!battle?.appendBattleDialogue(runId, lines)) return;
+    refreshHistory();
+    const names = createNarrativeNames(battle.narrativeUnits());
+    for (const line of lines) if (line.id) dialogueBubbles.show(line, names.speech(line.text, line.id));
   }
   async function sendPlayerDialogue(runId, text) {
     await dialogueSettings.load();
@@ -561,8 +566,8 @@ export function createApp(rootEl, opts = {}) {
     if (!speaker) { shell.showLog('当前没有可发言的玩家角色。', 'warn'); return; }
     const settings = dialogueSettings.config();
     const frame = dialogueFrame(snap, units, units.filter(u => u.id !== speaker.id && canSpeak(u)), settings);
-    if (battle.appendBattleDialogue(runId, [speaker.label + '：「' + text + '」'])) {
-      shell.setHistory(visibleLog());
+    if (battle.appendBattleDialogue(runId, [{ raw: speaker.label + '：「' + text + '」', id: speaker.id, authored: true }])) {
+      refreshHistory();
       dialogueBubbles.show(speaker, text, 'player');
       void dialogue.send(frame, { kind: 'player', speaker, text }, settings);
     }
@@ -570,15 +575,35 @@ export function createApp(rootEl, opts = {}) {
   function pumpBattleNarration(snap) {
     if (narrationRun !== snap.runId) { narrationRun = snap.runId; narrationEvent = narrationLog = 0; }
     if (battle.isAttackResolving() || (narrationEvent === snap.events.length && narrationLog === snap.log.length)) return;
-    const eventFrom = narrationEvent, logFrom = narrationLog;
-    narrationEvent = snap.events.length;
-    narrationLog = snap.log.length;
     const settings = dialogueSettings.config();
-    if (!settings.apiUrl || !settings.apiKey || (!settings.allyAutoSpeak && !settings.enemyAutoSpeak)) return;
-    const units = dialogueUnits(snap);
-    const request = collectBattleNarration({ ...settings, units, playerId: playerSpeaker(units)?.id,
-      events: snap.events.slice(eventFrom), reports: battle.dialogueFacts(logFrom) });
-    if (request) void dialogue.send(dialogueFrame(snap, units, units.filter(u => request.speakerIds.includes(u.id)), settings), request, settings);
+    if (!settings.apiUrl || !settings.apiKey || (!settings.allyAutoSpeak && !settings.enemyAutoSpeak)) {
+      narrationEvent = snap.events.length; narrationLog = snap.log.length;
+      return;
+    }
+    const active = !snap.terminal && snap.currentId ? snap.runId + ':action:' + snap.actionSerial : null;
+    const groups = new Map();
+    const group = id => {
+      if (!groups.has(id)) groups.set(id, { events: [], reports: [] });
+      return groups.get(id);
+    };
+    const reports = battle.reportEntries(narrationLog);
+    const eventFrom = narrationEvent, logFrom = narrationLog;
+    for (const event of snap.events.slice(eventFrom)) {
+      if (event.actionId === active) break;
+      group(event.actionId).events.push(event);
+      narrationEvent++;
+    }
+    for (const entry of reports) {
+      if (entry.actionId === active) break;
+      narrationLog++;
+    }
+    for (const entry of battle.dialogueFacts(logFrom, narrationLog)) group(entry.actionId).reports.push(entry);
+    if (!groups.size) return;
+    const units = dialogueUnits(snap), playerId = playerSpeaker(units)?.id;
+    for (const { events, reports } of groups.values()) {
+      const request = collectBattleNarration({ ...settings, units, playerId, events, reports });
+      if (request) void dialogue.send(dialogueFrame(snap, units, units.filter(u => request.speakerIds.includes(u.id)), settings), request, settings);
+    }
   }
   shell.dialogue = {
     async open() {
@@ -899,7 +924,9 @@ export function createApp(rootEl, opts = {}) {
       charge: snapU?.charge, preparing: prep ? { name: prep.skill?.name || '蓄力', remaining: prep.remaining } : null }));
   }
   function shownOf(u) { return shown.get(u.id) || { hp: u.ref.hp, mp: u.ref.mp, tp: u.ref.tp || 0, shield: u.ref.shield || 0 }; }
-  function visibleLog() { return battle.snapshot().log.filter((_, i) => !hiddenLog.has(i)); }
+  function refreshHistory(snap = battle.snapshot()) {
+    shell.setHistory(snap.log, battle.reportEntries().map((entry, i) => ({ ...entry, hidden: hiddenLog.has(i) })));
+  }
   function unitById(id) { return currentViewData.units.find(u => u.id === id) || null; }
   function currentUnit() { return battle && currentViewData ? unitById(battle.snapshot().currentId) : null; }
   function isPlayerUnit(u) { return !!(u && (u.controller || (u.side === 'hero' ? 'player' : 'ai')) === 'player'); }
@@ -1182,7 +1209,7 @@ export function createApp(rootEl, opts = {}) {
       const a = qc.prev.filter(keep), b = qc.next.filter(id => a.includes(id));
       if (a.join('|') !== b.join('|')) ui('queueInsert');
     }
-    shell.setHistory(visibleLog());
+    refreshHistory(snap);
     pumpBattleNarration(snap);
     renderCommand();
     renderStatus();
@@ -2235,7 +2262,7 @@ export function createApp(rootEl, opts = {}) {
     if (rec) sandbox.getUnitView().setFlag(u.id, 't-unit-lowhp', u.side === 'hero' && lowHp(u));
     if (u.side === 'hero') shell.setHeroBars(u.id, u.bars, hit.heal ? { heal: true } : { hit: hit.hit });
     for (let i = hit.logIndex; i < hit.logEnd; i++) hiddenLog.delete(i);
-    shell.setHistory(visibleLog());
+    refreshHistory();
     shell.showLog(battle.snapshot().log[hit.logIndex], hit.hit ? 'hit' : hit.heal ? 'heal' : 'dodge');
     // 结算覆盖确认：每个被判定的目标闪一次结果环（命中红 / 击倒白红 / 闪避白虚线）；我方闪避在角色栏再弹一次
     if (!hit.heal) {
@@ -2482,17 +2509,26 @@ export function createApp(rootEl, opts = {}) {
     director.wait(700).then(ok => {
       if (!ok || myFlow !== flow) return;
       avHost.sfx(terminal.type === 'victory' ? 'herochargedone' : 'defDown', 1.2, { category: 'M' });
-      const myUnits = currentViewData.units.filter(u => u.side === 'hero');
-      const foes = currentViewData.units.filter(u => u.side !== 'hero');
-      const summary = myUnits.map(u => {
-        const status = battle.getEffectiveUnit(u.id).status;
-        const value = status === 'evacuated' ? '撤离' : status === 'subdued' ? '制服' : status === 'dead' ? '阵亡' : status === 'down' ? '倒地' : u.ref.hp + '/' + u.ref.maxHp;
-        return { label: u.name + (u.isTemporaryAlly ? '（临时盟友）' : ''), value, down: status === 'down' || status === 'dead' || status === 'subdued' };
-      });
-      summary.push({ label: '击杀敌人', value: foes.filter(u => battle.getEffectiveUnit(u.id).status === 'dead').length });
-      summary.push({ label: '制服敌人', value: foes.filter(u => battle.getEffectiveUnit(u.id).status === 'subdued').length });
-      summary.push({ label: '战斗时间', value: battle.snapshot().now.toFixed(1) });
-      shell.openResult(terminal.outcome || terminal.type, summary, () => restart());
+      const snap = battle.snapshot(), names = createNarrativeNames(battle.narrativeUnits());
+      const squad = [], exact = [];
+      for (const unit of battle.ctx.units.filter(u => u.side === 'hero' && !u.isSummon)) {
+        const eff = battle.getEffectiveUnit(unit.id);
+        const label = names.nameOf(unit.id) + (unit.isTemporaryAlly ? '（临时盟友）' : '');
+        const down = ['down', 'dead', 'subdued'].includes(eff.status);
+        const spent = (unit.items || []).filter(item => !item._sbMissing && (item.category === '道具'
+          ? item.maxUses > 0 && item.usesRemaining === 0 : item.count === 0));
+        const depleted = spent.map(item => '【' + item.name + '】' + (item.category === '道具' ? '本场用尽' : '耗尽'));
+        squad.push({ label, value: [narrativeHealth(eff), ...depleted].join(' · '), down });
+        const stock = (unit.items || []).filter(item => !item._sbMissing).flatMap(item => item.category === '道具'
+          ? item.maxUses > 0 ? [item.name + ' ' + (item.usesRemaining ?? item.maxUses) + '/' + item.maxUses + ' 次'] : []
+          : item.count != null ? [item.name + ' ×' + item.count] : []);
+        exact.push({ label, value: ['HP ' + eff.hp + '/' + eff.maxHp, 'MP ' + eff.mp + '/' + eff.maxMp,
+          'TP ' + eff.tp + '/' + eff.maxTp, ...stock].join(' · '), down });
+      }
+      exact.push({ label: '击杀敌人', value: snap.units.filter(u => u.side === 'enemy' && u.status === 'dead').length },
+        { label: '制服敌人', value: snap.units.filter(u => u.side === 'enemy' && u.status === 'subdued').length },
+        { label: '战斗时间', value: snap.now.toFixed(1) });
+      shell.openResult(terminal.outcome || terminal.type, { digest: battle.getBattleDigest({ final: true }), squad, exact }, () => restart());
     });
   }
 
