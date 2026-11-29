@@ -1169,3 +1169,11 @@
 - 通用化改造：`bgm-director.mjs` 移除合成 `stinger`，改为分级拍点量化（稳速曲紧急对齐下一拍 `≤0.55s`、普通升温对齐半小节 `≤1.10s`，散板/未标定新曲走 `AnalyserNode` 能量谷值检测兜底 `0.35s/0.65s`），并采用「2200Hz 温和远景等功率退场 + 人声曲 `+0.12s` 换气空拍 + 新轨 `15ms` 强拍干切」及 0.30s 正余弦等功率交接；`bgm-library.mjs` 兼容可选 `(gain, bpm, barAnchor)` 字段并写入 22 曲标定值；新增通用离线标定脚本 `tactics/tools/calibrate-bgm.py`。
 - 文件：`tactics/src/{bgm-director,bgm-library}.mjs`、`tactics/tools/calibrate-bgm.py`、`integration-test/fixtures/tactics/bgm-director-node-cases.mjs`、回归报告与重打 `tactics/mvp-standalone.html`。
 - 验证：4 条新混音接缝（含 3 处视频同款八方接缝与 1 组 E33 散板接缝）多模态实听通过；`bgm-director` 21/21（含新增 `BGM-17~20`），唯一全量回归 1657 项通过；重打单文件 3,187,141 字节（SHA256 `87703881…`），`verify-typical-artifact.cjs` 63/63 与 `verify-fx-polish-artifact.cjs` 57 项通过；内置浏览器实页访问 `127.0.0.1:8123/tactics/mvp-standalone.html` 验证零 JS 报错、音乐面板及双主题切换与玛德琳走格（`8.0/8m→5.6/8m`）正常并留页（外链 `192.168.110.83:8766` 资源服务未启动，不标为实机音频全通）。README 待用户验收后更新。
+
+## 2026-11-29 · 重置后 BGM 共享音频上下文换代修复（f536413）
+- 目的与范围：按用户要求先快速修复重置 BGM，再依次完善全量战斗简报、移植回合制战报合并／精简逻辑、最后接 LLM。本轮只修 BGM，后续模块仅做只读盘点，未调用测试 API。
+- 根因：`main.loadYaml` 清场调用 `avHost.clear`，底层 `CombatAudioMixer.clear` 关闭共享 AudioContext；BGM 却保留旧连接与 `unlocked=true`，新曲即便显示播放也没有有效输出。不是靠取消手动锁或强制恢复自动模式解决。
+- 修改：`bgm-director.mjs` 复用原销毁节点逻辑为 `releaseAudio`，已关闭的共享上下文在新战斗开始时重新解锁并创建双轨、主音量及频谱连接；等待 `resume()` 时核对上下文身份，旧解锁不得接管新局。主题、音量与手动暂停跨局规则保持不变。
+- 文件：`tactics/src/bgm-director.mjs`、`integration-test/fixtures/tactics/bgm-director-node-cases.mjs`、重新打包的 `tactics/mvp-standalone.html`、`integration-test/fixtures/tactics/reports/TYPICAL-BATTLE-artifact.json`。
+- 自动验证：新增 5 条生命周期回归先在旧代码上失败、修复后 BGM 26/26；本阶段唯一全量 1662/1662；单文件内真实 BGM 同组 26/26，产物专项 63/63 与 57 项通过；打包 3,187,352 字节，SHA256 `86cdb3e8d19400f5f59095b69f12565f829c308a4ee308f0c17ba51384e74570`。独立只读审查无阻断问题。
+- 页面验证边界：IAB 已载入新单文件、打开音乐面板并观察重置后共享音频上下文为 `running`；内网外链音频仍未成功载入，完整战斗交互又受 IAB 入场动画 `busy` 与常规 click 超时阻塞。因此不标为实听恢复或本轮页面门禁全通过，需真浏览器／用户实际资源环境复核；未操作用户桌面、酒馆或资源服务。README 未更新。
