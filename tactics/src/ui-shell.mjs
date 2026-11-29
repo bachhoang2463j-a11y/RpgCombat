@@ -841,7 +841,7 @@ export function buildShell(root) {
         const { fact, event } = head;
         if (head.dialogue) {
           const unit = units.get(fact.speakerId) || state.units.find(u => u.name === head.speaker);
-          const label = head.speaker || unit?.name || '对话';
+          const label = unit?.name || head.speaker || '对话';
           const enemy = unit?.side === 'enemy';
           return '<article class="t-history-bubble' + (enemy ? ' t-history-enemy' : '') + '">' + face(unit) +
             '<div class="t-history-bubble-col"><span class="t-history-speaker">' + ESC(label) + '</span>' +
