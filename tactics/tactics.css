@@ -1313,3 +1313,13 @@ button.t-res-lab.t-aux.t-filter-on { background: #7dd3fc; box-shadow: 0 0 8px rg
   .t-mp-hero { flex-wrap: wrap; }
   .t-mp-actions button { padding-inline: 5px; letter-spacing: .04em; }
 }
+
+/* 真实之音：安魂曲音叉起振微颤 */
+.arcane-rht-fork-vib {
+  animation: arcane-rht-fork-vib 90ms ease-in-out infinite alternate;
+  transform-origin: 50% 65%;
+}
+@keyframes arcane-rht-fork-vib {
+  0% { transform: translate(-50%, -50%) rotate(-3deg) scale(0.98); }
+  100% { transform: translate(-50%, -50%) rotate(3deg) scale(1.03); }
+}

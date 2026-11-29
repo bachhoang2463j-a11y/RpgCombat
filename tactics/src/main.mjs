@@ -690,17 +690,34 @@ export function createApp(rootEl, opts = {}) {
       syncBoost();
     }
   }
+  async function doRescue(targetId) {
+    const preview = battle.previewRescue(targetId);
+    if (!preview.ok) { ui('deny'); shell.showLog(preview.reason || '无法扶起该队员', 'warn'); return false; }
+    const casterId = battle.snapshot().currentId;
+    const result = battle.rescue(targetId);
+    if (!result.ok) { ui('deny'); shell.showLog(result.reason || '无法扶起该队员', 'warn'); return false; }
+    ui('heal');
+    shell.showLog(battle.snapshot().log.at(-1) || '扶起成功', 'heal');
+    busy = true;
+    renderCommand();
+    try {
+      await director.playRescue?.(casterId, targetId, result, () => {
+        sandbox.getUnitView()?.setFlag?.(targetId, 't-unit-down', false);
+      });
+    } finally {
+      busy = false;
+    }
+    refreshBattle();
+    afterHeroAction();
+    return true;
+  }
   shell.onUnitClick = (unitId) => {
     if (!currentViewData) return;
     if (battle && isHeroTurn() && !busy && !aim && !pending && !fieldAction && !sprintArm) {
       const target = battle.snapshot().units.find(x => x.id === unitId);
       if (target?.status === 'down' && unitById(unitId)?.side === 'hero') {
-        const preview = battle.previewRescue(unitId);
-        if (preview.ok) {
-          const result = battle.rescue(unitId);
-          if (result.ok) { ui('heal'); shell.showLog(battle.snapshot().log.at(-1) || '扶起成功', 'heal'); refreshBattle(); afterHeroAction(); return; }
-        }
-        ui('deny'); shell.showLog(preview.reason || '无法扶起该队员', 'warn'); return;
+        doRescue(unitId);
+        return;
       }
     }
     const c = sandbox.unitWorldCenter(unitId);
@@ -1554,11 +1571,8 @@ export function createApp(rootEl, opts = {}) {
     }
     const rescueTarget = hit.targetId && battle.snapshot().units.find(x => x.id === hit.targetId);
     if (rescueTarget?.status === 'down' && unitById(hit.targetId)?.side === 'hero') {
-      const preview = battle.previewRescue(hit.targetId);
-      if (!preview.ok) { ui('deny'); shell.showLog(preview.reason || '无法扶起该队员', 'warn'); return true; }
-      const result = battle.rescue(hit.targetId);
-      if (!result.ok) { ui('deny'); shell.showLog(result.reason || '无法扶起该队员', 'warn'); return true; }
-      ui('heal'); shell.showLog(battle.snapshot().log.at(-1) || '扶起成功', 'heal'); refreshBattle(); afterHeroAction(); return true;
+      doRescue(hit.targetId);
+      return true;
     }
     if (isEnemyHit(hit)) {
       const act = resolveEnemyQuickAction(hit);

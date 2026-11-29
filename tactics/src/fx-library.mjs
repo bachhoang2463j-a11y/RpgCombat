@@ -159,6 +159,9 @@ export const EXTRA_AUDIO = {
   light01: 'light01.mp3', thunder01: 'thunder01.mp3',
   weimu: 'weimu.wav', sheshen_armor_step: 'sheshen_armor_step.mp3',
   parry_heavy: 'parry_Weapon_GuardBreak.wav',
+  sfx_rescue_aura: 'sfx_rescue_aura.mp3', sfx_rescue_bloom: 'sfx_rescue_bloom.mp3',
+  sfx_heal_mist_charge: 'sfx_heal_mist_charge.mp3', sfx_heal_mist_bloom: 'sfx_heal_mist_bloom.mp3', sfx_heal_mist_pad: 'sfx_heal_mist_pad.mp3',
+  sfx_truth_fork: 'sfx_truth_fork.mp3', sfx_truth_chime: 'sfx_truth_chime.mp3', sfx_truth_dispel: 'sfx_truth_dispel.mp3', sfx_truth_wind: 'sfx_truth_wind.mp3',
   move_hero_heavy_1: 'move_hero_heavy_1.mp3', move_hero_heavy_2: 'move_hero_heavy_2.mp3', move_hero_heavy_3: 'move_hero_heavy_3.mp3',
   move_hero_normal_1: 'move_hero_normal_1.mp3', move_hero_normal_2: 'move_hero_normal_2.mp3', move_hero_normal_3: 'move_hero_normal_3.mp3',
   move_hero_light_1: 'move_hero_light_1.mp3', move_hero_light_2: 'move_hero_light_2.mp3', move_hero_light_3: 'move_hero_light_3.mp3',
@@ -3262,7 +3265,186 @@ const sanctumVeil = {
   },
 };
 
-export const DEFAULT_FX_ENTRIES = [arsenicShot, holyJudgment, thunderStorm, fireBlast, lingFengShu, nakTithBarrier, isisEmbrace, sandArmor, meleeHeavy, rangedHeavy, slugShot, gunshotPierce, strafeBurst, kruppSnipe, harmonyWard, silenceField, shatterEcho, sekhmetWrath, bastetOpal, strangeConch, highSummon, scorpionKey, xenonBlightFog, incendiaryBottle, vitalFlow, sanctumVeil, healMend, fogBurst, rlyehSediment, fireDomain, poisonDomain, selfBoost, aoeHeal, allyBuff, pureDebuff, chargeDash, roarWave, polarBlizzard, temporalQuake, dimensionRift, marcherCharge, marcherRoar, waterBolt, curseBeam, ...basicAttacks, enemyGroupAttack, neutralImpact, zheYing, mirrorCounter, wizardShield, reactionKanpo, SONIC_JAM, reactionSheshen, reactionGuard, evadeGlide, holyVow, stormGather, frostGather, riftGather, kruppAim, sekhmetVow];
+// ---------- 救援 / 共生愈合雾 / 真实之音（Demo 定稿移植） ----------
+function healingVialHtml(uid, size = 34) {
+  return '<svg width="' + size + '" height="' + (size * 1.45) + '" viewBox="-20 -32 40 58" style="position:absolute;left:0;top:0;margin:' + (-size * 0.72) + 'px 0 0 ' + (-size / 2) + 'px;overflow:visible;will-change:transform,opacity;">' +
+    '<defs><linearGradient id="hvl' + uid + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fef08a"/><stop offset="0.45" stop-color="#34d399"/><stop offset="1" stop-color="#059669"/></linearGradient>' +
+    '<filter id="hvg' + uid + '" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>' +
+    '<g filter="url(#hvg' + uid + ')">' +
+    '<rect x="-4" y="-28" width="8" height="8" rx="2" fill="#d97706"/>' +
+    '<path d="M-5,-20 L5,-20 L5,-14 C13,-10 15,-2 15,6 C15,17 8,23 0,23 C-8,23 -15,17 -15,6 C-15,-2 -13,-10 -5,-14Z" fill="rgba(209,250,229,0.22)" stroke="rgba(167,243,208,0.88)" stroke-width="1.5"/>' +
+    '<path d="M-13,3 C-7,-1 7,6 13,2 C14,15 8,21 0,21 C-8,21 -14,15 -13,3Z" fill="url(#hvl' + uid + ')" opacity="0.94"/>' +
+    '<path d="M-9,-6 C-11,0 -11,6 -9,11" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.72"/>' +
+    '</g></svg>';
+}
+function throwHealingVial(fx, from, to, ms) {
+  const layer = fx.top(healingVialHtml(fx.uid(), 32), ms + 80);
+  const lift = Math.max(75, Math.hypot(to.x - from.x, to.y - from.y) * 0.34);
+  const ctrl = { x: (from.x + to.x) / 2, y: Math.min(from.y, to.y) - lift };
+  const spinDeg = (to.x >= from.x ? 1 : -1) * 480;
+  const frames = [];
+  for (let k = 0; k <= 16; k++) {
+    const t = k / 16, p = bez(from, ctrl, to, t);
+    frames.push({
+      transform: 'translate(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px) rotate(' + (spinDeg * t).toFixed(0) + 'deg) scale(' + (0.65 + 0.38 * t).toFixed(3) + ')',
+      opacity: k === 0 ? 0 : 1,
+    });
+  }
+  layer.firstChild.animate(frames, { duration: ms, easing: 'cubic-bezier(0.35,0,0.65,1)', fill: 'both' });
+  trail(fx, from, ctrl, to, { color: '#6ee7b7', width: 7, ms });
+  particles(fx, Array.from({ length: 12 }, (_, i) => {
+    const p = bez(from, ctrl, to, (i + 1) / 13);
+    return { x: p.x, y: p.y, dx: rnd(-10, 10), dy: rnd(-20, -6), size: rnd(6, 11), color: pick(['#34d399', '#fde68a', '#6ee7b7']), core: '#fef9c3', s0: 1, s1: 0.25, dur: rnd(340, 500), delay: ms * (i + 1) / 13 };
+  }), ms + 520);
+  return layer;
+}
+function tuningForkHtml(uid, x, y, size = 76) {
+  return '<svg class="arcane-rht-fork-vib" width="' + size + '" height="' + size + '" viewBox="-40 -50 80 90" style="position:absolute;left:' + x + 'px;top:' + y + 'px;overflow:visible;pointer-events:none;will-change:transform,opacity;">' +
+    '<defs><linearGradient id="tfg' + uid + '" x1="0" y1="-44" x2="0" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#f8fafc"/><stop offset="0.55" stop-color="#67e8f9"/><stop offset="1" stop-color="#fde68a"/></linearGradient>' +
+    '<filter id="tff' + uid + '" x="-70%" y="-70%" width="240%" height="240%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>' +
+    '<g filter="url(#tff' + uid + ')">' +
+    '<path d="M-11,-40 L-11,-8 C-11,4 -3,9 0,10 C3,9 11,4 11,-8 L11,-40" fill="none" stroke="url(#tfg' + uid + ')" stroke-width="4.2" stroke-linecap="round"/>' +
+    '<path d="M0,10 L0,30" fill="none" stroke="url(#tfg' + uid + ')" stroke-width="4.5" stroke-linecap="round"/>' +
+    '<circle cx="0" cy="-18" r="5.5" fill="#e0f2fe" opacity="0.85"/>' +
+    '</g></svg>';
+}
+
+const rescueLift = {
+  id: 'rescue-lift', kind: 'rescue', grade: 'L2', fxTags: ['救援'],
+  timeline: { chargeMs: 280, totalMs: 1120, fullscreen: false, darken: false },
+  cues: [{ key: 'sfx_rescue_aura', vol: 0.64 }, { key: 'sfx_rescue_bloom', vol: 0.68 }],
+  prepareKeys() { return this.cues.map(c => c.key); },
+  async play(ctx) {
+    const { fx, hits, result } = ctx;
+    const targetId = ctx.targetId || hits[0]?.targetId || result?.aim?.targetId || ctx.casterId;
+    const casterPt = worldPx(ctx.centerOf(ctx.casterId));
+    const targetPt = worldPx(ctx.centerOf(targetId) || result?.aim);
+    const ctrl = { x: (casterPt.x + targetPt.x) / 2, y: Math.min(casterPt.y, targetPt.y) - 1.2 * PX };
+    fx.sfx('sfx_rescue_aura', 0.64);
+    trail(fx, casterPt, ctrl, targetPt, { color: '#fbbf24', width: 5, ms: 280 });
+    flyOrb(fx, casterPt, ctrl, targetPt, { size: 28, color: '#38bdf8', core: '#fffbeb', ms: 280, s0: 0.5, s1: 1.1, fade: true });
+    const rune = fx.ground(runeHtml(fx.uid(), targetPt.x, targetPt.y + 8, 1.35 * PX, '#fbbf24', '#e0f2fe', '✦✧✦✧'), 960);
+    grow(rune.firstChild, { ms: 960, s0: 0.35, s1: 1, hold: 0.68 });
+    spin(rune.querySelector('[data-fx=spin]'), 120, 960);
+    if (!(await ctx.wait(280))) return false;
+    fx.sfx('sfx_rescue_bloom', 0.68);
+    webm(ctx, '353.webm', targetPt.x, targetPt.y - 6, 3.2 * PX, { ms: 900, rate: 1.55, opacity: 0.95 });
+    webm(ctx, '098.webm', targetPt.x, targetPt.y - 16, 3.6 * PX, { ms: 840, rate: 1.4, opacity: 0.85 });
+    fx.top(ringHtml(targetPt.x, targetPt.y, 2.5 * PX, 'rgba(254,240,138,0.92)', 'rgba(56,189,248,0.52)'), 480)
+      .firstChild.animate([{ transform: 'scale(0.2)', opacity: 1 }, { transform: 'scale(1.15)', opacity: 0 }], { duration: 460, easing: 'cubic-bezier(0.15,0.8,0.3,1)', fill: 'forwards' });
+    particles(fx, Array.from({ length: 22 }, () => {
+      const a = rnd(0, TAU), d = rnd(0.25, 1.05) * PX;
+      return { x: targetPt.x + Math.cos(a) * d * 0.5, y: targetPt.y + 10, dx: Math.cos(a) * d * 0.6, dy: -rnd(28, 72), size: rnd(6, 12), color: pick(['#fbbf24', '#38bdf8', '#fde68a']), core: '#ffffff', s0: 0.9, s1: 0.25, dur: rnd(520, 780), delay: rnd(0, 120) };
+    }), 840);
+    ctx.after(120, () => {
+      ctx.onLift?.();
+      const sp = ctx.avHost?.host?.spriteOf?.(targetId);
+      if (sp) sp.animate([{ filter: 'brightness(2) drop-shadow(0 0 12px #fbbf24)' }, { filter: 'none' }], { duration: 420 });
+      (result?.effects || []).forEach(e => ctx.revealEffect?.(e, true));
+      floatText(fx, targetPt.x, targetPt.y - 36, '✨ 救援 · 扶起 +1 HP', '#fef3c7', '#b45309', { ms: 860, size: 14 });
+    });
+    return ctx.wait(840);
+  },
+};
+
+const symbioticHealingMist = {
+  id: 'symbiotic-healing-mist', grade: 'L3', fxTags: ['共生愈合雾'], regionTypes: ['heal'],
+  timeline: { chargeMs: 900, totalMs: 2350, fullscreen: true, darken: false },
+  cues: [{ key: 'sfx_heal_mist_charge', vol: 0.56 }, { key: 'sfx_heal_mist_bloom', vol: 0.68 }, { key: 'sfx_heal_mist_pad', vol: 0.52 }],
+  prepareKeys() { return this.cues.map(c => c.key); },
+  async play(ctx) {
+    const { fx, result } = ctx;
+    const region = (ctx.regions || []).find(r => r.type === 'heal') || (result.events || []).find(ev => ev.type === 'region-created')?.region || null;
+    const shape = result.query?.shape || {};
+    const bm = region ? region.center : (shape.center || result.aim);
+    const R = (region ? region.radius : (shape.radius || 3)) * PX;
+    const c = worldPx(ctx.centerOf(ctx.casterId)), b = worldPx(bm);
+    const MIST_C = 'rgba(16,185,129,0.52)', MIST_CORE = 'rgba(110,231,183,0.56)';
+    fx.sfx('sfx_heal_mist_charge', 0.56);
+    tint(fx, 'radial-gradient(circle at 50% 55%,rgba(16,185,129,0.28),rgba(6,78,59,0.72))', { inMs: 650, holdMs: 1200, outMs: 500, peak: 0.36 });
+    const rune = fx.ground(runeHtml(fx.uid(), c.x, c.y, 1.65 * PX, '#10b981', '#fde68a', 'ᛒᛖᚱᚲᚨᚾᛟ'), 1350);
+    grow(rune.firstChild, { ms: 1350, s0: 0.3, s1: 1, hold: 0.72 });
+    spin(rune.querySelector('[data-fx=spin]'), 140, 1350, 'cubic-bezier(0.3,0,0.2,1)');
+    particles(fx, Array.from({ length: 20 }, () => {
+      const a = rnd(0, TAU), d = rnd(1.5, 2.4) * PX;
+      return { x: c.x + Math.cos(a) * d, y: c.y - 10 + Math.sin(a) * d, dx: -Math.cos(a) * d, dy: -Math.sin(a) * d, size: rnd(7, 14), color: pick(['#34d399', '#fde68a', '#6ee7b7']), core: '#fef9c3', s0: 1, s1: 0.2, o0: 0.9, dur: rnd(460, 720), delay: rnd(0, 220), ease: 'cubic-bezier(0.5,0,0.8,0.6)' };
+    }), 900);
+    const tele = fx.ground(ringHtml(b.x, b.y, R * 2, 'rgba(110,231,183,0.45)', 'rgba(253,230,138,0.3)'), 1100);
+    tele.firstChild.animate([{ transform: 'scale(1.15)', opacity: 0 }, { transform: 'scale(1)', opacity: 0.78 }], { duration: 820, fill: 'forwards' });
+    ctx.after(520, () => throwHealingVial(fx, { x: c.x, y: c.y - 22 }, b, 380));
+    if (!(await ctx.wait(900))) return false;
+    tele.firstChild.animate([{ transform: 'scale(1)', opacity: 0.78 }, { transform: 'scale(0.1)', opacity: 1 }], { duration: 100, fill: 'forwards' });
+    if (!(await ctx.wait(100))) return false;
+    tele.remove();
+    fx.sfx('sfx_heal_mist_bloom', 0.68);
+    ctx.after(80, () => fx.sfx('sfx_heal_mist_pad', 0.52));
+    fx.shake('light');
+    ctx.atmos?.burst();
+    webm(ctx, '207.webm', b.x, b.y - 18, R * 2.1, { ms: 1650, opacity: 0.94, cover: R * 2.1 });
+    webm(ctx, '313.webm', b.x, b.y, R * 2.4, { ms: 1650, opacity: 0.88, cover: R * 2.4 });
+    fx.top(ringHtml(b.x, b.y, R * 2.15, 'rgba(254,240,138,0.82)', 'rgba(52,211,153,0.45)'), 620)
+      .firstChild.animate([{ transform: 'scale(0.12)', opacity: 1 }, { transform: 'scale(1)', opacity: 0 }], { duration: 580, easing: 'cubic-bezier(0.1,0.8,0.3,1)', fill: 'forwards' });
+    particles(fx, Array.from({ length: 24 }, () => {
+      const a = rnd(0, TAU), d = rnd(0.25, 0.92) * R;
+      return { x: b.x, y: b.y, dx: Math.cos(a) * d, dy: Math.sin(a) * d, size: rnd(56, 100), color: MIST_C, core: MIST_CORE, o0: 0.82, s0: 0.3, s1: 1.35, dur: rnd(680, 960), ease: 'cubic-bezier(0.1,0.7,0.3,1)' };
+    }), 1050, 'ground');
+    if (region) ctx.after(60, () => ctx.revealRegion(region.id));
+    (result.effects || []).forEach((e, idx) => {
+      ctx.after(140 + idx * 75, () => {
+        ctx.revealEffect(e, true);
+        const tp = worldPx(ctx.centerOf(e.targetId));
+        particles(fx, Array.from({ length: 8 }, () => ({ x: tp.x + rnd(-16, 16), y: tp.y + 8, dx: rnd(-8, 8), dy: -rnd(26, 54), size: rnd(5, 9), color: pick(['#6ee7b7', '#fde68a']), core: '#fef9c3', s0: 0.9, s1: 0.25, dur: rnd(500, 760) })), 820);
+      });
+    });
+    particles(fx, Array.from({ length: 18 }, () => {
+      const a = rnd(0, TAU), d = rnd(0.2, 0.85) * R;
+      return { x: b.x + Math.cos(a) * d, y: b.y + Math.sin(a) * d * 0.7, dx: rnd(-12, 12), dy: -rnd(30, 68), size: rnd(6, 11), color: pick(['#34d399', '#fde68a']), core: '#ffffff', s0: 0.9, s1: 0.2, dur: rnd(650, 950), delay: rnd(120, 480) };
+    }), 1300);
+    return ctx.wait(1350);
+  },
+};
+
+const soundOfTruth = {
+  id: 'sound-of-truth', grade: 'L2', fxTags: ['真实之音'],
+  timeline: { chargeMs: 320, totalMs: 1180, fullscreen: false, darken: false },
+  cues: [{ key: 'sfx_truth_fork', vol: 0.66 }, { key: 'sfx_truth_chime', vol: 0.68 }, { key: 'sfx_truth_dispel', vol: 0.62 }, { key: 'sfx_truth_wind', vol: 0.50 }],
+  prepareKeys() { return this.cues.map(c => c.key); },
+  async play(ctx) {
+    const { fx, result } = ctx;
+    const cm = ctx.centerOf(ctx.casterId), c = worldPx(cm);
+    const R = (result.query?.shape?.radius || 3) * PX;
+    fx.sfx('sfx_truth_fork', 0.66);
+    const forkLayer = fx.top(tuningForkHtml(fx.uid(), c.x, c.y - 44, 72), 680);
+    fx.top(ringHtml(c.x, c.y - 36, 2.2 * PX, 'rgba(103,232,249,0.65)', 'rgba(248,250,252,0.4)'), 340)
+      .firstChild.animate([{ transform: 'scale(1.2)', opacity: 0 }, { transform: 'scale(0.18)', opacity: 0.95 }], { duration: 310, easing: 'cubic-bezier(0.5,0,0.8,0.6)', fill: 'forwards' });
+    if (!(await ctx.wait(320))) return false;
+    forkLayer.firstChild?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, fill: 'forwards' });
+    fx.sfx('sfx_truth_chime', 0.68);
+    ctx.after(40, () => fx.sfx('sfx_truth_dispel', 0.62));
+    ctx.after(140, () => fx.sfx('sfx_truth_wind', 0.50));
+    fx.shake('light');
+    webm(ctx, '436.webm', c.x, c.y, R * 2.25, { ms: 920, rate: 1.35, opacity: 0.95, cover: R * 2.25 });
+    webm(ctx, '131.webm', c.x, c.y, R * 2.1, { ms: 760, rate: 1.0, opacity: 0.9, cover: R * 2.1 });
+    [0, 120].forEach(d => {
+      fx.top(ringHtml(c.x, c.y, R * 2.05, 'rgba(248,250,252,0.9)', 'rgba(34,211,238,0.45)'), 560 + d)
+        .firstChild.animate([{ transform: 'scale(0.1)', opacity: 1 }, { transform: 'scale(1.05)', opacity: 0 }], { duration: 520, delay: d, easing: 'cubic-bezier(0.12,0.8,0.28,1)', fill: 'both' });
+    });
+    const cleared = (result.events || [])
+      .filter(ev => ev.type === 'region-trimmed' || (ev.type === 'region-expired' && ev.reason === 'dispelled'))
+      .reduce((sum, ev) => sum + (ev.count || ev.region?.cells?.length || 0), 0);
+    ctx.after(90, () => {
+      ctx.syncRegions?.();
+      floatText(fx, c.x, c.y - 42, cleared > 0 ? '🔊 真实之音 · 驱雾 ' + cleared + ' 格' : '🔊 真实之音 · 共鸣清场', '#e0f2fe', '#0284c7', { ms: 880, size: 14 });
+    });
+    particles(fx, Array.from({ length: 24 }, () => {
+      const a = rnd(0, TAU), d = rnd(0.3, 1.0) * R;
+      return { x: c.x + Math.cos(a) * d * 0.4, y: c.y + Math.sin(a) * d * 0.4, dx: Math.cos(a) * d * 0.7, dy: Math.sin(a) * d * 0.5 - rnd(14, 34), size: rnd(5, 10), color: pick(['#f8fafc', '#67e8f9', '#fde68a']), core: '#ffffff', s0: 1, s1: 0.2, dur: rnd(460, 740), delay: rnd(40, 180) };
+    }), 840);
+    return ctx.wait(860);
+  },
+};
+
+export const DEFAULT_FX_ENTRIES = [arsenicShot, holyJudgment, thunderStorm, fireBlast, lingFengShu, nakTithBarrier, isisEmbrace, sandArmor, meleeHeavy, rangedHeavy, slugShot, gunshotPierce, strafeBurst, kruppSnipe, harmonyWard, silenceField, shatterEcho, sekhmetWrath, bastetOpal, strangeConch, highSummon, scorpionKey, xenonBlightFog, incendiaryBottle, vitalFlow, sanctumVeil, symbioticHealingMist, soundOfTruth, rescueLift, healMend, fogBurst, rlyehSediment, fireDomain, poisonDomain, selfBoost, aoeHeal, allyBuff, pureDebuff, chargeDash, roarWave, polarBlizzard, temporalQuake, dimensionRift, marcherCharge, marcherRoar, waterBolt, curseBeam, ...basicAttacks, enemyGroupAttack, neutralImpact, zheYing, mirrorCounter, wizardShield, reactionKanpo, SONIC_JAM, reactionSheshen, reactionGuard, evadeGlide, holyVow, stormGather, frostGather, riftGather, kruppAim, sekhmetVow];
 export function getFxTagOptions() {
   return [...new Set(DEFAULT_FX_ENTRIES.flatMap(entry => entry.fxTags || []))].map(name => ({ name, label: name }));
 }

@@ -865,6 +865,7 @@ export function createActionDirector(deps) {
       finisherBreakOn: id => (byId.get(id)?.segments || [byId.get(id)]).some(seg => kill.lethal.has(seg) && damageType(seg) === '近战' && killSound(seg) === 'hitDown'),
       after: (ms, fn) => scope().after(ms, fn),
       reveal, revealSegment, revealEffect, revealGuard, revealRule, revealRegion,
+      syncRegions: () => syncRegions(battleOf()?.snapshot()?.regions || lastRegions),
       awaitCounters: () => counterRun,
       awaitShotFeedback: async () => {
         await Promise.all(reactionRuns);
@@ -1064,6 +1065,23 @@ export function createActionDirector(deps) {
     await sandbox.guideTo([c], { ms: 240 });
     if (!(await prepareAudio(READY_AUDIO))) return false;
     return playReadyFx({ fx: makeFx('K'), unitId, centerOf, wait });
+  }
+
+  // 救援扶起演出：规则已结算扶起（battle.rescue），本层播放 L2 暖金青白扶起演出
+  async function playRescue(casterId, targetId, result = null, onLift = null) {
+    const entry = registry.resolve({ kind: 'rescue', fxTag: '救援' });
+    if (!entry) return true;
+    const pts = [centerOf(casterId), centerOf(targetId)].filter(Boolean);
+    if (pts.length) await sandbox.guideTo(pts, { ms: 260 });
+    if (!(await prepareAudio(entry.prepareKeys ? entry.prepareKeys({}) : []))) return false;
+    const s = scope();
+    if (!s || !s.isLive) return false;
+    return entry.play({
+      result: result || { casterId, aim: centerOf(targetId), effects: [] },
+      casterId, targetId, hits: [{ targetId }], av, avHost, sandbox,
+      fx: makeFx('D'), wait, after: (ms, fn) => scope().after(ms, fn),
+      centerOf, onLift,
+    });
   }
 
   // 规则雾区格内的单位（占地任一格落入即算；只读规则站位）
@@ -1448,6 +1466,6 @@ export function createActionDirector(deps) {
       if (ev.type === 'barrier-damaged') lockedBarriers.set(ev.barrierId, (lockedBarriers.get(ev.barrierId) || 0) + 1);
     }
   }
-  return { playMove, playJump, playShove, playTransfer, playWindup, playAttack, playPrepare, playReady, syncRegions, playFieldFeedback, playStatusTick, playVariantFloat, playStatusExpired, playStunSkip, syncBarriers, syncPreparations, holdRegions, holdGuards, wait, resolveAttackIdentity, resolveWindupKind,
+  return { playMove, playJump, playShove, playTransfer, playWindup, playAttack, playPrepare, playReady, playRescue, syncRegions, playFieldFeedback, playStatusTick, playVariantFloat, playStatusExpired, playStunSkip, syncBarriers, syncPreparations, holdRegions, holdGuards, wait, resolveAttackIdentity, resolveWindupKind,
     runAttackLive, driveAttack, cancelAttack, playChargeCutin, playExecution, executionKills, ageMarks };
 }
