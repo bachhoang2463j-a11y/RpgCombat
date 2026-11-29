@@ -3728,3 +3728,10 @@
 - **涉及文件**：`README.md`。
 - **验证**：master README 与 tactics 分支 e91dadb 版本一致（含 §14 批次摘要表）；§14 中指向 doc/tactics/STATUS.md 的跨线说明为语义指引，master 分支上该文件随 tactics 线存在。
 - **目的 vs 现状**：一致——master = 回合制代码 v12.16 + README v12.16 + 双线纪律；战棋全套文档与日志在 tactics 分支。
+
+## [LOG-305] 2026-11-29 — v12.17：对齐战棋 DeepSeek 关闭思考请求（1c7b646）
+
+- **核心目的**：私有端口实测两个 4.1f 对布尔 `thinking: false` 仍返回思考；沿用战棋已验证的结构化请求。
+- **变更行为**：对话勾选后，DeepSeek 使用 `thinking: { type: 'disabled' }`，其他模型保留布尔 `false`；不勾选仍不发送该字段。修正面板提示，维护版构建升级 v12.17，公开归档不变。
+- **涉及文件**：`index.html`、`regex-前端战斗v12_17.json`（替代 v12.16）、`integration-test/harness.html`。
+- **验证**：源码及产物实际请求函数各 5/5，产物结构/围栏/实体/内网/monsterAttack 专项 52/52。IAB 源码唯一全量 3457 通过、1 项因测试服务漏挂 OpeningSetup 夹具超时；补夹具仅复跑第 43 组 12/12，无剩余失败。未再发送私有端口请求，未改 README。
