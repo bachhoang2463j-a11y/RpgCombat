@@ -1322,3 +1322,9 @@
 - 文件：`tactics/src/{range,movement,battle,class-passives,ai,main,range-overlay,action-director,fx-library,editor-panel,protocol}.mjs`、典型对局 YAML、战棋测试与打包验证脚本、`tactics/mvp-standalone.html`。
 - 验证：专项 16/16、典型成品 68/68、Phase4 成品 11/11，79 模块、单脚本且零外部 import。成品 SHA256 `5d3e2787503b546bfd4e12809571f50779daa44eb10cac24317d96c8144efc53`。IAB 最终包实际选择【碎骨连打】、锁敌并转火，两段从 (2,3)→(4,3)→(4,5)，敌人分别掉 78、60 HP，5 米移动额度不变。全量在基线已有的 FB-AV09/10 中止；分组补测的 TA-UI2、AVP-C06 亦在本轮开始前可复现。雷电前台有其他应用，未接管；未进真酒馆或真 Chrome，README 未改。
 - 目的 vs 现状：贴脸、位移、转火和 TP 档位已由专项与成品闭环验证；未将全量标为全绿。
+
+## 2026-11-30 · 【救援】【共生愈合雾】【真实之音】SVG/WebM 特效与实录音效演练 Demo（83bac7a）
+- 目的：按战棋 `GRADE_BUDGETS` 分级制作【救援】(L2 · 1120ms)、【共生愈合雾】(L3 · 2350ms)、【真实之音】(L2 · 1180ms) 独立演示 Demo，未改动正式战棋源码、母版与 `mvp-standalone.html`。
+- 资产与音频：从 `webm_effects_index.md` 选取 6 个无黑底/无裁切透明 WebM（`353/098/207/313/436/131`）；复用 `my_assets`/资源库实录音效并从 Mixkit 补抓裁切 4 条 MP3（经 `ffmpeg` 静音裁切与响度归一化，逐条多模态 `read_file` 实听筛选，淘汰气泡杂音 `mx_1317`），全部落盘至 `tactics/demo-rht-assets/`。
+- 文件：`tactics/demo-rht-vfx.html`、`tactics/demo-rht-vfx.mjs`、`tactics/tools/serve-rht-demo.cjs`、`tactics/demo-rht-assets/*`（15 个音视频资产）。
+- 验证：`node --check` 与三项 `checkBudget` 均通过（L2/L3/L2 峰值 `0.68`）；内置浏览器访问 `http://127.0.0.1:8128/tactics/demo-rht-vfx.html` 实机验证置倒地→救援扶起、共生愈合雾铺设常驻 `heal` 领域、铺设测试浓雾→真实之音精准裁除 3m 内雾格及重置复位全部通过，零 JS 报错、零 404，标签页与本地预览服务保留供用户查看。
