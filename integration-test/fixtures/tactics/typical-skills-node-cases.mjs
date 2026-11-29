@@ -150,20 +150,19 @@ function run() {
     const alwaysCritRng = () => 0.01;
     const elliott = data.units.find(u => u.name === '埃利奥特');
     const frank = data.units.find(u => u.name === '弗兰克');
-    const fork = elliott.items.find(i => i.name === '安魂曲音叉');
-    const shatter = itemAsSkill(fork, fork.children.find(c => c.name === '碎裂之响'));
+    const debuff = { name: '暴击降防探针', type: '[降防]', power: 20, critRate: 5, guaranteedHit: true, range: { type: '全域' } };
     const shieldSkill = elliott.skills.find(s => s.name === '巫师护盾');
     const krupp = frank.skills.find(s => s.name === '克虏伯1918型');
-    const { b: b1, target: t1 } = createCase(elliott, shatter);
+    const { b: b1, target: t1 } = createCase(elliott, debuff);
     b1.ctx.random && (b1.ctx.random = alwaysCritRng);
     const b1Crit = createBattle({
       units: structuredClone(b1.ctx.units), placementsById: structuredClone(b1.ctx.placementsById),
       scene, random: alwaysCritRng, summonProvider: data.summonProvider,
     });
     b1Crit.start();
-    const r1 = drive(b1Crit.beginAttack(shatter, { ...unitCenter(b1Crit.ctx.placementsById.target, t1.footprint), targetId: 'target' }));
+    const r1 = drive(b1Crit.beginAttack(debuff, { ...unitCenter(b1Crit.ctx.placementsById.target, t1.footprint), targetId: 'target' }));
     const defEff = (r1.effects || []).find(e => e.kind === 'buff' && e.field === 'def');
-    cases.push(result('TT-SKILL[D1-1] 碎裂之响暴击降防翻倍(-40)', r1.ok && r1.crit === true && defEff?.value === -40, JSON.stringify({ crit: r1.crit, defEff })));
+    cases.push(result('TT-SKILL[D1-1] 全域减益暴击降防翻倍(-40)', r1.ok && r1.crit === true && defEff?.value === -40, JSON.stringify({ crit: r1.crit, defEff })));
 
     const b2 = createBattle({
       units: [

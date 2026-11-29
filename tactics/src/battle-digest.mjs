@@ -4,10 +4,10 @@ import { createNarrativeNames, injuryOf, woundOf } from './battle-narrative.mjs'
 const shieldTier = ratio => ratio <= 0 ? '破碎' : ratio < 0.25 ? '告急' : ratio < 0.4 ? '削薄' : ratio < 0.75 ? '有磨损' : '完好';
 const ending = { victory: '胜利', defeat: '失败', retreat: '撤离', ended: '战斗结束', destroyed: '已清场',
   annihilated: '胜利：敌方全灭', subdued: '胜利：敌方全被制服', defeated: '胜利：敌方已被击败', evacuated: '撤离成功' };
-const fieldNames = { fog: '浓雾领域', fire: '火焰领域', poison: '中毒领域' };
-const fieldEnd = { expired: '消散', replaced: '被替换', dismissed: '撤销', broken: '破碎' };
+const fieldNames = { fog: '浓雾领域', fire: '火焰领域', poison: '中毒领域', heal: '治疗领域' };
+const fieldEnd = { expired: '消散', replaced: '被替换', dismissed: '撤销', dispelled: '被驱散', broken: '破碎' };
 const statusNames = { atk: '攻击变化', def: '防御变化', spd: '速度变化', hit: '命中变化', eva: '闪避变化',
-  taunt: '警戒变化', damageGuard: '免伤', defend: '防御姿态', exposure: '暴露', counter: '反击架势',
+  taunt: '警戒变化', damageGuard: '免伤', defend: '防御姿态', exposure: '暴露', move: '降移', counter: '反击架势',
   flying: '飞行', burn: '燃烧', poison: '中毒', paralyze: '麻痹', concealAtk: '隐匿急袭', variant: '特性' };
 export const narrativeStatusName = buff => buff.variant || statusNames[buff.type];
 const statusEnd = { expired: '消退', replaced: '被替换', dispelled: '被驱散', consumed: '已耗去' };
@@ -31,6 +31,7 @@ function describeEvent(event, nameOf) {
   const ward = '结界' + skill(barrier?.skillName);
   switch (event.type) {
     case 'region-created': return nameOf(region.casterId) + ' 展开' + fieldNames[region.type] + skill(region.skillName);
+    case 'region-trimmed': return nameOf(event.casterId) + ' 驱散部分技能浓雾';
     case 'region-expired': return nameOf(region.casterId) + ' 的' + fieldNames[region.type] + skill(region.skillName) + (fieldEnd[event.reason] || '结束');
     case 'barrier-created': return nameOf(barrier.casterId) + ' 展开' + ward;
     case 'barrier-removed': return ward + (fieldEnd[event.reason] || '结束');

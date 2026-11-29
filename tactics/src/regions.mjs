@@ -14,7 +14,8 @@ import { ROUND_TIME } from './scheduler.mjs';
 import { barrierAt, interception } from './barriers.mjs';
 
 const EPS = 1e-9;
-const REGION_TYPES = ['fog', 'fire', 'poison'];
+export const REGION_OPTIONS = [['poison', '毒素'], ['fire', '火焰'], ['fog', '浓雾'], ['heal', '治疗']];
+const REGION_TYPES = REGION_OPTIONS.map(([type]) => type);
 
 function unitById(ctx, id) { return ctx.units.find(u => u.id === id) || null; }
 function fpOf(ctx, u) { return ctx.footprintsById[u.id] || u.footprint || { width: 1, height: 1 }; }
@@ -44,7 +45,7 @@ function blindSlot(skill) {
 // 区域标签：施放时随技能槽存入领域，普通流程不再重复施加
 function regionTags(skill) {
   return skillSlots(skill)
-    .filter(s => s.definition && s.definition.kind !== 'attack' && s.definition.kind !== 'barrier')
+    .filter(s => s.definition && !['attack', 'barrier', 'clearFog'].includes(s.definition.kind))
     .map(s => ({ tag: s.tag, power: s.power, turns: s.turns, index: s.index }));
 }
 
@@ -69,7 +70,7 @@ export function fogAffects(ctx, region, unitOrPoint) {
 // 单位所处全部区域（按类型分组）；strength 取覆盖其占格的最高值
 export function regionsAt(ctx, unitId) {
   const unit = unitById(ctx, unitId);
-  const empty = { strength: 0, regionIds: [], blockedRegions: [], byType: { fog: [], fire: [], poison: [] } };
+  const empty = { strength: 0, regionIds: [], blockedRegions: [], byType: { fog: [], fire: [], poison: [], heal: [] } };
   if (!unit) return empty;
   const cells = cellsOfUnit(ctx, unit);
   if (!cells.length) return empty;
@@ -77,7 +78,7 @@ export function regionsAt(ctx, unitId) {
   let strength = 0;
   const regionIds = [];
   const blockedRegions = [];
-  const byType = { fog: [], fire: [], poison: [] };
+  const byType = { fog: [], fire: [], poison: [], heal: [] };
   for (const r of ctx.regions || []) {
     if (!r || !REGION_TYPES.includes(r.type) || !isActive(r, now)) continue;
     const s = keySet(r.cells || []);
@@ -137,7 +138,8 @@ export function createRegion(ctx, { caster, skill, query, now, type } = {}) {
   const blind = blindSlot(skill);
   let strength = 0;
   for (const tg of tags) if (Number(tg.power) > strength) strength = Number(tg.power);
-  if (blind) strength = Number(blind.power) || 0;
+  if (regionType === 'heal') strength = Math.max(0, ...tags.filter(tg => tg.tag === '回复').map(tg => tg.power));
+  else if (blind) strength = Number(blind.power) || 0;
   let turns = skill && skill.turns != null ? skill.turns : null;
   if (regionType === 'fog' && blind && blind.turns != null) turns = blind.turns;
   if (turns == null) turns = tags.reduce((m, tg) => (tg.turns != null && tg.turns > m ? tg.turns : m), 3);

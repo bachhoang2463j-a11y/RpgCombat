@@ -1,7 +1,7 @@
 {
   "artifact": "tactics/mvp-standalone.html",
-  "sha256": "e9076a8711f24000b074d40762b9d19cb240e58828f8cbce668ed871276795a0",
-  "bytes": 3335917,
+  "sha256": "4649c0100b6e6761ffa907433efa9792809880ac27d6fa5f85f73b7d249cb601",
+  "bytes": 3362829,
   "kind": "artifact-backend-only",
   "pageGate": "pending-frontend",
   "cases": [
@@ -36,7 +36,12 @@
       "detail": ""
     },
     {
-      "id": "编辑器特效清单来自注册表",
+      "id": "编辑器特效清单来自注册表并可搜索",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "领域选择、治疗周期和驱雾入包",
       "pass": true,
       "detail": ""
     },
@@ -167,6 +172,11 @@
     },
     {
       "id": "中文原值与独立属性保真",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "产物样本治疗物品和音叉新槽位按协议解析",
       "pass": true,
       "detail": ""
     },
@@ -324,6 +334,6 @@
       "detail": "[{\"moveTo\":{\"col\":6,\"row\":3},\"skill\":null,\"aim\":null,\"action\":null},6,{\"moveTo\":{\"col\":5,\"row\":3},\"skill\":null,\"aim\":null,\"action\":null},{\"col\":5,\"row\":3,\"facing\":270},{\"moveTo\":null,\"skill\":null,\"aim\":null,\"action\":\"wait\"}]"
     }
   ],
-  "passed": 63,
+  "passed": 65,
   "failed": 0
 }

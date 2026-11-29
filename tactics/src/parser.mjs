@@ -13,7 +13,7 @@ const ACTION_COST_NONE = { main: 0, aux: 0 };
 
 // ---------- 原版解析资产（index.html L3103-3136 / L18609-18641 移植） ----------
 
-const VARIANT_GRANT_NAMES = ['流体', '虚形', '破法', '要害', '防火', '耐毒', '钢体', '再生', '狂暴', '吸血', '荆棘', '复活'];
+const VARIANT_GRANT_NAMES = ['流体', '虚形', '破法', '要害', '防火', '耐毒', '钢体', '再生', '狂暴', '吸血', '荆棘', '复活', '飞行'];
 
 export function getGrantedVariantName(tag) {
   const m = String(tag || '').match(/^\[赋予[:：]([^\[\];]+)\]$/);
@@ -430,6 +430,8 @@ export function parseSkill(skillStr) {
   if (/\[不分敌友\]/.test(skillStr)) _explicit.push('affectsAll');
   if (ext.shift) _explicit.push('evadeShift');
   if (ext.displacements.length) _explicit.push('displacements');
+  const regionEffect = parseRegionTag(ext.text);
+  if (regionEffect) _explicit.push('regionEffect');
   if (ext.actionExplicit) _explicit.push('actionCost');
 
   // 显式范围缺尺寸按 S14 补齐（补齐值不标记 explicit）；补齐后 range 是唯一空间信息来源
@@ -449,7 +451,7 @@ export function parseSkill(skillStr) {
     if (marked) slotTargets = [marks[0] || null, marks[1] || null, marks[2] || null];
   }
 
-  return { name: name, cost: cost, hpCost: hpCost, tpCost: tpCost, charge: charge, delay: delay, haste: haste, maxUses: maxUses, usesRemaining: maxUses, cooldownTurns: cooldownTurns, slotTargets: slotTargets, hit: hit, turns: turns, slotTurns: slotTurnsArr[0], slotTurns2: slotTurnsArr[1], slotTurns3: slotTurnsArr[2], type: types[0], power: powers[0], type2: types[1], power2: powers[1], type3: types[2], power3: powers[2], isReaction: isReaction, reactionTarget: reactionTarget, kanpoTarget: kanpoTarget, sheshenTarget: sheshenTarget, damageType: damageType, isOthers: isOthers, guaranteedHit: guaranteedHit, switchTarget: switchTarget, ignoreRow: ignoreRow, critRate: critRate, fxTag: fxTag, barrierSub: barrierSub || (barrierMatch && damageType && ['近战', '远程', '法术'].includes(damageType) ? damageType : null), barrierArmor: barrierArmor, isHighTier: _isHighTier, isLegendary: _isLegendary, isPierce: isPierce, summonTarget: summonTarget, summonNoLimit: summonNoLimit, range, actionCost: ext.actionCost || ACTION_COST_DEFAULT, evadeShift: ext.shift, displacements: ext.displacements, regionEffect: parseRegionTag(ext.text), affectsAll, reactionSource: false, deathTag: null, _explicit: _explicit };
+  return { name: name, cost: cost, hpCost: hpCost, tpCost: tpCost, charge: charge, delay: delay, haste: haste, maxUses: maxUses, usesRemaining: maxUses, cooldownTurns: cooldownTurns, slotTargets: slotTargets, hit: hit, turns: turns, slotTurns: slotTurnsArr[0], slotTurns2: slotTurnsArr[1], slotTurns3: slotTurnsArr[2], type: types[0], power: powers[0], type2: types[1], power2: powers[1], type3: types[2], power3: powers[2], isReaction: isReaction, reactionTarget: reactionTarget, kanpoTarget: kanpoTarget, sheshenTarget: sheshenTarget, damageType: damageType, isOthers: isOthers, guaranteedHit: guaranteedHit, switchTarget: switchTarget, ignoreRow: ignoreRow, critRate: critRate, fxTag: fxTag, barrierSub: barrierSub || (barrierMatch && damageType && ['近战', '远程', '法术'].includes(damageType) ? damageType : null), barrierArmor: barrierArmor, isHighTier: _isHighTier, isLegendary: _isLegendary, isPierce: isPierce, summonTarget: summonTarget, summonNoLimit: summonNoLimit, range, actionCost: ext.actionCost || ACTION_COST_DEFAULT, evadeShift: ext.shift, displacements: ext.displacements, regionEffect, affectsAll, reactionSource: false, deathTag: null, _explicit: _explicit };
 }
 
 // S14 缺尺寸预设：显式直线缺长/宽 → 10/1；显式爆炸缺射程/半径 → 15/3。仅补缺失键。
@@ -591,6 +593,8 @@ export function parseItem(itemStr) {
   if (isPierce) _explicit.push('isPierce');
   if (ext.range) { _explicit.push('range'); ext.rangeExplicit.forEach(f => _explicit.push('range.' + f)); }
   if (ext.displacements.length) _explicit.push('displacements');
+  const regionEffect = parseRegionTag(ext.text);
+  if (regionEffect) _explicit.push('regionEffect');
   if (ext.actionExplicit) _explicit.push('actionCost');
 
   const affectsAll = /\[不分敌友\]/.test(ext.text);
@@ -608,7 +612,7 @@ export function parseItem(itemStr) {
     if (marked) slotTargets = [marks[0] || null, marks[1] || null, marks[2] || null];
   }
 
-  return { isItem: true, name: name, category: category, count: count, maxUses: maxUses, usesRemaining: maxUses, bindings: bindings, cost: cost, hpCost: hpCost, tpCost: tpCost, delay: delay, haste: haste, summonTarget: summonTarget, summonNoLimit: summonNoLimit, slotTargets: slotTargets, hit: hit, turns: turns, slotTurns: slotTurnsArr[0], slotTurns2: slotTurnsArr[1], slotTurns3: slotTurnsArr[2], type: types[0], power: powers[0], type2: types[1], power2: powers[1], type3: types[2], power3: powers[2], damageType: damageType, isOthers: isOthers, guaranteedHit: guaranteedHit, switchTarget: switchTarget, ignoreRow: ignoreRow, critRate: critRate, fxTag: fxTag, isHighTier: _isHighTier, isLegendary: _isLegendary, isPierce: isPierce, barrierSub: barrierSub || (barrierMatch && damageType && ['近战', '远程', '法术'].includes(damageType) ? damageType : null), barrierArmor: barrierArmor, range, actionCost: ext.actionCost || ACTION_COST_DEFAULT, evadeShift: ext.shift, displacements: ext.displacements, regionEffect: parseRegionTag(ext.text), affectsAll, reactionSource: false, deathTag: null, _explicit: _explicit };
+  return { isItem: true, name: name, category: category, count: count, maxUses: maxUses, usesRemaining: maxUses, bindings: bindings, cost: cost, hpCost: hpCost, tpCost: tpCost, delay: delay, haste: haste, summonTarget: summonTarget, summonNoLimit: summonNoLimit, slotTargets: slotTargets, hit: hit, turns: turns, slotTurns: slotTurnsArr[0], slotTurns2: slotTurnsArr[1], slotTurns3: slotTurnsArr[2], type: types[0], power: powers[0], type2: types[1], power2: powers[1], type3: types[2], power3: powers[2], damageType: damageType, isOthers: isOthers, guaranteedHit: guaranteedHit, switchTarget: switchTarget, ignoreRow: ignoreRow, critRate: critRate, fxTag: fxTag, isHighTier: _isHighTier, isLegendary: _isLegendary, isPierce: isPierce, barrierSub: barrierSub || (barrierMatch && damageType && ['近战', '远程', '法术'].includes(damageType) ? damageType : null), barrierArmor: barrierArmor, range, actionCost: ext.actionCost || ACTION_COST_DEFAULT, evadeShift: ext.shift, displacements: ext.displacements, regionEffect, affectsAll, reactionSource: false, deathTag: null, _explicit: _explicit };
 }
 
 // ---------- 组解析（原版 L18952-19061 移植） ----------
@@ -762,9 +766,9 @@ function parseItemObject(obj) {
 // ---------- 中文配置对象形态（典型对局样本）：名字/动作/标签/范围/区域/子技能 ----------
 
 const CN_RANGE_PARAM = { '射程': 'castRange', '半径': 'radius', '长度': 'length', '长': 'length', '宽度': 'width', '宽': 'width', '角度': 'angle' };
-const CN_REGION_TYPE = { '浓雾': 'fog', '火焰': 'fire', '中毒': 'poison', '坏死雾': 'poison' };
+const CN_REGION_TYPE = { '浓雾': 'fog', '火焰': 'fire', '中毒': 'poison', '毒素': 'poison', '坏死雾': 'poison', '治疗': 'heal' };
 function parseRegionTag(text) {
-  const m = text.match(/\[区域[:：](浓雾|火焰|中毒|坏死雾)\]/);
+  const m = text.match(/\[区域[:：](浓雾|火焰|中毒|毒素|坏死雾|治疗)\]/);
   return m ? { type: CN_REGION_TYPE[m[1]] } : null;
 }
 

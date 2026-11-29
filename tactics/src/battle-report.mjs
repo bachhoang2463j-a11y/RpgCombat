@@ -31,7 +31,7 @@ export function formatBattlePreparation(caster, prep, payment) {
 
 export function formatBattleField(field, casterName, action, now) {
   const barrier = field.integrity !== undefined;
-  const type = barrier ? '结界' : { fog: '浓雾领域', fire: '火焰领域', poison: '中毒领域' }[field.type];
+  const type = barrier ? '结界' : { fog: '浓雾领域', fire: '火焰领域', poison: '中毒领域', heal: '治疗领域' }[field.type];
   let text = casterName + ' 的' + type + '【' + field.skillName + '】' + action;
   if (action === '创建') {
     if (barrier) text += ' · 完整度' + field.integrity + '/' + field.maxIntegrity + ' · 护甲' + field.armor;
@@ -44,7 +44,7 @@ export function formatBattleField(field, casterName, action, now) {
 const STATUS_NAMES = {
   atk: '攻击变化', def: '防御变化', spd: '速度变化', hit: '命中变化', eva: '闪避变化',
   taunt: '仇恨变化', paralyze: '麻痹', damageGuard: '免伤', counter: '反击架势',
-  defend: '防御姿态', concealAtk: '隐匿急袭', flying: '飞行', burn: '燃烧', poison: '中毒', exposure: '暴露',
+  defend: '防御姿态', concealAtk: '隐匿急袭', flying: '飞行', burn: '燃烧', poison: '中毒', exposure: '暴露', move: '降移',
 };
 export function formatBattleStatusEnd(unitName, record, reason) {
   const label = record.variant || STATUS_NAMES[record.type] || record.type;
@@ -58,7 +58,7 @@ export function formatBattleEvent(event, nameOf) {
     case 'region-created':
       return formatBattleField(event.region, nameOf(event.region.casterId), '创建', event.at);
     case 'region-expired': {
-      const action = { replaced: '被替换', dismissed: '撤销', expired: '到期', ended: '结束' }[event.reason];
+      const action = { replaced: '被替换', dismissed: '撤销', dispelled: '被驱散', expired: '到期', ended: '结束' }[event.reason];
       return formatBattleField(event.region, nameOf(event.region.casterId), action, event.at);
     }
     case 'barrier-created':

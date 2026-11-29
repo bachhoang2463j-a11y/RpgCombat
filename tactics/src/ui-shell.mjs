@@ -8,7 +8,7 @@
 
 import { createRpgUi, RPG_UI_RAIL_HTML, RPG_UI_MENU_HTML, RPG_UI_TIP_HTML, RPG_UI_EDITOR_HTML } from './vendor/rpg-ui/rpg-ui.mjs';
 import { createReactionPrompt } from './reaction-prompt.mjs';
-import { normalizeEffectTag } from './effect-definitions.mjs';
+import { DAMAGE_CATEGORIES, normalizeEffectTag } from './effect-definitions.mjs';
 import { skillActionKind, actionPayment } from './actions.mjs';
 import { CLASS_STYLE } from './unit-style.mjs';
 import { createHeroFlameFx } from './hero-flame-fx.mjs';
@@ -105,7 +105,7 @@ export function buildShell(root) {
   };
   const rpgUi = createRpgUi({
     state: rpgState,
-    normalizeEffectTag,
+    normalizeEffectTag, damageCategories: DAMAGE_CATEGORIES,
     isSkillActionable: (hero, skill) => !!callCmd('canUse', skill),
     skillDisabledReason: (skill) => callCmd('skillReason', skill) || '不可用',
     prepareSkillTarget: (idx) => { uiSound('select'); callCmd('onSkill', idx); },

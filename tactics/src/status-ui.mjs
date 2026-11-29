@@ -14,6 +14,7 @@ const STAT = {
   hit: { icon: '🎯', name: '命', color: '#fde047', title: '命中' },
   eva: { icon: '💨', name: '避', color: '#5eead4', title: '回避' },
   spd: { icon: '⚡', name: '速', color: '#67e8f9', title: '速度' },
+  move: { icon: '👣', name: '移', color: '#67e8f9', title: '移动额度' },
 };
 const sign = v => (v >= 0 ? '+' : '') + v;
 const turnsText = (rem, consumable) => rem != null ? rem + '回' : consumable ? '1次' : '';

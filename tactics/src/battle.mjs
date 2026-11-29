@@ -247,9 +247,9 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     domainEvents.push(event);
     const report = formatBattleEvent(event, id => byId.get(id)?.name || id);
     if (report) addLog(report, { kind: 'event' }, seq - 1);
-    const visionChanged = ['unit-moved', 'unit-jumped', 'unit-charged', 'unit-teleported', 'unit-displaced', 'guard-committed', 'barrier-created', 'barrier-removed', 'region-created', 'region-expired', 'obstacle-destroyed'].includes(type);
+    const visionChanged = ['unit-moved', 'unit-jumped', 'unit-charged', 'unit-teleported', 'unit-displaced', 'guard-committed', 'barrier-created', 'barrier-removed', 'region-created', 'region-expired', 'region-trimmed', 'obstacle-destroyed'].includes(type);
     syncFocus(visionChanged);
-    if (['unit-moved', 'unit-charged', 'unit-teleported', 'unit-displaced', 'guard-committed', 'barrier-created', 'barrier-removed', 'region-created', 'region-expired'].includes(type)) syncFieldBlocks();
+    if (['unit-moved', 'unit-charged', 'unit-teleported', 'unit-displaced', 'guard-committed', 'barrier-created', 'barrier-removed', 'region-created', 'region-expired', 'region-trimmed'].includes(type)) syncFieldBlocks();
     return event;
   }
   function syncFieldBlocks() {
@@ -437,9 +437,14 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     return mark ? { stacks: mark.stacks, remaining: mark.remaining } : null;
   }
   function expose(caster, target) {
-    if (caster.side !== 'hero' || target.side !== 'enemy' || target.ref.hp <= 0) return;
+    if (caster.side === 'hero' && target.side === 'enemy') addExposure(target, 1);
+  }
+  function addExposure(target, amount) {
+    if (target.ref.hp <= 0 || amount <= 0) return 0;
     const marks = state.combatState.exposure || (state.combatState.exposure = {});
-    marks[target.id] = { stacks: Math.min(4, (marks[target.id]?.stacks || 0) + 1), remaining: 3, skipEnd: currentId() === target.id };
+    const stacks = Math.min(4, (marks[target.id]?.stacks || 0) + amount);
+    marks[target.id] = { stacks, remaining: 3, skipEnd: currentId() === target.id };
+    return stacks;
   }
   function finishExposureTurn(id) {
     const mark = exposureOf(id);
@@ -457,7 +462,14 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     return stats;
   }
   function moveDistanceOf(unit) {
-    return unit.ref.moveDistance * (hasFlying(ctx, unit) ? 1.5 : 1);
+    const base = unit.ref.moveDistance * (hasFlying(ctx, unit) ? 1.5 : 1);
+    return Math.max(0, buffsOf(unit.id).reduce((dist, buff) => buff.type === 'move' ? dist + buff.value : dist, base));
+  }
+  function syncMoveBudget(unit) {
+    if (!resources || currentId() !== unit.id) return;
+    const next = moveDistanceOf(unit) * resources.moveQuota;
+    resources.moveRemaining = Math.max(0, resources.moveRemaining + next - resources.baseMove);
+    resources.baseMove = next;
   }
   function refillBaseMovement(unit) {
     if (currentId() !== unit.id || !resources || !passiveOf(unit)?.refillMovement) return;
@@ -492,6 +504,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const i = list.indexOf(rec);
     if (i >= 0) {
       list.splice(i, 1);
+      if (rec.type === 'move') syncMoveBudget(byId.get(unitId));
       emit('status-removed', { attackId: currentAttackId(), unitId, kind: rec.type, reason,
         value: rec.value, variant: rec.variant, isConcealAtk: !!rec.isConcealAtk });
     }
@@ -506,6 +519,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const prev = list.find(b => b._key === key);
     const rec = Object.assign({}, buff, { _key: key, _source: source });
     if (prev) Object.assign(prev, rec); else list.push(rec);
+    if (buff.type === 'move') syncMoveBudget(target);
     if (takesOff) {
       resources.baseMove = moveDistanceOf(target) * resources.moveQuota;
       resources.moveRemaining = resources.baseMove + (resources.sprintRemaining || 0);
@@ -529,7 +543,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     registerBuff(target, { type: kind, value: strength, duration: turns }, source);
   }
   function negativeBuffsOf(unitId) {
-    return buffsOf(unitId).filter(b => b.type === 'poison' || b.type === 'burn' || b.type === 'paralyze' || b.type === 'stun'
+    return buffsOf(unitId).filter(b => b.type === 'poison' || b.type === 'burn' || b.type === 'paralyze' || b.type === 'stun' || b.type === 'move'
       || (b.type === 'def' && b.value < 0) || (b.type === 'hit' && b.value < 0)
       || (b.type === 'eva' && b.value < 0) || (b.type === 'atk' && b.value < 0) || (b.type === 'spd' && b.value < 0));
   }
@@ -542,7 +556,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     now: () => state.combatState.clock?.now || 0,
     addLog, random, currentAttackId, emit,
     buffsOf, statsOf, statusSource, nextStackSeq,
-    registerBuff, registerDot, dispelNegatives,
+    registerBuff, registerDot, dispelNegatives, addExposure,
     dispatchBattleClock,
     dispatchClock: (cmd, rc) => dispatchClock(state, cmd, rc),
     passiveOf: unit => CLASS_PASSIVES[unit.classType] || null,
@@ -598,11 +612,23 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const slot = { index: tag.index, tag: tag.tag, power: tag.power, turns, target: 'default', definition: def };
     applyBattleEffect({ caster: casterUnit, slot, targets: [target], skill, skillKey: region.sourceKey, multiplier: 1 });
   }
+  function inRegion(region, unit) {
+    return fogAffects(ctx, region, unit.id) && occupiedCells(placementsById[unit.id], unit.footprint)
+      .some(c => region.cells.some(rc => rc.col === c.col && rc.row === c.row));
+  }
+  function healRegion(region, caster) {
+    const targets = units.filter(unit => activeCombatant(unit) && unit.side === region.source.side
+      && unit.ref.hp < unit.ref.maxHp && inRegion(region, unit));
+    for (const tag of region.tags) {
+      if (tag.tag !== '回复') continue;
+      const slot = { ...tag, target: 'default', definition: effectDefinition(tag.tag) };
+      applyBattleEffect({ caster, slot, targets, skill: { name: region.skillName }, skillKey: region.sourceKey });
+    }
+  }
   // 共享闪避对抗：每领域每次只掷一次攻击骰，各目标分别掷闪避骰；进入不额外触发。
   function runRegionContest(region, casterUnit) {
     if (!region || !casterUnit || casterUnit.ref.hp <= 0) return [];
-    const targets = units.filter(t => t.ref.hp > 0 && t.side !== region.source.side && fogAffects(ctx, region, t.id)
-      && occupiedCells(placementsById[t.id], t.footprint).some(c => region.cells.some(rc => rc.col === c.col && rc.row === c.row)));
+    const targets = units.filter(t => t.ref.hp > 0 && t.side !== region.source.side && inRegion(region, t));
     if (!targets.length) return [];
     const cs = statsOf(casterUnit);
     const atkCap = Math.max(1, Math.floor((region.hit ?? 100) + cs.hit));
@@ -644,17 +670,38 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     dispatchClock(state, { type: 'removeStatus', unitId: barrier.casterId, source: barrierClockSource(barrier) });
     emit('barrier-removed', { barrierId: barrier.id, reason, barrier: structuredClone(barrier) });
   }
+  function endRegion(region, reason) {
+    dispatchClock(state, { type: 'removeStatus', unitId: region.casterId,
+      source: { casterId: region.casterId, skillId: 'area:' + region.type, effectId: 'region:' + region.type } });
+    emit('region-expired', { regionId: region.id, region, reason });
+  }
+  function clearFogCells(caster, cells) {
+    const keys = new Set(cells.map(c => cellKey(c.col, c.row)));
+    let cleared = 0;
+    for (const region of ctx.regions.slice()) {
+      if (region.type !== 'fog') continue;
+      const remaining = region.cells.filter(c => !keys.has(cellKey(c.col, c.row)));
+      if (remaining.length === region.cells.length) continue;
+      const count = region.cells.length - remaining.length;
+      cleared += count;
+      if (remaining.length) {
+        region.cells = remaining;
+        emit('region-trimmed', { regionId: region.id, region: structuredClone(region), casterId: caster.id, count });
+      } else {
+        ctx.regions.splice(ctx.regions.indexOf(region), 1);
+        endRegion(region, 'dispelled');
+      }
+    }
+    addLog(caster.name + ' · 【驱雾】' + (cleared ? '清除技能浓雾 ' + cleared + ' 格' : '范围内没有技能浓雾'));
+    return cleared;
+  }
   function clearRegions(casterId = null, skillName = null) {
     const removed = [];
     for (let i = ctx.regions.length - 1; i >= 0; i--) {
       const r = ctx.regions[i];
       if ((casterId == null || r.casterId === casterId) && (skillName == null || r.skillName === skillName)) removed.unshift(ctx.regions.splice(i, 1)[0]);
     }
-    for (const region of removed) {
-      dispatchClock(state, { type: 'removeStatus', unitId: region.casterId,
-        source: { casterId: region.casterId, skillId: 'area:' + region.type, effectId: 'region:' + region.type } });
-      emit('region-expired', { regionId: region.id, region, reason: 'ended' });
-    }
+    for (const region of removed) endRegion(region, 'ended');
   }
   function hasActiveField(skill) {
     const u = actor();
@@ -720,8 +767,13 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     } else if (ev.type === 'periodic-tick' && ev.kind === 'region' && !ev.suppressed) {
       const type = String(ev.source?.skillId || '').replace(/^area:/, '');
       const casterUnit = byId.get(ev.unitId);
-      const region = (ctx.regions || []).find(r => r.casterId === ev.unitId && r.type === type && (r.endAt == null || r.endAt > (ev.t ?? ctx.now())));
-      if (region && casterUnit) runRegionContest(region, casterUnit);
+      const now = ev.t ?? ctx.now();
+      const region = ctx.regions.find(r => r.casterId === ev.unitId && r.type === type
+        && (r.endAt == null || (type === 'heal' ? r.endAt >= now : r.endAt > now)));
+      if (region && casterUnit) {
+        if (type === 'heal') healRegion(region, casterUnit);
+        else runRegionContest(region, casterUnit);
+      }
     } else if (ev.type === 'periodic-tick' && ev.kind === 'periodic' && !ev.suppressed) {
       const target = byId.get(ev.unitId);
       if (activeCombatant(target)) {
@@ -753,6 +805,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       const i = list.findIndex(b => b._key === key);
       if (i >= 0) {
         const [removed] = list.splice(i, 1);
+        if (removed.type === 'move') syncMoveBudget(byId.get(ev.unitId));
         emit('status-removed', { unitId: ev.unitId, kind: removed.type, reason: 'expired',
           value: removed.value, variant: removed.variant, isConcealAtk: !!removed.isConcealAtk });
       }
@@ -2527,7 +2580,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       dispatchBattleClock({ type: 'applyStatus', unitId: u.id, source: clockSource,
         kind: 'region', duration: (createdRegion.endAt - ctx.now()) });
       emit('region-created', { attackId: currentAttackId(), region: structuredClone(createdRegion) });
-      runRegionContest(createdRegion, u);
+      if (type !== 'heal') runRegionContest(createdRegion, u);
     }
     if (slots.some(s => s.definition.kind === 'barrier')) {
       const result = createBarrier(ctx, u.id, eff, query);
@@ -2569,6 +2622,13 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       activeSegment = { slotIndex: slot.index, segmentIndex: shotIdx + (slot.attack ? 1 : 0),
         segmentId: runId + ':' + currentAttackId() + ':slot:' + slot.index + ':segment:' + (shotIdx + (slot.attack ? 1 : 0)) };
       bdg.barrierTargets = Object.fromEntries([...new Set(slot.targetIds || [])].map(id => [id, interception(ctx, u.id, id)]).filter(([, barrier]) => barrier));
+      if (def.kind === 'clearFog') {
+        const value = clearFogCells(u, activeQuery.cells);
+        const effect = { kind: 'clearFog', casterId: u.id, targetId: u.id, tag: slot.tag, slotIndex: slot.index, value };
+        emit('effect-resolved', effect);
+        effects.push(effect);
+        continue;
+      }
       if (def.kind === 'barrier' || createdRegion && (createdRegion.tags || []).some(tg => tg.tag === slot.tag)) continue;
       let targets = [];
       if (slot.target === 'self' || def.side === 'self') targets = u.ref.hp > 0 ? [u] : [];
@@ -2659,7 +2719,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         } else {
           // 效果槽：减益需命中门（自X/增益/必中例外）
           let ok = true;
-          if (def.debuff && !def.selfCost) {
+          if (def.debuff && !def.selfCost && !def.automatic) {
             const barrier = bdg.barrierTargets?.[target.id] || interception(ctx, u.id, target.id);
             if (barrier) {
               effects.push({ kind: 'blocked', ...blockEffect(u, target, slot, barrier) });

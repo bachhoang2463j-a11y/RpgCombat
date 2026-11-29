@@ -1082,13 +1082,16 @@ export function createActionDirector(deps) {
     const L = fxLayers();
     const live = new Set();
     for (const r of lastRegions) {
-      if (!r || !['fog', 'fire', 'poison'].includes(r.type)) continue;
+      if (!r || !['fog', 'fire', 'poison', 'heal'].includes(r.type)) continue;
       live.add(r.id);
       if (heldRegions.has(r.id)) continue;
       const sig = r.center.x + ',' + r.center.y + '|' + r.radius + '|' + r.endAt;
       const cur = regionNodes.get(r.id);
-      if (cur && cur.sig === sig) continue;
-      if (cur) fadeOutRegion(cur);
+      const trimmed = cur && cur.sig === sig && cur.region.cells.length !== r.cells.length;
+      if (cur && cur.sig === sig && !trimmed) continue;
+      if (trimmed) {
+        for (const layer of [cur.ground, cur.top]) { layer.remove(); s.removeNode(layer); }
+      } else if (cur) fadeOutRegion(cur);
       const fog = r.type === 'fog', html = (fog ? fogFieldHtml : elementFieldHtml)(r, 'r' + (++fxUid));
       const rec = { sig, region: r, ground: L.ground.layer(html.ground), top: L.top.layer(html.top) };
       const animate = fog ? animateFogField : animateElementField;

@@ -138,7 +138,7 @@ async function runTTData(deps = {}) {
   ok('TT 瓶子技能两名', bottle && Array.isArray(bottle.children) && bottle.children.length === 2 && bottle.children.map(c => c.name).join(',') === '瓶中之物,飞沙化甲', JSON.stringify(bottle && bottle.children && bottle.children.map(c => c.name)));
   ok('TT 子父名稳定无循环引用', bottle && bottle.children.every(c => c.parentItemName === '化尘者之瓶' && !('parentItem' in c)), JSON.stringify(bottle && bottle.children.map(c => c.parentItemName)));
   const fork = item(el, '安魂曲音叉');
-  ok('TT 音叉3次三子', fork && fork.maxUses === 3 && fork.children.length === 3, JSON.stringify(fork && { u: fork.maxUses, n: fork.children.length }));
+  ok('TT 音叉3次四子', fork && fork.maxUses === 3 && fork.children.length === 4, JSON.stringify(fork && { u: fork.maxUses, n: fork.children.length }));
   const bullet = item(el, '.32子弹');
   ok('TT 弹药绑定', bullet && bullet.category === '弹药' && bullet.bindings.length === 1 && bullet.bindings[0].skillName === '萨维奇三连发' && bullet.bindings[0].cost === 3, JSON.stringify(bullet && bullet.bindings));
 

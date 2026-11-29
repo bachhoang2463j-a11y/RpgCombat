@@ -67,6 +67,13 @@ function applyToTarget(rt, { caster, target, slot, def, power, turns, skill, ski
       rt.addLog(caster.name + ' 为 ' + target.name + ' 恢复 ' + ((ref.tp || 0) - before) + ' TP');
       return { kind: 'healTp', targetId: target.id, tag: slot.tag, value: (ref.tp || 0) - before, crit: multiplier > 1 };
     }
+    case 'exposure': {
+      if (target.side === caster.side) return null;
+      const stacks = rt.addExposure(target, Math.floor(power));
+      if (!stacks) return null;
+      rt.addLog(target.name + ' 被施加【暴露】 · 当前 ' + stacks + ' 层');
+      return { kind: 'exposure', targetId: target.id, tag: slot.tag, stacks };
+    }
     case 'buff': {
       // 减益为负值；自X 固定代价不做倍率放大（power 原值）、始终落地（上游已保证）
       const negative = !!def.debuff || slot.target === 'self' && def.selfCost;

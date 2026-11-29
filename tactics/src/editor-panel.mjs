@@ -12,6 +12,7 @@
 import { RANGE_TYPES, CONFIG_PACKAGE_PERSIST_KEYS } from './protocol.mjs';
 import { CLASS_STYLE } from './unit-style.mjs';
 import { normalizeEffectTag } from './effect-definitions.mjs';
+import { REGION_OPTIONS } from './regions.mjs';
 import { getFxTagOptions } from './fx-library.mjs';
 import { BATTLE_SETTING_MAX, normalizeBattleSettings } from './battle-settings.mjs';
 
@@ -76,23 +77,30 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
       '<label><span>范围</span><select id="edit-' + ns + '-rtype" data-ed-rtype="' + ns + '" class="edit-input-game text-amber-300 font-bold text-[10px] py-0.5">' +
         '<option value=""' + (!type ? ' selected' : '') + '>按伤害类型推导(S14)</option>' + RANGE_TYPES_SEVEN.map(t => '<option value="' + t + '"' + (t === type ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
       fields +
+      '<label><span>领域</span><select id="edit-' + ns + '-region" class="edit-input-game text-emerald-300 font-bold text-[10px] py-0.5">' +
+        [['', '无'], ...REGION_OPTIONS].map(([v, label]) => '<option value="' + v + '"' + (v === (s.regionEffect?.type || '') ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>' +
       '<label><span>行动</span><select id="edit-' + ns + '-act" class="edit-input-game text-cyan-300 font-bold text-[10px] py-0.5"><option value="main"' + (aux ? '' : ' selected') + '>◆ 主行动</option><option value="aux"' + (aux ? ' selected' : '') + '>◇ 辅助行动</option></select></label>' +
       '<label title="敌方大招充能：每个自然行动末 +1，满后下次行动优先释放；与[延迟]准备无关"><span>充能</span><input type="number" min="0" id="edit-' + ns + '-charge" value="' + (s.charge || 0) + '" class="edit-input-game w-12 font-mono-num text-right text-cyan-100 text-[10px] py-0.5 px-1"><em>回合</em></label></div>' +
       slotSelfHtml(ns, s);
   }
-  function fxOptions(value, inferred = false) {
+  function fxCombo(ns, value, inferred = false) {
     if (value === '无') value = '';
     const options = [...getFxTagOptions()];
     if (value && !options.some(({ name }) => name === value)) {
       options.push({ name: value, label: value + '（未知特效）' });
     }
-    return [{ name: '', label: '特效:无' }, ...options].map(({ name, label }) =>
-      '<option value="' + E(name) + '"' + ((value || '') === name ? ' selected' : '') + '>' + E(inferred && name && name === value ? label + '（推断）' : label) + '</option>').join('');
+    options.unshift({ name: '', label: '特效:无' });
+    const labelOf = ({ name, label }) => inferred && name && name === value ? label + '（推断）' : label;
+    const current = options.find(o => o.name === (value || ''));
+    const id = 'edit-' + ns + '-fxTag';
+    return `<button type="button" onclick="openSkillTypeCombo('${id}', this)" class="edit-input-game skill-type-combo min-w-0 w-full text-yellow-300 font-bold text-xs py-1 flex items-center justify-between gap-1"><span class="truncate">` +
+      E(labelOf(current)) + '</span><span class="text-slate-500 shrink-0">▾</span></button><select id="' + id + '" data-combo="fx" class="hidden">' +
+      options.map(o => '<option value="' + E(o.name) + '"' + (o === current ? ' selected' : '') + '>' + E(labelOf(o)) + '</option>').join('') + '</select>';
   }
   function skillBody(ns, s) {
     const fields = rpgUi.buildSkillFormFieldsHtml(ns, s, '');
-    const fxSelect = /(<select id="edit-[^"]+-fxTag"[^>]*>)[\s\S]*?(<\/select>)/;
-    return moduleG(ns, s) + fields.replace(fxSelect, (_, open, close) => open + fxOptions(s.fxTag, s.fxTagInferred) + close);
+    const fxSelect = /<select id="edit-[^"]+-fxTag"[^>]*>[\s\S]*?<\/select>/;
+    return moduleG(ns, s) + fields.replace(fxSelect, () => fxCombo(ns, s.fxTag, s.fxTagInferred));
   }
 
   // 槽标签预览统一走官方规范名（输入别名可接受，显示只规范）：'[单体(枪击)]' → '[伤害(枪击)]'
@@ -101,7 +109,7 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
     const base = String(tag || '').replace(/[\[\]]/g, '').trim().replace(/[(（][^)）]+[)）]\s*$/, '');
     if (/^(?:伤害|穿透|散射|单体|群攻|群穿透|群散射|钝击|切割|枪击|霰弹|火焰|圣光|雷电|水流|冰霜|诅咒)$/.test(base)) return 't-slot-atk';
     if (/^(?:回复|单回|群回|治疗|回蓝|单回蓝|群回蓝|充能|单冲|群冲|护盾|单盾|群盾|加盾|驱散|群驱散|复活)$/.test(base)) return 't-slot-heal';
-    if (/^(?:降防|单降|群降|致盲|单盲|群盲|停滞|单滞|群滞|迟滞|弱攻|单弱|群弱|虚弱|缓速|单缓|群缓|减速|中毒|群中毒|燃烧|群燃烧|麻痹|群麻痹|眩晕|群眩晕|吸蓝|自盲|自降|自弱|自滞|自缓)$/.test(base)) return 't-slot-debuff';
+    if (/^(?:降防|单降|群降|致盲|单盲|群盲|停滞|单滞|群滞|迟滞|弱攻|单弱|群弱|虚弱|缓速|单缓|群缓|减速|降移|暴露|中毒|群中毒|燃烧|群燃烧|麻痹|群麻痹|眩晕|群眩晕|吸蓝|自盲|自降|自弱|自滞|自缓)$/.test(base)) return 't-slot-debuff';
     if (/^(?:肃正|召唤|嘲讽)/.test(base)) return 't-slot-ward';
     return 't-slot-buff';
   };
@@ -195,8 +203,7 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
       h += '<div class="sm:col-span-2 flex items-center gap-1"><span class="text-slate-400 text-[10px] whitespace-nowrap" id="' + ns + '-stock-label">' + stockLabel + '</span><input type="number" min="0" id="edit-' + ns + '-stock" value="' + stock + '" class="edit-input-game w-full font-mono-num text-right text-amber-200 py-1 text-[11px]"></div>';
       h += '<div class="sm:col-span-2 flex items-center gap-1"><span class="text-slate-400 text-[10px] whitespace-nowrap">属性</span><select id="edit-' + ns + '-dmgType" class="edit-input-game w-full text-orange-300 font-bold py-1 text-xs">' +
         [['', '无(近战)'], ['近战', '🗡️ 近战'], ['远程', '🎯 远程'], ['法术', '⚡ 法术']].map(([v, l]) => '<option value="' + v + '"' + ((it.damageType || '') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div>';
-      h += '<div class="sm:col-span-3 flex items-center gap-1"><span class="text-slate-400 text-[10px] whitespace-nowrap">特效</span><select id="edit-' + ns + '-fxTag" class="edit-input-game w-full text-yellow-300 font-bold py-1 text-xs">' +
-        fxOptions(it.fxTag, it.fxTagInferred) + '</select></div>';
+      h += '<div class="sm:col-span-3 flex items-center gap-1"><span class="text-slate-400 text-[10px] whitespace-nowrap">特效</span>' + fxCombo(ns, it.fxTag, it.fxTagInferred) + '</div>';
       h += '<div class="sm:col-span-12 flex items-center gap-1.5 flex-wrap">' + pill(ns + '-others', it.isOthers, 'border-emerald-500 text-emerald-300 bg-emerald-950/70', '👥', '他人') +
         pill(ns + '-guaranteed', it.guaranteedHit, 'border-rose-500 text-rose-300 bg-rose-950/70', '🎯', '必中') + pill(ns + '-legendary', it.isLegendary, 'border-amber-500 text-amber-300 bg-amber-950/70', '✦', '传奇') +
         pill(ns + '-highTier', !it.isLegendary && it.isHighTier, 'border-violet-500 text-violet-300 bg-violet-950/70', '⬥', '高阶') +
@@ -378,6 +385,8 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
     const rt = val(id('rtype'));
     if (!rt) s.range = null;
     else { const r = { type: rt }; for (const f of RANGE_FIELDS[rt]) { const v = val(id('r-' + f)); if (v !== '') r[f] = Number(v); } s.range = r; }
+    const region = val(id('region'));
+    s.regionEffect = region ? { type: region } : null;
     s.actionCost = val(id('act')) === 'aux' ? { main: 0, aux: 1 } : { main: 1, aux: 0 };
     s.charge = Math.max(0, num(id('charge')));
     (s.children || []).forEach((c, ci) => readSkill(ns + '-c-' + ci, c));

@@ -2,8 +2,8 @@
 // 由 tactics/tools/extract-rpg-ui.cjs 自动生成，请勿手改。
 // 源: index.html  sha256=5c1ab2a1a243bb7d7e79b4aca76026ad1058af2a74bf9dfbf8763ae8b13554e7
 // 入选声明 56 段: VARIANT_GRANT_NAMES@3103, VARIANT_GRANT_TIPS@3104, getGrantedVariantName@3112, SKILL_TYPES@3121, SKILL_TYPE_EDIT_OPTIONS@3139, TAG_EXPAND_MAP@3149, expandTagLabel@3169, tagDisplayLabel@3182, TAG_EFFECT_TIPS@3188, getTagTip@3256, tagTipAttrs@3272, ASSET_ORIGIN@3340, ASSET_BASE@3341, escapeHistoryHtml@3563, RLYEH_FOG_CLOUD_URL@15572, WEBM_FX_REGISTRY@16678, getEffectiveGroupChildren@19073, _queueUidCounter@20543, _prevQueueCurrentUid@20544, _roundStartGlowPending@20545, _recentSpeedChanges@20546, _TURN_QUEUE_ANIM_MS@20547, _TURN_QUEUE_EASE@20548, renderTurnQueue@20550, isItemUsable@26818, MENU_DAMAGE_TAGS@26978, isAttackSkill@26979, formatTagPill@26985, createSkillCard@27020, createSkillGroupCard@27156, updateSkillMenus@27199, closeAllSubMenus@27267, openBasicMenu@27272, closeBasicMenu@27273, openAttackSkillMenu@27276, closeAttackSkillMenu@27277, openSupportSkillMenu@27278, closeSupportSkillMenu@27279, ITEM_CATEGORY_META@27284, createItemCard@27290, updateItemMenu@27416, openItemMenu@27433, closeItemMenu@27439, closeSkillMenu@27445, buildEditorSkillTagPreview@27533, buildSkillFormFieldsHtml@27553, syncGrantSlotPower@27616, renderSkillTypeOptions@27627, closeSkillTypeCombo@27639, openSkillTypeCombo@27643, filterSkillTypeCombo@27662, applySkillTypeCombo@27677, togglePillClass@28478, _rcTipTimer@31334, showTagTipFor@31335, hideTagTip@31361
-// 宿主注入: state, isSkillActionable, prepareSkillTarget, teamBarrier, skillHasBarrierTag, hasEnoughBindings, isSummonBlockedByLimit, getHeroItemBindings, itemBindingKnowledge, itemStatus, prepareItemTarget, handleBasicAttack, handleBasicDefend, handleBasicRetreat, cancelTargeting, getSkillGroupChildren, prepareGroupedItemSkill, normalizeEffectTag
-// 宿主适配补丁: 技能卡挂全局索引（宿主补射程胶囊）×1; 物品父子卡共用物品判定与库存视图×1; 物品按实际费用悬停、灰态原因可读×1; 物品显示真实不可用原因×1; 物品子项不进普通技能索引×1; 物品变体数×1; 子用法复用物品卡而非技能卡×1; 库存耗尽仍可展开查看子项×1; SKILL_TYPES 去单群规范化×1; TAG_EXPAND_MAP 加规范标签显示名×1; 下拉当前值经 normalizeEffectTag 规范化×1; 攻击技能判定复用规则伤害槽×1; 移除不再使用的旧分类标签表×1; 胶囊配色识别规范伤害标签×1; 伤害标签悬浮说明×1; 行动条外层加 id（宿主安全区）×1; 内联 onclick → 委托×13; 防御/撤退禁用注明×2; 标签下拉浮层挂作用域×1
+// 宿主注入: state, isSkillActionable, prepareSkillTarget, teamBarrier, skillHasBarrierTag, hasEnoughBindings, isSummonBlockedByLimit, getHeroItemBindings, itemBindingKnowledge, itemStatus, prepareItemTarget, handleBasicAttack, handleBasicDefend, handleBasicRetreat, cancelTargeting, getSkillGroupChildren, prepareGroupedItemSkill, normalizeEffectTag, damageCategories
+// 宿主适配补丁: 技能卡挂全局索引（宿主补射程胶囊）×1; 物品父子卡共用物品判定与库存视图×1; 物品按实际费用悬停、灰态原因可读×1; 物品显示真实不可用原因×1; 物品子项不进普通技能索引×1; 物品变体数×1; 子用法复用物品卡而非技能卡×1; 库存耗尽仍可展开查看子项×1; SKILL_TYPES 去单群规范化×1; TAG_EXPAND_MAP 加规范标签显示名×1; 旧标签仅保留当前选值×1; 搜索同时支持特效和标签×1; 特效搜索提示×1; 特效按显示名回填×1; 赋予飞行选项×1; 赋予飞行提示×1; 攻击技能判定复用规则伤害槽×1; 移除不再使用的旧分类标签表×1; 胶囊配色识别规范伤害标签×1; 伤害标签悬浮说明×1; 行动条外层加 id（宿主安全区）×1; 内联 onclick → 委托×13; 防御/撤退禁用注明×2; 标签下拉浮层挂作用域×1
 // ==========================================
 /* eslint-disable */
 import { skillSlots } from '../../effect-definitions.mjs';
@@ -16,11 +16,11 @@ export function createRpgUi(host) {
   // ---- 宿主注入（战棋规则判定、瞄准入口、伪 state） ----
   const { state, isSkillActionable, prepareSkillTarget, skillHasBarrierTag, hasEnoughBindings, isSummonBlockedByLimit,
     getHeroItemBindings, itemBindingKnowledge, itemStatus, prepareItemTarget, handleBasicAttack, handleBasicDefend,
-    handleBasicRetreat, cancelTargeting, getSkillGroupChildren, prepareGroupedItemSkill, normalizeEffectTag } = host;
+    handleBasicRetreat, cancelTargeting, getSkillGroupChildren, prepareGroupedItemSkill, normalizeEffectTag, damageCategories = [] } = host;
   const teamBarrier = 0;
 
   // ---- 原版代码（原样） ----
-const VARIANT_GRANT_NAMES = ['流体', '虚形', '破法', '要害', '防火', '耐毒', '钢体', '再生', '狂暴', '吸血', '荆棘', '复活'];
+const VARIANT_GRANT_NAMES = ['流体', '虚形', '破法', '要害', '防火', '耐毒', '钢体', '再生', '狂暴', '吸血', '荆棘', '复活', '飞行'];
 
 const VARIANT_GRANT_TIPS = {
   '流体': '受到的远程伤害减半。', '虚形': '受到的近战伤害减半。',
@@ -28,7 +28,8 @@ const VARIANT_GRANT_TIPS = {
   '防火': '免疫后续燃烧状态施加。', '耐毒': '免疫后续中毒状态施加。', '钢体': '免疫后续眩晕状态施加。',
   '再生': '每回合首次行动前回复最大生命值的10%。', '狂暴': '生命值不高于30%时攻击力提升50%。',
   '吸血': '造成实质生命伤害时回复伤害量的30%。', '荆棘': '被近战命中时反弹50%实质伤害，护甲减免后保底10点。',
-  '复活': '有效期内遭致命伤以最大生命值的30%复活，本场仅一次，重施不恢复机会。'
+  '复活': '有效期内遭致命伤以最大生命值的30%复活，本场仅一次，重施不恢复机会。',
+  '飞行': '移动额度增加50%，可越过低障碍，但不能穿越实墙或关闭的门。'
 };
 
 function getGrantedVariantName(tag) {
@@ -36,7 +37,7 @@ function getGrantedVariantName(tag) {
   return m && VARIANT_GRANT_NAMES.includes(m[1].trim()) ? m[1].trim() : null;
 }
 
-const SKILL_TYPES = ['[无]', '[伤害]', '[伤害(爆炸)]', '[伤害(雷)]', '[伤害(火焰)]', '[伤害(枪击)]', '[伤害(毒雾)]', '[伤害(冰霜)]', '[伤害(风)]', '[伤害(光)]', '[伤害(刀砍)]', '[伤害(拳击)]', '[伤害(爪击)]', '[伤害(撕咬)]', '[伤害(毒液)]', '[治疗]', '[加攻]', '[加防]', '[加盾]', '[回蓝]', '[吸蓝]', '[充能]', '[加瞄]', '[降防]', '[致盲]', '[迟滞]', '[虚弱]', '[嘲讽]', '[反击]', '[再动]', '[回避]', '[闪避]', '[眩晕]', '[穿透]', '[散射]', '[散射(霰弹)]', '[免伤]', '[中毒]', '[燃烧]', '[麻痹]', '[加速]', '[减速]', '[自盲]', '[自降]', '[自弱]', '[自滞]', '[自缓]', '[驱散]', '[肃正]', '[肃正:近战]', '[肃正:远程]', '[肃正:法术]', ...VARIANT_GRANT_NAMES.map(name => `[赋予:${name}]`), '[必中]', '[转火]', '[突进]', '[众召]', '[高阶]', '[传奇]', '[神术]', '[近战]', '[远程]', '[法术]'];
+const SKILL_TYPES = ['[无]', '[伤害]', ...damageCategories.map(name => `[${name}]`), '[治疗]', '[加攻]', '[加防]', '[加盾]', '[回蓝]', '[吸蓝]', '[充能]', '[加瞄]', '[降防]', '[致盲]', '[迟滞]', '[虚弱]', '[嘲讽]', '[反击]', '[再动]', '[回避]', '[闪避]', '[眩晕]', '[穿透]', '[散射]', '[免伤]', '[中毒]', '[燃烧]', '[麻痹]', '[加速]', '[减速]', '[降移]', '[暴露]', '[驱雾]', '[自盲]', '[自降]', '[自弱]', '[自滞]', '[自缓]', '[驱散]', '[肃正]', '[肃正:近战]', '[肃正:远程]', '[肃正:法术]', ...VARIANT_GRANT_NAMES.map(name => `[赋予:${name}]`), '[必中]', '[转火]', '[突进]', '[众召]', '[高阶]', '[传奇]', '[神术]', '[近战]', '[远程]', '[法术]'];
 
 const SKILL_TYPE_EDIT_OPTIONS = SKILL_TYPES.filter(t => !['[必中]', '[转火]', '[突进]', '[众召]', '[高阶]', '[传奇]', '[神术]', '[近战]', '[远程]', '[法术]'].includes(t));
 
@@ -916,11 +917,12 @@ function syncGrantSlotPower(select) {
 }
 
 function renderSkillTypeOptions(curVal) {
-  const _nonSlot = new Set(['[必中]', '[转火]', '[突进]', '[众召]', '[高阶]', '[传奇]', '[神术]', '[近战]', '[远程]', '[法术]']);
-  curVal = (curVal && normalizeEffectTag) ? ('[' + normalizeEffectTag(curVal) + ']') : curVal;
-  const opts = (curVal && _nonSlot.has(curVal)) ? [curVal, ...SKILL_TYPE_EDIT_OPTIONS] : SKILL_TYPE_EDIT_OPTIONS;
-  // option 文本「可读名 [原标签]」，value 保持原始标签不变（保存同步零影响）
-  return opts.map(t => `<option value="${t}" ${curVal === t ? 'selected' : ''}>${t === '[无]' ? t : tagDisplayLabel(t.replace(/[\[\]]/g, '')) + ' ' + t}</option>`).join('');
+  const normalized = normalizeEffectTag?.(curVal);
+  const candidate = normalized ? '[' + normalized + ']' : '[无]';
+  const selected = SKILL_TYPE_EDIT_OPTIONS.includes(curVal) ? curVal : (SKILL_TYPE_EDIT_OPTIONS.includes(candidate) ? candidate : curVal);
+  const legacy = selected && !SKILL_TYPE_EDIT_OPTIONS.includes(selected)
+    ? `<option value="${escapeHistoryHtml(selected)}" selected data-legacy-current>${escapeHistoryHtml(selected)}</option>` : '';
+  return legacy + SKILL_TYPE_EDIT_OPTIONS.map(t => `<option value="${t}" ${selected === t ? 'selected' : ''}>${t === '[无]' ? t : tagDisplayLabel(t.replace(/[\[\]]/g, '')) + ' ' + t}</option>`).join('');
 }
 
 function closeSkillTypeCombo() {
@@ -937,7 +939,7 @@ function openSkillTypeCombo(selectId, btn) {
   const pop = document.createElement('div');
   pop.id = 'skill-type-combo-popup';
   pop.className = 'skill-type-combo-popup';
-  pop.innerHTML = `<input type="text" class="edit-input-game w-full text-cyan-200 text-[10px] py-1" placeholder="🔍 搜索标签…" oninput="filterSkillTypeCombo(this.value)" onkeydown="if(event.key==='Enter'){const _f=document.querySelectorAll('#skill-type-combo-popup .skill-type-combo-opt');if(_f.length)_f[0].click();}else if(event.key==='Escape'){closeSkillTypeCombo();}"><div class="skill-type-combo-list"></div>`;
+  pop.innerHTML = `<input type="text" class="edit-input-game w-full text-cyan-200 text-[10px] py-1" placeholder="🔍 搜索${sel.dataset.combo === 'fx' ? '特效' : '标签'}…" oninput="filterSkillTypeCombo(this.value)" onkeydown="if(event.key==='Enter'){const _f=document.querySelectorAll('#skill-type-combo-popup .skill-type-combo-opt');if(_f.length)_f[0].click();}else if(event.key==='Escape'){closeSkillTypeCombo();}"><div class="skill-type-combo-list"></div>`;
   pop.__comboSelect = sel; pop.__comboBtn = btn;
   (document.querySelector('[data-rpg-ui-scope]') || document.body).appendChild(pop);
   const rect = btn.getBoundingClientRect();
@@ -954,14 +956,12 @@ function filterSkillTypeCombo(q) {
   const sel = pop.__comboSelect;
   const kw = String(q || '').trim().toLowerCase().replace(/[\[\]]/g, '');
   const list = pop.querySelector('.skill-type-combo-list');
-  const opts = [...sel.options].map(o => o.value).filter(v => {
-    if (!kw) return true;
-    const _clean = v.replace(/[\[\]]/g, '');
-    return _clean.toLowerCase().includes(kw) || tagDisplayLabel(_clean).toLowerCase().includes(kw);
-  });
+  const fx = sel.dataset.combo === 'fx';
+  const opts = [...sel.options].filter(o => !o.hasAttribute('data-legacy-current') &&
+    (!kw || o.value.replace(/[\[\]]/g, '').toLowerCase().includes(kw) || o.textContent.toLowerCase().includes(kw)));
   list.innerHTML = opts.length
-    ? opts.map(v => `<div class="skill-type-combo-opt ${v === sel.value ? 'sel' : ''}" data-val="${v}" onclick="applySkillTypeCombo(this.dataset.val)"><span class="skill-type-combo-name">${v === '[无]' ? v : tagDisplayLabel(v.replace(/[\[\]]/g, ''))}</span><span class="skill-type-combo-code">${v}</span></div>`).join('')
-    : `<div class="skill-type-combo-empty">无匹配标签</div>`;
+    ? opts.map(({ value: v, textContent: text }) => `<div class="skill-type-combo-opt ${v === sel.value ? 'sel' : ''}" data-val="${escapeHistoryHtml(v)}" onclick="applySkillTypeCombo(this.dataset.val)"><span class="skill-type-combo-name">${fx ? escapeHistoryHtml(text) : v === '[无]' ? v : tagDisplayLabel(v.replace(/[\[\]]/g, ''))}</span>${fx ? '' : `<span class="skill-type-combo-code">${v}</span>`}</div>`).join('')
+    : `<div class="skill-type-combo-empty">无匹配${fx ? '特效' : '标签'}</div>`;
 }
 
 function applySkillTypeCombo(val) {
@@ -969,7 +969,7 @@ function applySkillTypeCombo(val) {
   if (!pop) return;
   const sel = pop.__comboSelect, btn = pop.__comboBtn;
   if (sel) { sel.value = val; syncGrantSlotPower(sel); sel.dispatchEvent(new Event('change', { bubbles: true })); }
-  if (btn) { const label = btn.querySelector('span'); if (label) label.textContent = val; }
+  if (btn) { const label = btn.querySelector('span'); if (label) label.textContent = sel?.dataset.combo === 'fx' ? sel.selectedOptions[0].textContent : val; }
   closeSkillTypeCombo();
 }
 

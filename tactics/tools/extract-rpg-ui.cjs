@@ -30,7 +30,7 @@ const HOST = [
   'state', 'isSkillActionable', 'prepareSkillTarget', 'teamBarrier', 'skillHasBarrierTag', 'hasEnoughBindings',
   'isSummonBlockedByLimit', 'getHeroItemBindings', 'itemBindingKnowledge', 'itemStatus', 'prepareItemTarget',
   'handleBasicAttack', 'handleBasicDefend', 'handleBasicRetreat', 'cancelTargeting', 'getSkillGroupChildren',
-  'prepareGroupedItemSkill', 'normalizeEffectTag',
+  'prepareGroupedItemSkill', 'normalizeEffectTag', 'damageCategories',
 ];
 // 内联 onclick 中出现、需要委托到工厂内函数/宿主的名字
 const ACTS = ['openBasicMenu', 'closeBasicMenu', 'openAttackSkillMenu', 'closeAttackSkillMenu', 'openSupportSkillMenu',
@@ -219,19 +219,48 @@ function build() {
       const t = item.trim();
       if (!t) continue;
       const mm = t.match(/^'\[([^\]]+)\]'$/);
+      if (mm && /^(?:单体|群攻|伤害|群?散射)[（(]/.test(mm[1])) continue;
       let keep = t;
       if (mm) { const nn = normTag(mm[1]); if (nn) keep = "'[" + nn + "]'"; }
       if (!seen.has(keep)) { seen.add(keep); normed.push(keep); }
     }
+    normed.splice(normed.indexOf("'[伤害]'") + 1, 0, '...damageCategories.map(name => `[${name}]`)');
+    normed.splice(normed.indexOf("'[减速]'") + 1, 0, "'[降移]'", "'[暴露]'", "'[驱雾]'");
     js = js.replace(mSk[0], 'const SKILL_TYPES = [' + normed.join(', ') + '];');
     PATCH_LOG.push({ what: 'SKILL_TYPES 去单群规范化', hits: 1 });
   }
   // 规范标签显示名（只补未有条目；值 = 官方名本身，不另套输出）
   js = patch(js, "'单体': '单体伤害', '群攻': '群体伤害',",
     "'伤害': '伤害', '治疗': '治疗', '回蓝': '回蓝', '充能': '充能', '加攻': '加攻', '加防': '加防', '加盾': '加盾', '加瞄': '加瞄', '致盲': '致盲', '迟滞': '迟滞', '虚弱': '虚弱', '加速': '加速', '减速': '减速', '闪避': '闪避', '单体': '单体伤害', '群攻': '群体伤害',", 1, 'TAG_EXPAND_MAP 加规范标签显示名');
-  // 下拉渲染：旧标签当前值经宿主注入的 normalizeEffectTag 规范化后显示/回填（不保留旧群形态）
-  js = patch(js, "function renderSkillTypeOptions(curVal) {\n  const _nonSlot = new Set(['[必中]', '[转火]', '[突进]', '[众召]', '[高阶]', '[传奇]', '[神术]', '[近战]', '[远程]', '[法术]']);",
-    "function renderSkillTypeOptions(curVal) {\n  const _nonSlot = new Set(['[必中]', '[转火]', '[突进]', '[众召]', '[高阶]', '[传奇]', '[神术]', '[近战]', '[远程]', '[法术]']);\n  curVal = (curVal && normalizeEffectTag) ? ('[' + normalizeEffectTag(curVal) + ']') : curVal;", 1, '下拉当前值经 normalizeEffectTag 规范化');
+  // 旧括号只留为当前值；特效和规则标签共用同一搜索浮层。
+  js = patch(js, /^function renderSkillTypeOptions\([^\n]*\) \{\n[\s\S]*?^\}/m,
+    (function renderSkillTypeOptions(curVal) {
+  const normalized = normalizeEffectTag?.(curVal);
+  const candidate = normalized ? '[' + normalized + ']' : '[无]';
+  const selected = SKILL_TYPE_EDIT_OPTIONS.includes(curVal) ? curVal : (SKILL_TYPE_EDIT_OPTIONS.includes(candidate) ? candidate : curVal);
+  const legacy = selected && !SKILL_TYPE_EDIT_OPTIONS.includes(selected)
+    ? `<option value="${escapeHistoryHtml(selected)}" selected data-legacy-current>${escapeHistoryHtml(selected)}</option>` : '';
+  return legacy + SKILL_TYPE_EDIT_OPTIONS.map(t => `<option value="${t}" ${selected === t ? 'selected' : ''}>${t === '[无]' ? t : tagDisplayLabel(t.replace(/[\[\]]/g, '')) + ' ' + t}</option>`).join('');
+}).toString().replace(/\r\n/g, '\n'), 1, '旧标签仅保留当前选值');
+  js = patch(js, /^function filterSkillTypeCombo\([^\n]*\) \{\n[\s\S]*?^\}/m,
+    (function filterSkillTypeCombo(q) {
+  const pop = document.getElementById('skill-type-combo-popup');
+  if (!pop) return;
+  const sel = pop.__comboSelect;
+  const kw = String(q || '').trim().toLowerCase().replace(/[\[\]]/g, '');
+  const list = pop.querySelector('.skill-type-combo-list');
+  const fx = sel.dataset.combo === 'fx';
+  const opts = [...sel.options].filter(o => !o.hasAttribute('data-legacy-current') &&
+    (!kw || o.value.replace(/[\[\]]/g, '').toLowerCase().includes(kw) || o.textContent.toLowerCase().includes(kw)));
+  list.innerHTML = opts.length
+    ? opts.map(({ value: v, textContent: text }) => `<div class="skill-type-combo-opt ${v === sel.value ? 'sel' : ''}" data-val="${escapeHistoryHtml(v)}" onclick="applySkillTypeCombo(this.dataset.val)"><span class="skill-type-combo-name">${fx ? escapeHistoryHtml(text) : v === '[无]' ? v : tagDisplayLabel(v.replace(/[\[\]]/g, ''))}</span>${fx ? '' : `<span class="skill-type-combo-code">${v}</span>`}</div>`).join('')
+    : `<div class="skill-type-combo-empty">无匹配${fx ? '特效' : '标签'}</div>`;
+}).toString().replace(/\r\n/g, '\n'), 1, '搜索同时支持特效和标签');
+  js = patch(js, 'placeholder="🔍 搜索标签…"', "placeholder=\"🔍 搜索${sel.dataset.combo === 'fx' ? '特效' : '标签'}…\"", 1, '特效搜索提示');
+  js = patch(js, 'if (label) label.textContent = val;', "if (label) label.textContent = sel?.dataset.combo === 'fx' ? sel.selectedOptions[0].textContent : val;", 1, '特效按显示名回填');
+  js = patch(js, "'荆棘', '复活'];", "'荆棘', '复活', '飞行'];", 1, '赋予飞行选项');
+  js = patch(js, "'复活': '有效期内遭致命伤以最大生命值的30%复活，本场仅一次，重施不恢复机会。'",
+    "'复活': '有效期内遭致命伤以最大生命值的30%复活，本场仅一次，重施不恢复机会。',\n  '飞行': '移动额度增加50%，可越过低障碍，但不能穿越实墙或关闭的门。'", 1, '赋予飞行提示');
   // 规范伤害标签参与攻击技能判定（菜单攻击/辅助分组）与卡面胶囊配色、悬浮说明
   js = patch(js, "function isAttackSkill(skill) {\n  const slots = [skill.type, skill.type2, skill.type3];\n  return MENU_DAMAGE_TAGS.some(t => slots.some(s => s && s.includes(t)));\n}",
     "function isAttackSkill(skill) {\n  if (skill.isGroup) return (skill.children || []).some(isAttackSkill);\n  return skillSlots(skill).some(slot => slot.attack);\n}", 1, '攻击技能判定复用规则伤害槽');
@@ -304,7 +333,7 @@ export function createRpgUi(host) {
   // ---- 宿主注入（战棋规则判定、瞄准入口、伪 state） ----
   const { state, isSkillActionable, prepareSkillTarget, skillHasBarrierTag, hasEnoughBindings, isSummonBlockedByLimit,
     getHeroItemBindings, itemBindingKnowledge, itemStatus, prepareItemTarget, handleBasicAttack, handleBasicDefend,
-    handleBasicRetreat, cancelTargeting, getSkillGroupChildren, prepareGroupedItemSkill, normalizeEffectTag } = host;
+    handleBasicRetreat, cancelTargeting, getSkillGroupChildren, prepareGroupedItemSkill, normalizeEffectTag, damageCategories = [] } = host;
   const teamBarrier = 0;
 
   // ---- 原版代码（原样） ----

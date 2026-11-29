@@ -17,7 +17,8 @@ check('零外部import', !/\bimport\s*(?:\(|[{*'"\w])/.test(scripts[0][1]));
 check('伤害槽与父子菜单分类及阵营收益修复入包', html.includes('some(isAttackSkill)') && /\bskillSlots\(skill\d*\)\.some\(/.test(html) && /\bbeneficial\s*=\s*def\.debuff/.test(html));
 check('唯一显式特效协议与中性反馈入包', /id:\s*["']neutral-impact["']/.test(html) && /pool\.find\(e\s*=>\s*e\.fxTags\?\.includes\(input\.fxTag\)\)/.test(html) && !html.includes('SUBTYPE_RE'));
 check('原版逐发记录与转火专用预览入包', html.includes('result.shots') && /previewRetarget\(r\.skill,\s*a,\s*r\.casterId,\s*r\.slotIndex\)/.test(html) && html.includes('segment.shotIndex'));
-check('编辑器特效清单来自注册表', html.includes('function getFxTagOptions()') && html.includes('[...getFxTagOptions()]') && html.includes('fxOptions(s.fxTag,s.fxTagInferred)'));
+check('编辑器特效清单来自注册表并可搜索', html.includes('function getFxTagOptions()') && html.includes('[...getFxTagOptions()]') && html.includes('fxCombo(ns,s.fxTag,s.fxTagInferred)') && html.includes('data-combo="fx"'));
+check('领域选择、治疗周期和驱雾入包', ['-region"', 'region-trimmed', 'healRegion', 'clearFogCells'].every(s => html.includes(s)));
 check('空霰弹与群体规则区域适配入包', html.includes('suppressImpact') && html.includes('areaBounds'));
 check('原版辅助SVG及四类动画入包', ['playGenericSupportFx', 'spawnHealParticles', 'anim-heal', 'anim-buff', 'anim-shield', 'anim-mp', '35,15 L65,15', '50,5 85,25'].every(s => html.includes(s)));
 check('辅助真实结果与持久标签回读入包', ['playSupportEffects', 'supportResourceDelta', 'applyPersistentFxTags', 'SUPPORT_BUFF', 'SUPPORT_EFFECT'].every(s => html.includes(s)));
@@ -66,6 +67,12 @@ if (backend) {
     && JSON.stringify(arenaBattle.reset().positions) === JSON.stringify(arenaOpening.positions));
   check('权威样本四英雄六敌两召唤词条入产物', block.heroes.length === 4 && block.enemies.length === 6 && block.summonTemplates.length === 2);
   check('中文原值与独立属性保真', data.units[0].ref.hp === 100 && data.units[0].ref.mp === 110 && data.units[0].ref.perception === 50);
+  const mist = block.heroes.find(h => h.name === '索恩').items.find(i => i.name === '共生愈合雾');
+  const fork = block.heroes.find(h => h.name === '埃利奥特').items.find(i => i.name === '安魂曲音叉');
+  check('产物样本治疗物品和音叉新槽位按协议解析', mist?.regionEffect.type === 'heal' && mist.count === 3 && mist.power === 20 && mist.turns === 3
+    && mist.actionCost.aux === 1 && mist.range.castRange === 6 && mist.range.radius === 3 && fork?.maxUses === 3
+    && fork.children.find(s => s.name === '静默之域')?.type === '[降移]' && fork.children.find(s => s.name === '碎裂之响')?.type === '[暴露]'
+    && fork.children.find(s => s.name === '真实之音')?.range.radius === 3);
   const fog = block.heroes[0].skills.find(s => s.name === '拉莱耶造雾术');
   check('埃利奥特造雾半径5射程12且深潜者不变', fog.range.radius === 5 && fog.range.castRange === 12
     && block.enemies.filter(e => e.name.startsWith('深潜者')).every(e => e.skills.find(s => s.name === '拉莱耶造雾术').range.castRange === 15));

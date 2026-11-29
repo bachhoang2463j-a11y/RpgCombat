@@ -1187,6 +1187,12 @@ export function animateFogField(layer) {
 
 // ---------- 火焰 / 中毒领域：常驻层（与浓雾同口径：只消费规则 cells，羽化边缘；地面层浓、顶层淡，单位始终可辨） ----------
 const FIELD_THEMES = {
+  heal: {
+    base: 'rgb(10,55,45)', baseAlpha: 0.38,
+    blob: ['#ccfbf1', '#2dd4bf', '#065f46'], blobN: 10, drift: true,
+    top: { kind: 'haze', n: 5, stops: ['#a7f3d0', '#2dd4bf', '#065f46'] },
+    motes: { n: 10, colors: ['#ccfbf1', '#a7f3d0', '#5eead4'], r: [1.4, 2.6] },
+  },
   fire: {
     base: 'rgb(58,14,6)', baseAlpha: 0.46,
     blob: ['#fde68a', '#f97316', '#9a1c0c'], blobN: 14, flicker: true,
