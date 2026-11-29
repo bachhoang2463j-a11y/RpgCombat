@@ -171,12 +171,16 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
     assert.match(text(direct), /胜利：/);
   });
 
-  check('BR-10 走位跳跃保留起止位置、实际额度和行动结束', () => {
+  check('BR-10 普通走格不入记录，行动与跳跃照常结算', () => {
     const b = make(Battle, [unit('h', 'hero'), unit('e', 'enemy')], { h: at(2), e: at(12) });
-    assert.ok(b.move(3, 3).ok);
+    const before = text(b);
+    const move = b.move(3, 3);
+    assert.ok(move.ok);
+    assert.equal(move.cell.col, 3);
+    assert.equal(move.moveAfter, 5);
+    assert.equal(text(b), before);
     assert.ok(b.jump(4, 3).ok);
     b.endAction();
-    assert.match(text(b), /移动 1\.00m.*\(2,3\)→\(3,3\).*剩余移动5\.00m/);
     assert.match(text(b), /跳跃 1\.00m.*\(3,3\)→\(4,3\)/);
     assert.match(text(b), /【跳跃】消耗：辅助行动-1/);
     assert.match(text(b), /t=.*h 行动结束/);
@@ -371,13 +375,14 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
     assert.match(text(bound), /施展材料：法粉（道具·使用1次，剩1）/);
   });
 
-  check('BR-22 背负步行区分实际距离和额度消耗，放下记录真实位置', () => {
+  check('BR-22 背负步行照扣移动额度，放下记录真实位置', () => {
     const b = make(Battle, [unit('h', 'hero'), unit('c', 'hero', { hp: 0, maxHp: 100 }), unit('e', 'enemy')],
       { h: at(2), c: at(2, 4), e: at(12) });
     assert.ok(b.carry('c').ok);
+    const before = text(b);
     assert.ok(b.move(3, 3).ok);
     assert.equal(b.snapshot().resources.moveRemaining, 4);
-    assert.match(text(b), /移动 1\.00m.*\(2,3\)→\(3,3\).*消耗移动2\.00m/);
+    assert.equal(text(b), before);
     assert.match(text(b), /【背起】消耗：主行动-1/);
     const dropped = b.drop();
     assert.ok(dropped.ok);

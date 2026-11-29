@@ -26,6 +26,18 @@ function read(b, narration, options = {}) {
   const units = labelDialogueUnits(s.units.map(u => ({ ...u, maxHp: 100, isWise: b.ctx.units.find(t => t.id === u.id).isWise })));
   return narration({ units, playerId: 'p', events: s.events, reports: b.dialogueFacts(0), allyAutoSpeak: true, enemyAutoSpeak: true, ...options });
 }
+function dialogueInput(b, fromEvent = 0, fromReport = 0, options = {}) {
+  const s = b.snapshot();
+  const units = labelDialogueUnits(s.units.map(u => ({ ...u, maxHp: 100, isWise: b.ctx.units.find(t => t.id === u.id).isWise })));
+  return { units, playerId: 'p', events: s.events.slice(fromEvent), reports: b.dialogueFacts(fromReport), allyAutoSpeak: true, enemyAutoSpeak: true, ...options };
+}
+function collectIncrement(narration, input, state) {
+  const result = narration({ ...input, state });
+  if (!result) return null;
+  const fresh = result.facts.filter(f => !state.spoken.has(f));
+  fresh.forEach(f => state.spoken.add(f));
+  return fresh.length ? { ...result, facts: fresh } : null;
+}
 
 export async function runBattleNarrationCases({ Battle = createBattle, narration = collectBattleNarration, Settings = createDialogueSettings } = {}) {
   const cases = [];
@@ -77,20 +89,80 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     assert.doesNotMatch(b.getBattleDigest(), /旧局内容|我还能听见/);
   });
   await check('N-04 实际治疗事实按目标实例且不重复旧友方行动话题', () => {
-    const heal = { name: '回疗', type: '[回复]', power: 20, range: { type: '自身' } };
-    const b = make(Battle, [unit('a', 'hero', { spd: 120, hp: 95, skills: [heal] }), unit('e', 'enemy')], { a: point(2), e: point(6) });
-    assert.ok(b.attack(heal).ok);
+    const heal = { name: '回疗', type: '[回复]', power: 20, range: { type: '单体', castRange: 9 } };
+    const b = make(Battle, [unit('a', 'hero', { spd: 120, skills: [heal] }), unit('t', 'hero', { hp: 50 }), unit('e', 'enemy')],
+      { a: point(2), t: point(3), e: point(8) });
+    assert.ok(b.attack(heal, aim('t', 3)).ok);
     const r = read(b, narration);
-    assert.deepEqual([...r.speakerIds], ['a']);
-    assert.match(r.facts.join('\n'), /a 治疗 a/);
+    assert.ok(r);
+    assert.match(r.facts.join('\n'), /a 治疗 t/);
+    assert.doesNotMatch(r.facts.join('\n'), /施展/);
     assert.equal(r.tasks, undefined);
   });
-  await check('N-05 智慧敌方自然行动生成定性事实且无写作任务', () => {
-    const b = make(Battle, [unit('e', 'enemy', { isWise: true, spd: 200 }), unit('p', 'hero')], { e: point(2), p: point(6) });
-    const r = read(b, narration);
+  await check('N-05 智慧敌方自然行动无开场台词且攻击能触发', () => {
+    const attack = { name: '智慧敌击', type: '[伤害]', power: 10, guaranteedHit: true, range: { type: '单体', castRange: 9 } };
+    const b = make(Battle, [unit('e', 'enemy', { isWise: true, spd: 200, skills: [attack] }), unit('p', 'hero')], { e: point(2), p: point(6) });
+    const state = { spoken: new Set() };
+    const openingCount = b.snapshot().events.length;
+    const opening = collectIncrement(narration, dialogueInput(b, 0), state);
+    assert.equal(opening, null);
+    const turn = b.beginEnemyTurn();
+    let step = turn.next();
+    while (!step.done && step.value?.type !== 'reaction') step = turn.next(null);
+    if (!step.done) step = turn.next(null);
+    assert.ok(step.done);
+    const r = collectIncrement(narration, dialogueInput(b, openingCount), state);
+    assert.ok(r);
     assert.deepEqual([...r.speakerIds], ['e']);
     assert.equal(r.tasks, undefined);
-    assert.ok(r.facts.length > 0);
+  });
+  await check('N-08 首次普通攻击能触发，同动作增量重放不重复', () => {
+    const b = make(Battle, [unit('a', 'hero', { spd: 120 }), unit('e', 'enemy')], { a: point(2), e: point(6) });
+    const state = { spoken: new Set() };
+    const before = b.snapshot().events.length;
+    assert.ok(b.attack({ name: '普通攻击', type: '[伤害]', guaranteedHit: true, range: { type: '单体', castRange: 9 } }, aim('e', 6)).ok);
+    const first = collectIncrement(narration, dialogueInput(b, before), state);
+    assert.ok(first);
+    assert.deepEqual([...first.speakerIds], ['a']);
+    assert.equal(first.facts.length, 1);
+    assert.equal(collectIncrement(narration, dialogueInput(b, before), state), null);
+  });
+  await check('N-09 我方敌回合反应技可发言且不消耗主动发言配额', () => {
+    const reaction = { name: '反击', type: '[伤害]', isReaction: true, reactionTarget: '近战', guaranteedHit: true,
+      range: { type: '单体', castRange: 9 } };
+    const b = make(Battle, [unit('p', 'hero', { skills: [reaction] }), unit('e', 'enemy', { spd: 200 })], { p: point(6), e: point(2) });
+    const state = { spoken: new Set() };
+    const actorFacts = b.dialogueFacts(0);
+    const begin = b.beginAttack({ name: '敌击', type: '[伤害]', power: 20, damageType: '近战', guaranteedHit: true,
+      range: { type: '单体', castRange: 9 } }, aim('p', 6));
+    let step = begin.next();
+    while (!step.done && step.value?.type !== 'reaction') step = begin.next(null);
+    assert.equal(step.done, false);
+    const request = step.value;
+    const choose = request.candidates.find(option => option.responderId === 'p' && option.skill.name === '反击');
+    assert.ok(choose, '应提供反击候选');
+    step = begin.next({ responderId: choose.responderId, skill: choose.skill });
+    while (!step.done && step.value?.type !== 'reaction') step = begin.next(null);
+    assert.ok(step.done);
+    const reports = b.dialogueFacts(actorFacts.length);
+    assert.ok(reports.some(row => row.fact?.casterId === 'p' && row.fact?.phase === '反应'));
+    const input = dialogueInput(b, 0, actorFacts.length);
+    const response = collectIncrement(narration, { ...input, playerId: 'p' }, state);
+    assert.ok(response, 'playerId 不得禁止我方敌回合反应发言');
+    assert.ok(response.facts.length);
+  });
+  await check('N-10 实际给队友回血才抑制普通施展话题并生成治疗事实', () => {
+    const heal = { name: '队友回复', type: '[回复]', power: 20, range: { type: '单体', castRange: 9 } };
+    const b = make(Battle, [unit('a', 'hero', { spd: 120, hp: 75, skills: [heal] }), unit('t', 'hero', { hp: 50 }), unit('e', 'enemy')],
+      { a: point(2), t: point(3), e: point(8) });
+    const before = b.snapshot().events.length;
+    assert.ok(b.attack(heal, aim('t', 3)).ok);
+    const input = dialogueInput(b, before, 0);
+    const r = narration(input);
+    assert.ok(r);
+    assert.match(r.facts.join('\n'), /治疗/);
+    assert.doesNotMatch(r.facts.join('\n'), /施展/);
+    assert.ok(b.snapshot().events.slice(before).some(ev => ev.type === 'effect-resolved' && ev.kind === 'heal' && ev.value > 0));
   });
   await check('N-06 character 存储优先，保留回合制键，只替换战棋配置', async () => {
     const localStorage = { getItem: () => JSON.stringify({ activePreset: 0, presets: [{ model: 'local' }] }), setItem() { throw new Error('不应写入'); } };

@@ -200,11 +200,12 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       attackId: currentAttackId(), segmentId: activeSegment?.segmentId, reactionId: reportReactionId, fact, eventIndex, order: domainEvents.length + 0.5 });
     log.push(text);
   }
-  function reportCast(caster, skill, targetIds, phase, aim, barrierId) {
+  function reportCast(caster, skill, targetIds, phase, aim, barrierId, isAttack = false) {
     const tier = skill.isLegendary ? '传奇' : skill.isHighTier ? '高阶' : null;
     const aimKey = barrierId || (!targetIds.length && aim ? JSON.stringify([aim.x ?? aim.col, aim.y ?? aim.row]) : null);
     addLog(formatBattleAction(caster, skill, targetIds.map(id => byId.get(id).name), { phase, aim }),
-      { kind: 'cast', casterId: caster.id, skillKey: skillKey(skill), skillName: skill.name, phase, targetIds, aimKey, tier, boostTier: skill.boostTier || 0 });
+      { kind: 'cast', casterId: caster.id, skillKey: skillKey(skill), skillName: skill.name, phase, targetIds, aimKey, tier,
+        boostTier: skill.boostTier || 0, isAttack, isItem: Boolean(skill.isItem) });
   }
   const narrativeSource = () => units.map(u => ({ id: u.id, name: u.name, side: u.side,
     openingPosition: opening.positions[u.id] || u.narrativeArrival }));
@@ -220,7 +221,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     addLog(formatBattleCosts(caster, skill, payment, costs), { kind: 'cost', casterId: caster.id, exhausted });
   }
   function dialogueFacts(from, to = reportRefs.length) {
-    return reportRefs.slice(from, to).filter(({ fact }) => fact && (fact.kind === 'cast' || fact.kind === 'preparation-ready'
+    return reportRefs.slice(from, to).filter(({ fact }) => fact && (fact.kind === 'cast' || fact.kind === 'action-start'
       || fact.kind === 'fatal-prevented' || fact.vitals));
   }
   function appendBattleDialogue(expectedRunId, lines) {
@@ -1197,7 +1198,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (!cell || cell.cost === 0) return { ok: false, reason: '落点不可达' };
     const p = placementsById[u.id], before = r.moveRemaining, multiplier = r.moveMultiplier || 1;
     const from = { ...p }, path = [cell.path[0]], opportunities = [];
-    let legStart = 0, legFrom = from, travel = 0, actualDistance = 0, legCost = 0;
+    let legStart = 0, legFrom = from, travel = 0, legCost = 0;
     function closeLeg() {
       const tail = path.slice(legStart);
       if (tail.length <= 1) return null;
@@ -1246,14 +1247,11 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       syncFocus(true);
       path.push(next);
       travel += cost; legCost += cost;
-      actualDistance += Math.hypot(next.col - previous.col, next.row - previous.row);
       r.moveRemaining = Math.max(0, r.moveRemaining - cost);
       if (r.sprintRemaining) r.sprintRemaining = Math.max(0, r.sprintRemaining - cost);
     }
     const stopped = path.length < cell.path.length;
     const displayMove = closeLeg();
-    if (actualDistance > 0) addLog(u.name + ' 移动 ' + actualDistance.toFixed(2) + 'm · ' + formatBattlePosition(from) + '→' + formatBattlePosition(path.at(-1))
-      + ' · 消耗移动' + travel.toFixed(2) + 'm · 剩余移动' + r.moveRemaining.toFixed(2) + 'm');
     if (stopped && opportunities.length) addLog(u.name + ' · 借机打断原移动');
     return { ok: true, stopped, stoppedOnDiscovery: false, discoveredIds: [], displayMove, opportunities,
       events: opportunities.flatMap(result => result.events),
@@ -2459,7 +2457,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       }
     }
     const allTargets = [...new Set(slots.flatMap(s => s.targetIds || []))];
-    reportCast(u, skill, allTargets, preparing || chargeRelease ? '释放' : skill.isItem ? '使用' : '施展', query.aim, query.aim?.barrierId);
+    reportCast(u, skill, allTargets, preparing || chargeRelease ? '释放' : skill.isItem ? '使用' : '施展', query.aim, query.aim?.barrierId,
+      damageSlots.length > 0 && usesSkillMain(skill));
 
     // 费用一次（就绪释放不再支付；普通技能整次一次）
     if (!preparing) {

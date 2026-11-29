@@ -535,7 +535,7 @@ export function createApp(rootEl, opts = {}) {
   const dialogueBubbles = createDialogueBubbles(rootEl, id => shell.cardOf(id) || sandbox.getUnitView().getEntitySpriteDom(id), { unitOf: id => unitById(id) });
   const dialogue = createBattleDialogue({ host: dialogueHost, config: dialogueSettings.config, runId: () => battle?.getRunId(),
     present: presentDialogue, thinking: dialogueBubbles.thinking, failure: text => shell.showLog(text, 'warn') });
-  let narrationRun = null, narrationEvent = 0, narrationLog = 0;
+  let narrationRun = null, narrationEvent = 0, narrationLog = 0, narrationState;
 
   function dialogueUnits(snap) {
     const arrival = new Map(battle.narrativeUnits().map(u => [u.id, u]));
@@ -572,37 +572,20 @@ export function createApp(rootEl, opts = {}) {
     }
   }
   function pumpBattleNarration(snap) {
-    if (narrationRun !== snap.runId) { narrationRun = snap.runId; narrationEvent = narrationLog = 0; }
+    if (narrationRun !== snap.runId) {
+      narrationRun = snap.runId; narrationEvent = narrationLog = 0;
+      narrationState = { spoken: new Set(), actionId: snap.runId + ':action:' + snap.actionSerial, actorId: snap.currentId };
+    }
     if (battle.isAttackResolving() || (narrationEvent === snap.events.length && narrationLog === snap.log.length)) return;
+    const events = snap.events.slice(narrationEvent), reports = battle.dialogueFacts(narrationLog);
+    narrationEvent = snap.events.length; narrationLog = snap.log.length;
+    if (!events.length && !reports.length) return;
     const settings = dialogueSettings.config();
-    if (!settings.apiUrl || !settings.apiKey || (!settings.allyAutoSpeak && !settings.enemyAutoSpeak)) {
-      narrationEvent = snap.events.length; narrationLog = snap.log.length;
-      return;
-    }
-    const active = !snap.terminal && snap.currentId ? snap.runId + ':action:' + snap.actionSerial : null;
-    const groups = new Map();
-    const group = id => {
-      if (!groups.has(id)) groups.set(id, { events: [], reports: [] });
-      return groups.get(id);
-    };
-    const reports = battle.reportEntries(narrationLog);
-    const eventFrom = narrationEvent, logFrom = narrationLog;
-    for (const event of snap.events.slice(eventFrom)) {
-      if (event.actionId === active) break;
-      group(event.actionId).events.push(event);
-      narrationEvent++;
-    }
-    for (const entry of reports) {
-      if (entry.actionId === active) break;
-      narrationLog++;
-    }
-    for (const entry of battle.dialogueFacts(logFrom, narrationLog)) group(entry.actionId).reports.push(entry);
-    if (!groups.size) return;
+    const configured = settings.apiUrl && settings.apiKey && settings.model;
     const units = dialogueUnits(snap), playerId = playerSpeaker(units)?.id;
-    for (const { events, reports } of groups.values()) {
-      const request = collectBattleNarration({ ...settings, units, playerId, events, reports });
-      if (request) void dialogue.send(dialogueFrame(snap, units, units.filter(u => request.speakerIds.includes(u.id)), settings), request, settings);
-    }
+    const request = collectBattleNarration({ units, playerId, events, reports, state: narrationState,
+      allyAutoSpeak: configured && settings.allyAutoSpeak, enemyAutoSpeak: configured && settings.enemyAutoSpeak });
+    if (request) void dialogue.send(dialogueFrame(snap, units, units.filter(u => request.speakerIds.includes(u.id)), settings), request, settings);
   }
   shell.dialogue = {
     async open() {
@@ -2205,6 +2188,7 @@ export function createApp(rootEl, opts = {}) {
     if (myFlow !== flow) return;
     await director.playExecution(res);   // 技能演出、反应与自爆全部完成后统一收尾一次；胜利弹窗在其后
     if (myFlow !== flow) { liveBgmBefore = liveBgmAction = liveBgmStart = null; return; }
+    pumpBattleNarration(battle.snapshot());
     const tailBefore = liveBgmBefore;
     if (tailBefore && hasCombatChange(tailBefore)) settleBgm(tailBefore, battle.snapshot());
     liveBgmBefore = liveBgmAction = liveBgmStart = null;

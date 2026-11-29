@@ -47,8 +47,10 @@ function describeEvent(event, nameOf) {
 }
 
 // 尚未带边车的旧模板只提取已知语义；不以原文作为兜底。
+const actionBoundary = /^t=[\d.]+ · (.+?) (行动(?:结束)?)$/;
+const routineMovement = /^.+? (?:(?:免费)?跳跃 [\d.]+m|移动 [\d.]+m|冲刺，移动额度)/;
 const legacyRules = [
-  [/^t=[\d.]+ · (.+?) (行动(?:结束)?)$/, '$1 $2'],
+  [actionBoundary, '$1 $2'],
   [/^(.+?) (?:免费)?跳跃 [\d.]+m/, '$1 跳跃'], [/^(.+?) 移动 [\d.]+m/, '$1 移动'], [/^(.+?) 冲刺，/, '$1 冲刺'],
   [/^(.+?) · (.+?) 闪现 [\d.]+m/, '$1 以【$2】闪现'], [/^(.+?) 对 (.+?) 施加【([^】]+)】 · 位移/, '$1 对 $2 施加【$3】'],
   [/^(.+?) (传令集火|背起|放下|扶起|召唤了|推动) (.+?)(?= · |$)/, '$1 $2 $3'],
@@ -211,8 +213,12 @@ function collectKeySkills(refs, events, nameOf) {
     if (fact?.kind === 'cast-prevented') label = fact.tag;
     else if (event?.casterId === cast.casterId && event.type === 'barrier-damaged') label = '触及结界';
     else if (fact?.casterId === cast.casterId) {
-      if (fact.kind === 'hit' || (fact.kind === 'counter-hit' && reactionId)) label = '命中';
-      else if (fact.kind === 'dodge') label = '被闪避';
+      if (fact.kind === 'hit' || (fact.kind === 'counter-hit' && reactionId)) {
+        const v = fact.vitals;
+        const loss = v.hpBefore - v.hpAfter;
+        label = loss > 0 ? '命中造成【' + woundOf(loss, v.maxHp) + '】'
+          : v.shieldBefore > v.shieldAfter ? (v.shieldAfter ? '护盾承伤' : '破盾') : '命中但未伤及本体';
+      } else if (fact.kind === 'dodge') label = '被闪避';
       else if (fact.kind === 'down' && (fact.cause === 'attack' || fact.cause === 'collision' || (fact.cause === 'counter' && reactionId))) label = '击倒／击杀';
     }
     if (label) count(result, label);
@@ -232,6 +238,8 @@ export function buildBattleDigest({ log, refs = [], events = [], units = [], ter
     const event = events[ref?.eventIndex];
     const fact = ref?.fact;
     const raw = log[i];
+    if (final && (fact?.kind === 'action-start' || fact?.kind === 'action-end'
+      || (!fact && !event && (actionBoundary.test(raw) || routineMovement.test(raw))))) continue;
     const isDialogue = raw.startsWith('[对话]');
     const { at, actionId } = ref || {};
     const scope = ref?.reactionId || ref?.attackId || actionId;

@@ -61,6 +61,12 @@ function runPureBehaviorCases(cases) {
     assert.match(final, /【结局】胜利/);
     assert.doesNotMatch(final, /最终对白|\[对话\]/);
   });
+  result(cases, 'BD-P02 旧原文的移动流水不遮蔽借机截停和撤离结果', () => {
+    const input = { log: ['t=2.00 · 甲 行动', '甲 移动 1.00m · (2,3)→(3,3)', '乙 · 借机攻击截停 甲 的步行', '甲 已撤离'],
+      refs: [{}, {}, {}, { fact: { kind: 'evacuated', targetId: 'a' } }],
+      units: [{ id: 'a', name: '甲' }], terminal: { type: 'retreat', outcome: 'evacuated' } };
+    assert.equal(buildBattleDigest(input, { final: true }), '乙 截停 甲 的移动\n甲 已撤离\n【结局】撤离成功');
+  });
 }
 
 export async function runBattleDigestCases({ Battle = createBattle } = {}) {
@@ -87,14 +93,22 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
     assert.equal(text.split('施展【真实辅助】').length - 1, 1);
   });
 
-  result(cases, 'BD-03 自然行动去掉时间但保留行动事实', () => {
+  result(cases, 'BD-03 结算略过行动起止和常规移动，保留技能结果', () => {
     const b = make(Battle, [unit('h', 'hero'), unit('e', 'enemy')]);
-    const before = b.snapshot().log.slice();
-    assert.ok(before.length > 0);
-    const text = digest(b);
-    assert.match(text, /h 行动/);
-    assert.ok(before.some(line => line.startsWith('t=')));
-    assert.doesNotMatch(text, /t=|虚拟时间/);
+    assert.ok(b.sprint().ok);
+    assert.ok(b.move(3, 4).ok);
+    assert.ok(b.jump(4, 4).ok);
+    for (let i = 0; i < 8 && b.snapshot().currentId !== 'e'; i++) b.endAction();
+    assert.equal(b.snapshot().currentId, 'e');
+    const attack = act(b, hitSkill, 'h');
+    assert.ok(attack.ok, attack.reason);
+    const regular = digest(b);
+    assert.match(regular, /h 行动结束/);
+    assert.match(regular, /h 跳跃/);
+    assert.doesNotMatch(regular, /h 移动|t=|虚拟时间/);
+    const final = digest(b, true);
+    assert.doesNotMatch(final, /行动|移动|跳跃|冲刺/);
+    assert.match(final, /e 施展【摘要直击】 → h\ne 命中 h/);
   });
 
   result(cases, 'BD-04 实际群体增益只汇总真实命中对象', () => {
@@ -157,8 +171,8 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
     assert.equal((b.getBattleDigest({ compact: false }).match(/h 命中 e/g) || []).length, 3);
     assert.equal((text.match(/e 反击命中 h/g) || []).length, 1);
     assert.doesNotMatch(text, /HP|TP/);
-    assert.match(text, /【自然三段】高阶 · 施放 ×1 · 命中 ×3/);
-    assert.match(text, /【反击探针】传奇 · 施放 ×1 · 命中 ×1/);
+    assert.match(text, /【自然三段】高阶 · 施放 ×1 · 命中造成【擦伤】 ×3/);
+    assert.match(text, /【反击探针】传奇 · 施放 ×1 · 命中造成【擦伤】 ×1/);
   });
 
   result(cases, 'BD-08 HP 与护盾按真实值跨档', () => {
@@ -185,15 +199,15 @@ export async function runBattleDigestCases({ Battle = createBattle } = {}) {
   });
 
   result(cases, 'BD-10 高階與傳奇只按實際施放計入 final 關鍵術式', () => {
-    const high = { ...hitSkill, name: '實際高階', isHighTier: true };
+    const high = { ...hitSkill, name: '實際高階', isHighTier: true, power: 1000 };
     const legendary = { ...hitSkill, name: '未施放傳奇', isLegendary: true };
-    const b = make(Battle, [unit('h', 'hero', { skills: [high, legendary] }), unit('e', 'enemy')]);
+    const b = make(Battle, [unit('h', 'hero', { skills: [high, legendary] }), unit('e', 'enemy', { hp: 40, maxHp: 100 })]);
     assert.ok(act(b, high, 'e').ok);
+    b.endAction();
     const regular = digest(b);
     const final = digest(b, true);
     assert.doesNotMatch(regular, /【关键术式】/);
-    assert.match(final, /【关键术式】/);
-    assert.match(final, /實際高階/);
+    assert.match(final, /【关键术式】\nh · 【實際高階】高阶 · 施放 ×1 · 命中造成【重创】 ×1 · 击倒／击杀 ×1/);
     assert.doesNotMatch(final, /未施放傳奇/);
   });
 
