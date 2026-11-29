@@ -1163,3 +1163,9 @@
 - 真页：IAB 用新单文件的可控礼拜堂切片实际触发预备咏唱→点击头像 LV1→圣域帷幕→再点击头像 LV1；技能结束时 busy=false、视频仍在 2.925831s 播放且 Canvas 在场，随后 ended=3.066s 自然移除。当前资源服务媒体实际时长 3.066s，10s 媒体跨后续动作/清场由可控节点专项覆盖，不混报。IAB 帷幕按钮 outside-viewport 后用刷新快照后的真实按钮 DOM click 处理器；切片初次缺半径仅补夹具，不改规则。主观听感留用户试听；未操作酒馆、外部 Chrome 或模拟器。
 - 目的 vs 现状：后续投入与后台视频行为已按最新口径落地，新包规则与实际交互验证通过；音量为用户批准的额外 30% 试调，听感尚待确认，README 不改。
 
+
+## 2026-11-29 · 通用 BGM 拍点量化切换、强拍干切与响度归一化（66f91b9）
+- 根因：排查 `[SHANA]11月28日.mp4`（0:35 / 1:54 / 4:32）发现，`bgm-director.mjs` 未接入节拍边界（三处分别偏离小节 `+725ms`、`+557ms`、`-537ms`），且 400ms 线性淡入与 `cueIn` 叠加吞掉开场强拍 `-8.5~-18 dB`；同时 420Hz 低通捂死人声、WebAudio 合成 `stinger` 与真实打击音碰撞，22 曲响度跨度达 `8.4 dB`。
+- 通用化改造：`bgm-director.mjs` 移除合成 `stinger`，改为分级拍点量化（稳速曲紧急对齐下一拍 `≤0.55s`、普通升温对齐半小节 `≤1.10s`，散板/未标定新曲走 `AnalyserNode` 能量谷值检测兜底 `0.35s/0.65s`），并采用「2200Hz 温和远景等功率退场 + 人声曲 `+0.12s` 换气空拍 + 新轨 `15ms` 强拍干切」及 0.30s 正余弦等功率交接；`bgm-library.mjs` 兼容可选 `(gain, bpm, barAnchor)` 字段并写入 22 曲标定值；新增通用离线标定脚本 `tactics/tools/calibrate-bgm.py`。
+- 文件：`tactics/src/{bgm-director,bgm-library}.mjs`、`tactics/tools/calibrate-bgm.py`、`integration-test/fixtures/tactics/bgm-director-node-cases.mjs`、回归报告与重打 `tactics/mvp-standalone.html`。
+- 验证：4 条新混音接缝（含 3 处视频同款八方接缝与 1 组 E33 散板接缝）多模态实听通过；`bgm-director` 21/21（含新增 `BGM-17~20`），唯一全量回归 1657 项通过；重打单文件 3,187,141 字节（SHA256 `87703881…`），`verify-typical-artifact.cjs` 63/63 与 `verify-fx-polish-artifact.cjs` 57 项通过；内置浏览器实页访问 `127.0.0.1:8123/tactics/mvp-standalone.html` 验证零 JS 报错、音乐面板及双主题切换与玛德琳走格（`8.0/8m→5.6/8m`）正常并留页（外链 `192.168.110.83:8766` 资源服务未启动，不标为实机音频全通）。README 待用户验收后更新。
