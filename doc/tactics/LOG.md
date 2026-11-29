@@ -1263,3 +1263,9 @@
 - 战报：原文、定性战况与战后总结不再生成单位相对方位、坐标、距离或纯移动流水；同类单位用出场序号区分。保留技能、借机攻击、受伤、破盾、舍身、碰撞伤害和地形破坏，不改地图、事件轨迹或移动规则。
 - 文件：`tactics/src/{battle,battle-report,battle-digest,battle-narrative,battle-narration,main,dialogue}.mjs`、`tactics/tools/verify-battle-dialogue-artifact.cjs`、`integration-test/fixtures/tactics/{battle-dialogue,battle-digest,battle-narration,battle-report,phase3}-node-cases.mjs`、`tactics/mvp-standalone.html`。
 - 验证：单文件对白 25/25、摘要 15/15；抓取模拟 POST 验证生体流转与首次准备的完整触发词。IAB 实测冲刺仍扣主行动并增加额度，但完整原文不出现流水；未动用户对局或请求外部模型。唯一全量在旧冲刺文案断言停止，改验真实移动事件后 `phase3` 12/12，未重跑全量。
+
+## 2026-11-29 · 对话提示词时序重排、三档声线锚点与回合开始旁白（c8c200a）
+- 目的与实现：按「全局要求/人设 → context → 战场/战况/名单/任务 → 末尾注入」重排消息顺序，将三档跨世界观敌方声线锚点统一收束进【本次发言任务】（纯正面陈述，高阶区分蓄力/攻击/非攻击与物品）；常规与高阶旁白去重复战报，阵亡明确区分阵亡方与击杀方；普通攻击旁白改为我方常规队友与智慧敌方各自自然回合开始说一句，高阶与治疗照常触发。统一 `enemyRankOf` 阶位口径并补齐开局配置未加载完时的首回合旁白延迟保护；回合制与 README 未改。
+- 文件：`tactics/src/{battle-narration,battle-narrative,dialogue,main}.mjs`、`integration-test/fixtures/tactics/{battle-dialogue,battle-narration}-node-cases.mjs`、`integration-test/fixtures/tactics/reports/TYPICAL-BATTLE-artifact.json`、`tactics/mvp-standalone.html`。
+- 自动验证：源码定向 `BATTLE-DIALOGUE` 15/15、`BATTLE-NARRATION` 14/14、`BATTLE-DIGEST` 18/18 通过；唯一一次源码全量 `--all` 在既有 `FEEDBACK-AV` 的 `FB-AV09/10` 失败中断（`8aa211b` 移除了 `PASSIVE_FX.taunt.sfx`，与本轮无关），未报全绿。单文件 `3,335,917` 字节（SHA256 `e9076a8711f24000b074d40762b9d19cb240e58828f8cbce668ed871276795a0`，79 模块 / 60 断言 / 149 符号），单文件对白旁白 29/29、摘要 15/15、典型产物 63/63、特效入包 57 项通过。
+- 内置浏览器实页（`127.0.0.1:8129/tactics/mvp-standalone.html`）：开场进玛德琳回合后点防御姿态主点 `1→0`、`TP 0→25`，记录与对话弹窗开闭正常，控制台零 JS 报错；未调用外部真实 LLM 或真机验证。
