@@ -345,10 +345,12 @@ export const groups = {
     const b1 = battle(m, [h1, t1], { ell: { col: 2, row: 4 }, t: { col: 8, row: 4 } }, rng([0, 0, 0.99, 0.5, 0.99, 0, 0.5, 0, 0.99]));
     const r1 = b1.attack(savage, { x: 8.5, y: 4.5, targetId: 't' });
     const segs1 = r1.hits[0] && r1.hits[0].segments;
+    const log1 = b1.snapshot().log;
     cases.push(ok('TFX-02 多段攻击槽：三段独立命闪与扣血，聚合值=逐段之和，日志逐段',
       r1.ok && segs1.length === 3 && j(segs1.map(s => s.hit)) === j([true, false, true]) && t1.ref.hp === 101 && r1.hits[0].hpDmg === 99 &&
-      segs1[0].hpAfter === 156 && segs1[2].hpAfter === 101 && b1.snapshot().log.filter(l => l.includes('萨维奇三连发')).length === 3, // 段日志逐条成行（原版口径，不再写第N段前缀）
-      j({ segs: segs1, hp: t1.ref.hp, log: b1.snapshot().log })));
+      segs1[0].hpAfter === 156 && segs1[2].hpAfter === 101 && segs1.every(s => s.logIndex >= r1.logFrom && s.logEnd <= r1.logTo &&
+        log1.slice(s.logIndex, s.logEnd).filter(l => l.startsWith('ell · ' + savage.name + ' → t ')).length === 1), // 按逐段区间核对命中/闪避，排除施放、费用与奖励元信息。
+      j({ segs: segs1, hp: t1.ref.hp, log: log1 })));
     // 中途击倒：后续段不再结算
     const h2 = unit('ell', 'hero', { spd: 200 }), t2 = unit('t', 'enemy', { hp: 60, spd: 10 });
     const b2 = battle(m, [h2, t2], { ell: { col: 2, row: 4 }, t: { col: 8, row: 4 } }, () => 0.5);

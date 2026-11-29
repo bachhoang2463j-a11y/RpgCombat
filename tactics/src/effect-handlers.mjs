@@ -100,8 +100,9 @@ function applyToTarget(rt, { caster, target, slot, def, power, turns, skill, ski
       const drained = Math.max(0, Math.min(ref.mp || 0, effPower));
       if (drained <= 0) { rt.addLog(target.name + ' 已无法力可供抽取'); return { kind: 'drainMp', targetId: target.id, tag: slot.tag, drained: 0 }; }
       ref.mp = Math.max(0, (ref.mp || 0) - drained);
-      caster.ref.mp = Math.min(caster.ref.maxMp, (caster.ref.mp || 0) + drained);
-      rt.addLog(caster.name + ' 从 ' + target.name + ' 抽取 ' + drained + ' MP');
+      const casterBefore = caster.ref.mp || 0;
+      caster.ref.mp = Math.min(caster.ref.maxMp, casterBefore + drained);
+      rt.addLog(caster.name + ' 从 ' + target.name + ' 抽取 ' + drained + ' MP · 自身实际回复' + (caster.ref.mp - casterBefore) + ' MP');
       return { kind: 'drainMp', targetId: target.id, tag: slot.tag, drained, crit: multiplier > 1 };
     }
     case 'taunt': {
@@ -112,9 +113,12 @@ function applyToTarget(rt, { caster, target, slot, def, power, turns, skill, ski
     }
     case 'mainPoint': {
       const n = Math.max(1, Math.floor(power || 1));
-      for (let i = 0; i < n; i++) rt.dispatchBattleClock({ type: 'grantMainPoint', targetId: target.id, sourceKey: caster.id + ':' + skillKey + ':mp' + i });
-      rt.addLog(target.name + ' 再动 +' + n + ' 主行动点');
-      return { kind: 'mainPoint', targetId: target.id, tag: slot.tag, points: n };
+      let granted = 0;
+      for (let i = 0; i < n; i++) {
+        if (rt.dispatchBattleClock({ type: 'grantMainPoint', targetId: target.id, sourceKey: caster.id + ':' + skillKey + ':mp' + i }).ok) granted++;
+      }
+      rt.addLog(target.name + (granted ? ' 再动 +' + granted + ' 万能行动点' : ' 再动未增加行动点'));
+      return { kind: 'mainPoint', targetId: target.id, tag: slot.tag, points: granted };
     }
     case 'damageGuard': {
       const attackId = skill.isReaction ? rt.currentAttackId() : null;

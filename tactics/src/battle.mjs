@@ -24,6 +24,7 @@ import { rageAtkMultiplier, applyTypeResist, hasVariantTag, immunityReason, isIm
 import { statusKeyOf, ROUND_TIME } from './scheduler.mjs';
 import { skillActionKind, actionBalance, actionPayment, spendAction } from './actions.mjs';
 import { applyBoostSkill, boostAffordable, nextBoostTier } from './boost.mjs';
+import { formatBattleAction, formatBattleCosts, formatBattlePosition, formatBattleEvent, formatBattlePreparation } from './battle-report.mjs';
 
 export const BASIC_ATTACK = {
   name: '普通攻击', type: '[伤害]', fxTag: '刀砍', power: 0, hit: 100, cost: 0,
@@ -195,6 +196,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const event = { seq, eventId: runId + ':event:' + seq, runId, actionId: runId + ':action:' + actionSerial,
       at: ctx.now(), attackId: currentAttackId(), ...activeSegment, type, ...structuredClone(fields) };
     domainEvents.push(event);
+    const report = formatBattleEvent(event, id => byId.get(id)?.name || id);
+    if (report) addLog(report);
     const visionChanged = ['unit-moved', 'unit-jumped', 'unit-charged', 'unit-teleported', 'unit-displaced', 'guard-committed', 'barrier-created', 'barrier-removed', 'region-created', 'region-expired', 'obstacle-destroyed'].includes(type);
     syncFocus(visionChanged);
     if (['unit-moved', 'unit-charged', 'unit-teleported', 'unit-displaced', 'guard-committed', 'barrier-created', 'barrier-removed', 'region-created', 'region-expired'].includes(type)) syncFieldBlocks();
@@ -236,8 +239,9 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const used = prep ? investDelay(prep, grant.haste) : 0;
     const banked = grant.haste - used;
     chargeState(unit.id).inventory += banked;
-    unit.ref.tp = Math.min(unit.ref.maxTp || 100, (unit.ref.tp || 0) + (grant.tp || 0));
-    addLog(unit.name + ' 法力回响' + (used ? ' · 本发蓄力−' + used : '') + (banked ? ' · 加速+' + banked : '') + ' · TP+' + grant.tp);
+    const tpBefore = unit.ref.tp || 0;
+    unit.ref.tp = Math.min(unit.ref.maxTp || 100, tpBefore + (grant.tp || 0));
+    addLog(unit.name + ' 法力回响' + (used ? ' · 本发蓄力−' + used : '') + (banked ? ' · 加速+' + banked : '') + ' · TP+' + (unit.ref.tp - tpBefore));
     emit('passive-gain', { unitId: unit.id, passive: '法力回响', kind: 'haste', value: grant.haste, invested: used, banked, tp: grant.tp });
   }
   function passiveSeq() {
@@ -598,7 +602,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     for (const region of removed) {
       dispatchClock(state, { type: 'removeStatus', unitId: region.casterId,
         source: { casterId: region.casterId, skillId: 'area:' + region.type, effectId: 'region:' + region.type } });
-      emit('region-expired', { regionId: region.id });
+      emit('region-expired', { regionId: region.id, region, reason: 'ended' });
     }
   }
   function hasActiveField(skill) {
@@ -646,6 +650,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     else runEnemyThresholdVariants(target);
   }
   function settleClockEvent(ev) {
+    if (ev.type === 'cooldown-ready') addLog(byId.get(ev.unitId).name + ' 的【' + ev.skillKey.split('\u0000').join('·') + '】冷却结束');
+    if (ev.type === 'rescue-deadline') addLog(byId.get(ev.unitId).name + ' 的救援窗口结束');
     if (ev.type === 'stun-skip') {
       finishExposureTurn(ev.unitId);
       const stunned = byId.get(ev.unitId);
@@ -684,7 +690,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     } else if (ev.type === 'status-expired' || ev.type === 'defend-expired' || ev.type === 'spd-expired') {
       // 有效属性视图：到期仅移除 buff 记录；spd 到期由时钟钩子重算计距速度
       const removed = expireRegions(ctx, ev.t ?? ctx.now());
-      removed.forEach(region => emit('region-expired', { regionId: region.id }));
+      removed.forEach(region => emit('region-expired', { regionId: region.id, region, reason: 'expired' }));
       const key = statusKeyOf(ev.unitId, ev.source);
       const list = buffsOf(ev.unitId);
       const i = list.findIndex(b => b._key === key);
@@ -848,7 +854,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (pay.stationary) investStationary(u, prep);
     charge.inventory -= pay.inventory;
     spendAction(resources, { mainCost: pay.main, auxCost: pay.aux, universalCost: pay.universal, skillMainCost: pay.skillMain });
-    if (investDelay(prep, prep.remaining - pay.after)) addLog(u.name + ' 准备 ' + prep.skill.name + ' · 剩余 ' + prep.remaining);
+    if (investDelay(prep, prep.remaining - pay.after)) addLog(formatBattlePreparation(u, prep, pay));
     return pay;
   }
   // 麻痹行动僵直：每次自然行动掷骰 5%×层数（≤20%），命中消耗一层并跳过本次行动（原版麻痹语义）
@@ -1056,7 +1062,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (!cell || cell.cost === 0) return { ok: false, reason: '落点不可达' };
     const p = placementsById[u.id], before = r.moveRemaining, multiplier = r.moveMultiplier || 1;
     const from = { ...p }, path = [cell.path[0]], opportunities = [];
-    let legStart = 0, legFrom = from, travel = 0, legCost = 0;
+    let legStart = 0, legFrom = from, travel = 0, actualDistance = 0, legCost = 0;
     function closeLeg() {
       const tail = path.slice(legStart);
       if (tail.length <= 1) return null;
@@ -1105,12 +1111,14 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       syncFocus(true);
       path.push(next);
       travel += cost; legCost += cost;
+      actualDistance += Math.hypot(next.col - previous.col, next.row - previous.row);
       r.moveRemaining = Math.max(0, r.moveRemaining - cost);
       if (r.sprintRemaining) r.sprintRemaining = Math.max(0, r.sprintRemaining - cost);
     }
     const stopped = path.length < cell.path.length;
     const displayMove = closeLeg();
-    if (travel > 0) addLog(u.name + ' 移动 ' + travel.toFixed(2) + 'm');
+    if (actualDistance > 0) addLog(u.name + ' 移动 ' + actualDistance.toFixed(2) + 'm · ' + formatBattlePosition(from) + '→' + formatBattlePosition(path.at(-1))
+      + ' · 消耗移动' + travel.toFixed(2) + 'm · 剩余移动' + r.moveRemaining.toFixed(2) + 'm');
     if (stopped && opportunities.length) addLog(u.name + ' · 借机打断原移动');
     return { ok: true, stopped, stoppedOnDiscovery: false, discoveredIds: [], displayMove, opportunities,
       events: opportunities.flatMap(result => result.events),
@@ -1132,6 +1140,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     resources.moveMultiplier = 1;
     resources.sprintRemaining = (resources.sprintRemaining || 0) + moveDistanceOf(actor());
     addLog(actor().name + ' 冲刺，移动额度 +' + moveDistanceOf(actor()) + 'm');
+    addLog(formatBattleCosts(actor(), { name: '冲刺' }, payment));
     return { ok: true, moveRemaining: resources.moveRemaining, sprintRemaining: resources.sprintRemaining };
   }
   function previewJump(col, row) {
@@ -1151,11 +1160,13 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     p.col = col; p.row = row;
     const free = r.freeJumpAvailable;
     const elite = hasDoubleJump(u);
-    if (!free) spendAction(r, actionPayment(r, 'aux'));
+    const payment = free ? {} : actionPayment(r, 'aux');
+    if (!free) spendAction(r, payment);
     r.jumpsRemaining--;
     r.freeJumpAvailable = elite && r.jumpsRemaining === 1;
     emit('unit-jumped', { unitId: u.id, from, to: { col, row }, distance: q.distance, free });
-    addLog(u.name + (free ? ' 免费跳跃 ' : ' 跳跃 ') + q.distance.toFixed(2) + 'm');
+    addLog(u.name + (free ? ' 免费跳跃 ' : ' 跳跃 ') + q.distance.toFixed(2) + 'm · ' + formatBattlePosition(from) + '→' + formatBattlePosition({ col, row }));
+    addLog(formatBattleCosts(u, { name: '跳跃' }, payment));
     const berserker = passiveOf(u)?.landingPush;
     let breaks = [];
     if (elite) {
@@ -1202,6 +1213,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const up = placementsById[u.id], tp = placementsById[targetId];
     if (!adjacent(up, u.footprint, tp, target.footprint)) return { ok: false, reason: '推动目标必须相邻' };
     spendAction(resources, payment);
+    addLog(formatBattleCosts(u, { name: '推动' }, payment));
     const { distance, rollPush, rollResist } = pushContest(u, target);
     if (!distance) {
       addLog(u.name + ' 推动 ' + target.name + ' 失败');
@@ -1234,6 +1246,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     carrying[q.carrierId] = targetId;
     ctx.carriedUnitIds.add(targetId);
     addLog(actor().name + ' 背起 ' + byId.get(targetId).name);
+    addLog(formatBattleCosts(actor(), { name: '背起' }, payment));
     return q;
   }
   function drop() {
@@ -1252,7 +1265,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     delete carrying[u.id]; ctx.carriedUnitIds.delete(targetId);
     Object.assign(placementsById[targetId], place);
     dispatchClock(state, { type: 'reenterUnit', unitId: targetId });
-    addLog(u.name + ' 放下 ' + byId.get(targetId).name);
+    addLog(u.name + ' 放下 ' + byId.get(targetId).name + ' · 位置' + formatBattlePosition(place));
     return { ok: true, carrierId: u.id, targetId, placement: place };
   }
   function previewDisplacement(unitId, direction, distance) { return traceDisplacement(ctx, unitId, direction, distance); }
@@ -1333,6 +1346,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       if (quota <= 0) return;
       b.item.count = Math.max(0, (b.item.count || 0) - quota);
       ammoEvents.push({ item: b.item.name, shot: shotIdx, quota, remaining: b.item.count });
+      addLog('弹药：【' + b.item.name + '】第' + shotIdx + '发 · 消耗' + quota + '发，剩' + b.item.count + '发');
     });
   }
 
@@ -1477,7 +1491,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   function commitTeleport(unit, teleport, skill, reaction = false) {
     Object.assign(placementsById[unit.id], teleport.to);
     emit('unit-teleported', { unitId: unit.id, skillName: skill.name, reaction, ...teleport });
-    addLog(unit.name + ' · ' + skill.name + ' 闪现 ' + teleport.distance.toFixed(1) + 'm');
+    addLog(unit.name + ' · ' + skill.name + ' 闪现 ' + teleport.distance.toFixed(1) + 'm · ' + formatBattlePosition(teleport.from) + '→' + formatBattlePosition(teleport.to));
     return teleport;
   }
 
@@ -1723,11 +1737,16 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
     const bindings = consumeBindings(responder, rskill);
     notifyManaSpent(responder, rskill.cost || 0);
-    if (rskill.cooldownTurns > 0) dispatchClock(state, { type: 'applyCooldown', unitId: responder.id, skillKey: key, duration: rskill.cooldownTurns * ROUND_TIME });
+    if (rskill.cooldownTurns > 0) {
+      dispatchClock(state, { type: 'applyCooldown', unitId: responder.id, skillKey: key, duration: rskill.cooldownTurns * ROUND_TIME });
+      addLog(responder.name + ' 的【' + rskill.name + '】进入冷却 ' + rskill.cooldownTurns + '回');
+    }
     const reactionUsed = emit('reaction-used', { attackId: currentAttackId(), responderId: responder.id, skillName: rskill.name,
       costs: { mp: rskill.cost || 0, hp: rskill.hpCost || 0, tp: rskill.tpCost || 0 }, bindings,
       usesLeft: usesLeft(responder.id, rskill), cooldownAt: skillCooldownAt(responder.id, key) });
-    addLog(responder.name + ' 反应 · ' + rskill.name);
+    addLog(formatBattleAction(responder, rskill, [attacker.name], { phase: '反应' }));
+    addLog(formatBattleCosts(responder, rskill, {}, { ...reactionUsed.costs, uses: rskill.maxUses > 0 ? 1 : 0, usesRemaining: reactionUsed.usesLeft }));
+    if (bindings) addLog('施展材料：' + bindings);
     const rCrit = rollSkillCrit(responder, rskill);
     // 看破：整个来袭技能被无效化（先于其它槽位）
     if (rskill.kanpoTarget) {
@@ -1763,8 +1782,9 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         if (rec) removeBuffRecord(responder.id, rec);
       }
       if (dodged) {
-        responder.ref.tp = Math.min(responder.ref.maxTp || 100, (responder.ref.tp || 0) + 5);
-        addLog(responder.name + ' 反应闪避成功');
+        const tpBefore = responder.ref.tp || 0;
+        responder.ref.tp = Math.min(responder.ref.maxTp || 100, tpBefore + 5);
+        addLog(responder.name + ' 反应闪避成功 · TP ' + tpBefore + '→' + responder.ref.tp);
       }
       return { ok: true, canceled: false, dodged, crit: rCrit.crit, reactionUsed };
     }
@@ -1796,7 +1816,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const shieldAfter = attacker.ref.shield || 0;
     attacker.ref.hp = Math.max(0, hpBefore - hpDmg);
     const hpAfter = attacker.ref.hp;
-    addLog('⚔️ ' + defender.name + ' 闪避并趁势反击！' + attacker.name + ' -' + hpDmg + ' HP' + (shieldDmg ? '（破盾' + shieldDmg + '）' : ''));
+    const dealt = hpBefore - hpAfter;
+    addLog('⚔️ ' + defender.name + ' 趁势反击！' + attacker.name + ' -' + dealt + ' HP' + (shieldDmg ? '（破盾' + shieldDmg + '）' : ''));
     if (defender.classType === '防守者' && (hpDmg > 0 || shieldDmg > 0)) {
       defender.ref.baseTauntBonus = (defender.ref.baseTauntBonus || 0) + 20;
       emit('passive-gain', { unitId: defender.id, passive: '防守反击', kind: 'taunt', value: 20 });
@@ -1809,7 +1830,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       try { handleDown(attacker, 'counter', defender.id); } finally { activeSegment = prevSeg; }
     }
     const result = { targetId: attacker.id, casterId: defender.id, maxHp, hpBefore, hpAfter, shieldBefore, shieldAfter,
-      incomingDmg: raw, hpDmg, shieldDmg, rawDmg: raw, resistance, reason: 'counter' };
+      incomingDmg: raw, hpDmg: dealt, nominalHpDmg: hpDmg, shieldDmg, rawDmg: raw, resistance, reason: 'counter' };
     emit('reaction-damage', result);
     return result;
   }
@@ -1837,7 +1858,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const shieldAfter = attacker.ref.shield || 0;
     attacker.ref.hp = Math.max(0, hpBefore - hpDmg);
     const hpAfter = attacker.ref.hp;
-    addLog('⚔️ ' + defender.name + ' 发动【强力反击】！' + attacker.name + ' -' + hpDmg + ' HP');
+    const dealt = hpBefore - hpAfter;
+    addLog('⚔️ ' + defender.name + ' 发动【强力反击】！' + attacker.name + ' -' + dealt + ' HP' + (shieldDmg ? '（破盾' + shieldDmg + '）' : ''));
     const granted = passive.onPowerCounter ? passive.onPowerCounter(defender) : null;
     if (granted && granted.resetTaunt) {
       const list = buffsOf(defender.id);
@@ -1851,7 +1873,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       try { handleDown(attacker, 'counter', defender.id); } finally { activeSegment = prevSeg; }
     }
     emit('reaction-damage', { targetId: attacker.id, casterId: defender.id, maxHp, hpBefore, hpAfter, shieldBefore, shieldAfter,
-      incomingDmg: raw, hpDmg, shieldDmg, rawDmg: raw, resistance, reason: 'power-counter' });
+      incomingDmg: raw, hpDmg: dealt, nominalHpDmg: hpDmg, shieldDmg, rawDmg: raw, resistance, reason: 'power-counter' });
     if (granted?.knockback && hpAfter > 0 && hpAfter < hpBefore) {
       displacement(defender, attacker, { type: '击退', steps: granted.knockback });
     }
@@ -2012,7 +2034,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       collision.hpAfter = target.ref.hp;
       collision.shieldAfter = target.ref.shield;
     }
-    addLog(target.name + ' ' + rule.type + ' ' + traced.distance.toFixed(2) + 'm' + (collision ? ' · 碰撞-' + collision.hpDmg : ''));
+    addLog(caster.name + ' 对 ' + target.name + ' 施加【' + rule.type + '】 · 位移 ' + traced.distance.toFixed(2) + 'm · ' + formatBattlePosition(from) + '→' + formatBattlePosition(p)
+      + (collision ? ' · 碰撞-' + Math.min(collision.hpBefore, collision.hpDmg) + ' HP · 破盾' + Math.min(collision.shieldBefore, collision.shieldDmg) : ''));
     const move = emit('unit-displaced', { attackId: currentAttackId(), casterId: caster.id, unitId: target.id, mode: rule.type,
       from, to: { col: p.col, row: p.row }, requestedDistance: distance, distance: traced.distance, path: traced.path,
       blockedBy: blocked, collision, logIndex, logEnd: log.length, ...(chargeStep == null ? {} : { chargeStep }) });
@@ -2107,6 +2130,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const aim = { ...unitCenter(placementsById[mover.id], mover.footprint), targetId: mover.id };
     const query = queryAttack(ctx, attacker.id, skill, aim), logFrom = log.length;
     const attack = openAttack(attacker, skill);
+    let result;
     try {
       emit('opportunity-attack', { attackerId: attacker.id, targetId: mover.id, from: { ...placementsById[mover.id] } });
       addLog(attacker.name + ' 对 ' + mover.name + ' 发动借机攻击');
@@ -2114,12 +2138,14 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         slotIndex: 0, segmentIndex: 1, shotIndex: 1, totalShots: 1, bdg: { targetHit: {}, targetResolved: {} }, canceled: { value: false },
         incomingType: '近战', isAoE: false, options: { ...options, isReactionTrigger: true } });
       const hits = seg ? [{ ...seg, segments: [seg] }] : [];
-      return { ok: true, opportunity: true, runId: attackRun, attackId: attack.id, casterId: attacker.id, skill, query, aim,
+      result = { ok: true, opportunity: true, runId: attackRun, attackId: attack.id, casterId: attacker.id, skill, query, aim,
         hits, effects: [], ammoEvents: [], logFrom, logTo: log.length, incomingType: '近战',
         events: domainEvents.filter(ev => ev.attackId === attack.id && ev.runId === attackRun) };
+      return result;
     } finally {
       if (attackRun === runId) {
         closeAttack(attack);
+        if (result) result.logTo = log.length;
         activeSegment = null;
       }
     }
@@ -2141,6 +2167,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const r = resources, key = skillKey(skill), logFrom = log.length, eventFrom = domainEvents.length;
     const costSummary = { main: valid.mainCost + valid.skillMainCost, aux: valid.auxCost, universal: valid.universalCost,
       mp: skill.cost || 0, hp: skill.hpCost || 0, tp: skill.tpCost || 0, uses: 0, bindings: null, ammoShots: 0 };
+    addLog(formatBattleAction(u, skill, [], { phase: '准备' }));
     spendAction(r, valid);
     u.ref.mp -= costSummary.mp; u.ref.hp -= costSummary.hp;
     u.ref.tp = (u.ref.tp || 0) - costSummary.tp;
@@ -2151,7 +2178,12 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
     costSummary.bindings = consumeBindings(u, skill);
     consumeParentItem(u, skill, costSummary);
-    if (skill.cooldownTurns > 0) dispatchClock(state, { type: 'applyCooldown', unitId: u.id, skillKey: key, duration: skill.cooldownTurns * ROUND_TIME });
+    addLog(formatBattleCosts(u, skill, valid, { ...costSummary, usesRemaining: usesLeft(u.id, skill) }));
+    if (costSummary.bindings) addLog('施展材料：' + costSummary.bindings);
+    if (skill.cooldownTurns > 0) {
+      dispatchClock(state, { type: 'applyCooldown', unitId: u.id, skillKey: key, duration: skill.cooldownTurns * ROUND_TIME });
+      addLog(u.name + ' 的【' + skill.name + '】进入冷却 ' + skill.cooldownTurns + '回');
+    }
     const prep = charge.preparing = { id: 'prepare:' + passiveSeq(), skillKey: key, skill: structuredClone(skill),
       remaining: skill.delay, invested: 0, source: 'delay', ready: skill.delay === 0, boostTier: skill.boostTier || 0 };
     consumeBoost(skill, true);
@@ -2174,12 +2206,15 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (!query.ok) return failAttack(query.reason, { query });
     const attackRun = runId;
     const attack = openAttack(u, valid.eff);
+    let result;
     try {
-      const result = yield* resolveAction(valid.eff, query.aim, options, valid, query);
-      return { ...result, runId: attackRun, attackId: attack.id, events: domainEvents.filter(ev => ev.attackId === attack.id && ev.runId === attackRun) };
+      const resolved = yield* resolveAction(valid.eff, query.aim, options, valid, query);
+      result = { ...resolved, runId: attackRun, attackId: attack.id, events: domainEvents.filter(ev => ev.attackId === attack.id && ev.runId === attackRun) };
+      return result;
     } finally {
       if (attackRun === runId) {
         closeAttack(attack);
+        if (result) result.logTo = log.length;
         activeSegment = null;
       }
     }
@@ -2214,6 +2249,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       }
     }
     const allTargets = [...new Set(slots.flatMap(s => s.targetIds || []))];
+    addLog(formatBattleAction(u, skill, allTargets.map(id => byId.get(id).name), { phase: preparing || chargeRelease ? '释放' : skill.isItem ? '使用' : '施展', aim: query.aim }));
 
     // 费用一次（就绪释放不再支付；普通技能整次一次）
     if (!preparing) {
@@ -2230,8 +2266,9 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       notifyManaSpent(u, skill.cost || 0);
       costSummary.bindings = consumeBindings(u, skill, { excludeAmmo: damageSlots.length > 0 });
       consumeParentItem(u, skill, costSummary);
+      addLog(formatBattleCosts(u, skill, valid, { ...costSummary, usesRemaining: usesLeft(u.id, skill) }));
       if (costSummary.bindings) addLog('施展材料：' + costSummary.bindings);
-    }
+    } else addLog(u.name + ' · 【' + skill.name + '】释放：准备时已支付费用，本次不再扣费');
     consumeBoost(skill);
     // 大招释放：预检通过并付费后清空充能；看破取消效果，不返还施法成本。
     if (chargeRelease) {
@@ -2241,11 +2278,16 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       addLog('⚠️ ' + u.name + ' 释放致命一击！【' + skill.name + '】');
     }
     // 冷却（独立字段 [冷却:N]，延迟不再当冷却）
-    if (skill.cooldownTurns > 0 && !preparing) dispatchClock(state, { type: 'applyCooldown', unitId: u.id, skillKey: key, duration: skill.cooldownTurns * ROUND_TIME });
+    if (skill.cooldownTurns > 0 && !preparing) {
+      dispatchClock(state, { type: 'applyCooldown', unitId: u.id, skillKey: key, duration: skill.cooldownTurns * ROUND_TIME });
+      addLog(u.name + ' 的【' + skill.name + '】进入冷却 ' + skill.cooldownTurns + '回');
+    }
 
     if (query.teleport) {
       const teleport = commitTeleport(u, query.teleport, skill);
-      u.ref.tp = Math.min(u.ref.maxTp || 100, (u.ref.tp || 0) + 5);
+      const tpBefore = u.ref.tp || 0;
+      u.ref.tp = Math.min(u.ref.maxTp || 100, tpBefore + 5);
+      addLog(u.name + ' · 【' + skill.name + '】闪现奖励 · TP ' + tpBefore + '→' + u.ref.tp);
       return { ok: true, teleport, hits: [], effects: [], events: [], ammoEvents: [], query, casterId: u.id, skill,
         aim: { ...query.aim }, costSummary, logFrom, logTo: log.length };
     }
@@ -2277,8 +2319,10 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (skill.regionEffect) {
       const type = skill.regionEffect.type || 'fog';
       const clockSource = { casterId: u.id, skillId: 'area:' + type, effectId: 'region:' + type };
+      const replaced = ctx.regions.filter(region => region.casterId === u.id && region.type === type);
       dispatchClock(state, { type: 'removeStatus', unitId: u.id, source: clockSource });
       createdRegion = createRegion(ctx, { caster: u, skill: eff, query, now: ctx.now(), type });
+      replaced.forEach(region => emit('region-expired', { regionId: region.id, region, reason: 'replaced' }));
       dispatchBattleClock({ type: 'applyStatus', unitId: u.id, source: clockSource,
         kind: 'region', duration: (createdRegion.endAt - ctx.now()) });
       emit('region-created', { attackId: currentAttackId(), region: structuredClone(createdRegion) });
@@ -2448,14 +2492,22 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (u.ref.hp > 0 && skill.displacements?.some(d => d.type === '击退' || d.type === '拉近') && !skill.displacements.some(d => d.type === '冲锋')) {
       applySkillDisplacements(u, eff, query, hits);
     }
-    if (u.ref.hp > 0 && skill.haste > 0) charge.inventory += skill.haste; // 准备技能释放后同样入账（主代理复审指令：移除 !prepKind）
+    if (u.ref.hp > 0 && skill.haste > 0) {
+      charge.inventory += skill.haste;
+      addLog(u.name + ' · 【' + skill.name + '】加速库存+' + skill.haste);
+    }
     // 风行者多重施法：消耗MP释放技能时（非反应技）按耗蓝概率获得额外主行动点（概率原值；P03 grantMainPoint 映射）
+    const multicastBefore = resources?.universal || 0;
     const mc = u.ref.hp > 0 && CLASS_PASSIVES[u.classType]?.onSkillExecuted?.(u, skill, false, passiveIo(u));
-    if (mc && mc.multicast) addLog('🌟 ' + u.name + ' 的法力产生共鸣，引发了多重施法（获得额外主行动点）！');
+    if (mc && mc.multicast) addLog('🌟 ' + u.name + ' 的法力产生共鸣，引发了多重施法（实际获得万能行动点+' + ((resources?.universal || 0) - multicastBefore) + '）！');
     const p = placementsById[u.id];
     if (damageSlots.length) p.facing = aimFacing(activeQuery, p.facing);
     // 施法 TP：普通攻击 +20，其余技能 +5（原版口径）
-    if (u.ref.hp > 0) u.ref.tp = Math.min(u.ref.maxTp || 100, (u.ref.tp || 0) + ((skill.boostBase || skill) === BASIC_ATTACK ? 20 : 5));
+    if (u.ref.hp > 0) {
+      const tpBefore = u.ref.tp || 0;
+      u.ref.tp = Math.min(u.ref.maxTp || 100, tpBefore + ((skill.boostBase || skill) === BASIC_ATTACK ? 20 : 5));
+      addLog(u.name + ' · 【' + skill.name + '】行动奖励 · TP ' + tpBefore + '→' + u.ref.tp);
+    }
     return { ok: true, boostTier: skill.boostTier || 0, hits, shots, effects, barrierHits: Object.values(bdg.barrierHits || {}), events: domainEvents.slice(eventStart), ammoEvents, summons: summons.map(s => s.id), query, casterId: u.id, skill, aim: { ...aim },
       facing: p.facing, incomingType, canceled: canceled.value, crit: skillCrit.crit, costSummary, charge: chargeInfo, chargeRelease, logFrom, logTo: log.length };
   }
@@ -2570,7 +2622,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       segBase.contactPoint = barrierHit.contactPoint;
       bdg.targetResolved[target.id] = true;
       if (!bdg.targetHit[target.id]) bdg.targetHit[target.id] = false;
-      addLog(target.name + ' 的攻击被场地结界拦截');
+      addLog(caster.name + ' · ' + skill.name + ' 的攻击被场地结界拦截 → ' + target.name);
       return { ...segBase, hit: false, outcome: 'prevented', hpDmg: 0, hpBefore: target.ref.hp, hpAfter: target.ref.hp, barrierId: guard.id, down: false, logEnd: log.length };
     }
     // 初次命闪（【必中】跳过被动闪避；仍可被反应化解）；征伐者 modifyDodgeCap：闪避分母按自身−攻击者速度差提升（原版 L21976）
@@ -2585,7 +2637,11 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       // 命中结论账本：已判定即 resolved（miss 不覆写此前 targetHit=true，多段至少一次命中共享）
       if (!bdg.targetResolved[target.id]) { bdg.targetResolved[target.id] = true; bdg.targetHit[target.id] = false; }
       const rawDmg = dodgeRaw(target);
-      if (target.side === 'hero') target.ref.tp = Math.min(target.ref.maxTp || 100, (target.ref.tp || 0) + 5);
+      if (target.side === 'hero') {
+        const tpBefore = target.ref.tp || 0;
+        target.ref.tp = Math.min(target.ref.maxTp || 100, tpBefore + 5);
+        addLog(target.name + ' 闪避奖励 · TP ' + tpBefore + '→' + target.ref.tp);
+      }
       resolveDodgeCounter(target, caster, incomingType);
       return Object.assign(segBase, { hit: false, outcome: 'dodge', rawDmg, hpDmg: 0, hpBefore: target.ref.hp, hpAfter: target.ref.hp, down: target.ref.hp <= 0, logEnd: log.length });
     }
@@ -2665,9 +2721,13 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const dealt = Math.min(target.ref.hp, hpDmg);
     target.ref.hp = Math.max(0, target.ref.hp - hpDmg);
     if (dealt > 0 || shieldDmg > 0 || baseSkill === OPPORTUNITY_ATTACK) expose(caster, target);
-    target.ref.tp = Math.min(target.ref.maxTp || 100, (target.ref.tp || 0) + 10);
+    const targetTpBefore = target.ref.tp || 0;
+    target.ref.tp = Math.min(target.ref.maxTp || 100, targetTpBefore + 10);
     addLog(caster.name + ' · ' + skill.name + ' → ' + target.name + ' -' + dealt + ' HP' + (shieldDmg ? '（破盾' + shieldDmg + '）' : '')
-      + (tactics.backstab ? ' · 背袭' : tactics.lowCover ? ' · 低墙掩护' : ''));
+      + (tactics.backstab ? ' · 背袭' : tactics.lowCover ? ' · 低墙掩护' : '')
+      + ' · HP ' + hpBefore + '/' + maxHp + '→' + target.ref.hp + '/' + maxHp + ' · 护盾 ' + shieldBefore + '→' + shieldAfter
+      + ' · TP ' + targetTpBefore + '→' + target.ref.tp + (totalShots > 1 ? ' · 第' + shotIndex + '段' : '')
+      + (raw0 !== raw ? ' · 抗性减伤' + (raw0 - raw) : ''));
     // 眩晕槽附带（钢体免疫）
     if (slot.definition.stun && target.ref.hp > 0) {
       if (isImmuneToStun(target, buffsOf(target.id))) addLog(target.name + ' 免疫了眩晕（钢体）');
@@ -2690,7 +2750,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       const cBefore = caster.ref.hp;
       caster.ref.hp = Math.min(caster.ref.maxHp, caster.ref.hp + heal);
       const healed = caster.ref.hp - cBefore;
-      addLog(caster.name + ' 【吸血】回复 ' + heal + ' HP');
+      addLog(caster.name + ' 【吸血】回复 ' + healed + ' HP');
       if (healed > 0) emit('variant-trigger', { attackId: currentAttackId(), unitId: caster.id, sourceId: target.id, targetId: caster.id,
         trigger: 'leech', healed, hpBefore: cBefore, hpAfter: caster.ref.hp });
     }
@@ -2701,7 +2761,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       const r = calculateDamage(reflectRaw, { def: aStats.def, shield: caster.ref.shield || 0 }, { defending: isDefending(caster) });
       const cHpBefore = caster.ref.hp, cShieldBefore = caster.ref.shield || 0;
       caster.ref.hp = Math.max(0, caster.ref.hp - r.hpDmg);
-      addLog('🌵 ' + target.name + ' 的【荆棘】反弹 ' + r.hpDmg + ' HP → ' + caster.name);
+      addLog('🌵 ' + target.name + ' 的【荆棘】反弹 ' + Math.min(cHpBefore, r.hpDmg) + ' HP → ' + caster.name);
       emit('variant-trigger', { attackId: currentAttackId(), unitId: target.id, sourceId: target.id, targetId: caster.id,
         trigger: 'thorn', isMelee: true, reflected: r.hpDmg > 0, hpDmg: r.hpDmg, shieldDmg: 0,
         hpBefore: cHpBefore, hpAfter: caster.ref.hp, shieldBefore: cShieldBefore, shieldAfter: caster.ref.shield || 0, maxHp: caster.ref.maxHp });
@@ -2835,12 +2895,14 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     const payment = actionPayment(r, 'main');
     if (!payment.ok) return payment;
     spendAction(r, payment);
+    const mpBefore = u.ref.mp, tpBefore = u.ref.tp || 0;
     u.ref.mp = Math.min(u.ref.maxMp, u.ref.mp + Math.floor(u.ref.maxMp * 0.2));
-    u.ref.tp = Math.min(u.ref.maxTp || 100, (u.ref.tp || 0) + Math.floor((u.ref.maxTp || 100) * 0.25));
+    u.ref.tp = Math.min(u.ref.maxTp || 100, tpBefore + Math.floor((u.ref.maxTp || 100) * 0.25));
+    addLog(formatBattleCosts(u, { name: '防御姿态' }, payment));
     const source = statusSource(u.id, { casterId: u.id, skillId: 'defend' }, 'defend');
     registerBuff(u, { type: 'defend', value: 0, duration: 1, sourceKey: 'defend' }, source);
     registerBuff(u, { type: 'hit', value: 30, duration: 1, sourceKey: 'defend:hit' }, statusSource(u.id, { casterId: u.id, skillId: 'defend' }, 'defend:hit'));
-    addLog(u.name + ' 采取防卫姿态，回防聚气！（MP+' + Math.floor(u.ref.maxMp * 0.2) + ' TP+' + Math.floor((u.ref.maxTp || 100) * 0.25) + '）');
+    addLog(u.name + ' 采取防卫姿态，回防聚气！（MP+' + (u.ref.mp - mpBefore) + ' TP+' + (u.ref.tp - tpBefore) + '）');
     return { ok: true, unitId: u.id };
   }
 
@@ -2850,9 +2912,11 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (u?.side !== 'enemy' || !r || r.enemyRecoveredMp || actionBalance(r, 'main') < 1 || state.combatState.clock.terminal) return { ok: false };
     const amount = recoverableMp(u);
     if (!(amount > 0)) return { ok: false };
-    spendAction(r, actionPayment(r, 'main')); r.enemyRecoveredMp = true;
+    const payment = actionPayment(r, 'main');
+    spendAction(r, payment); r.enemyRecoveredMp = true;
     u.ref.mp += amount;
     addLog(u.name + ' 恢复 ' + amount + ' MP');
+    addLog(formatBattleCosts(u, { name: '回蓝' }, payment));
     emit('enemy-mp-recovered', { unitId: u.id, amount, mpAfter: u.ref.mp });
     return { ok: true, unitId: u.id, amount };
   }
@@ -2869,7 +2933,9 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (!check.ok) return check;
     const u = actor(), candidates = negativeBuffsOf(u.id);
     const removed = candidates[Math.floor(random() * candidates.length)];
-    spendAction(resources, actionPayment(resources, 'main'));
+    const payment = actionPayment(resources, 'main');
+    spendAction(resources, payment);
+    addLog(formatBattleCosts(u, { name: '整备' }, payment));
     removeBuffRecord(u.id, removed, 'dispelled');
     addLog(u.name + ' 整备，祛除一项负面状态');
     return { ok: true, removed };
@@ -2914,6 +2980,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (charge?.preparing && (charge.preparing.ready || !resources.preparationContinued)) cancelPreparation(id);
     finishExposureTurn(id);
     gainNaturalCharge(byId.get(id));
+    addLog('t=' + ctx.now().toFixed(2) + ' · ' + byId.get(id).name + ' 行动结束');
     dispatchClock(state, { type: 'endAction', unitId: id });
     return advance();
   }

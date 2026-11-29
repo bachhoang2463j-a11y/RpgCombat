@@ -1,0 +1,389 @@
+import assert from 'node:assert/strict';
+import { createBattle } from '../../../tactics/src/battle.mjs';
+
+const ROOM = { sceneId: 'battle-report', grid: { columns: 16, rows: 10, metersPerCell: 1 }, ground: {}, objects: [], encounter: true };
+const at = (col, row = 3) => ({ col, row, facing: 0 });
+const strike = { name: '直击', type: '[伤害]', power: 10, guaranteedHit: true, hit: 100, range: { type: '单体', castRange: 12 } };
+function unit(id, side, opts = {}) {
+  const hp = opts.hp ?? 1000;
+  return { id, name: opts.name || id, side, level: opts.level, classType: opts.classType,
+    controller: opts.controller || (side === 'enemy' ? 'ai' : 'player'), footprint: { width: 1, height: 1 },
+    skills: opts.skills || [], items: opts.items || [], attrTags: opts.attrTags || [], ref: {
+      hp, maxHp: opts.maxHp ?? hp, mp: opts.mp ?? 40, maxMp: opts.maxMp ?? 40, tp: opts.tp ?? 20, maxTp: 100,
+      atk: 20, def: 0, spd: opts.spd ?? (side === 'hero' ? 200 : 100), evasion: 0,
+      perception: 100, moveDistance: 6, strength: 60, totalWeight: 40, ...opts.ref,
+    } };
+}
+const aim = (b, id) => {
+  const p = b.ctx.placementsById[id], fp = b.ctx.footprintsById[id];
+  return { x: p.col + fp.width / 2, y: p.row + fp.height / 2, targetId: id };
+};
+const text = b => b.snapshot().log.join('\n');
+const feeLines = b => Array.from(b.snapshot().log).filter(line => line.includes('消耗：'));
+function make(Battle, units, positions = { h: at(2), e: at(5) }, scene = ROOM, random = () => 0.5) {
+  const b = Battle({ units, placementsById: structuredClone(positions), scene, random });
+  b.start(); return b;
+}
+function takeTurn(b, id) {
+  for (let i = 0; i < 12 && b.snapshot().currentId !== id && !b.snapshot().terminal; i++) b.endAction();
+  assert.equal(b.snapshot().currentId, id);
+}
+function drain(gen) {
+  let step = gen.next();
+  while (!step.done) step = gen.next(null);
+  return step.value;
+}
+
+export async function runBattleReportCases({ Battle = createBattle } = {}) {
+  const cases = [];
+  const check = (id, fn) => {
+    try { fn(); cases.push({ id, pass: true }); }
+    catch (error) { cases.push({ id, pass: false, detail: error.stack || String(error) }); }
+  };
+
+  check('BR-01 重复读取与预览不写战报，无效操作不扣费，重置隔离旧局', () => {
+    const b = make(Battle, [unit('h', 'hero'), unit('e', 'enemy')]);
+    const initial = b.snapshot(), resources = JSON.stringify(initial.resources);
+    b.snapshot(); b.snapshot(); b.previewAttack(strike, aim(b, 'e')); b.previewMove(3, 3);
+    assert.equal(b.attack(strike, { x: 15.5, y: 9.5 }).ok, false);
+    assert.equal(b.move(-1, 3).ok, false);
+    assert.deepEqual(b.snapshot().log, initial.log);
+    assert.equal(JSON.stringify(b.snapshot().resources), resources);
+    assert.ok(b.attack(strike, aim(b, 'e')).ok);
+    assert.match(text(b), /施展【直击】/);
+    const oldRun = b.snapshot().runId;
+    b.reset();
+    assert.notEqual(b.snapshot().runId, oldRun);
+    assert.doesNotMatch(text(b), /直击|消耗：/);
+  });
+
+  check('BR-02 原施放费用与 TP 奖励分开记账，限次和目标真实', () => {
+    const skill = { ...strike, name: '测定斩', cost: 3, hpCost: 2, tpCost: 4, maxUses: 2 };
+    const h = unit('h', 'hero', { skills: [skill] });
+    const b = make(Battle, [h, unit('e', 'enemy')]);
+    const r = b.attack(skill, aim(b, 'e'));
+    assert.ok(r.ok);
+    assert.deepEqual([r.costSummary.hp, r.costSummary.mp, r.costSummary.tp], [2, 3, 4]);
+    assert.deepEqual([h.ref.hp, h.ref.mp, h.ref.tp], [998, 37, 21]);
+    assert.match(text(b), /h 施展【测定斩】.*→ e/);
+    const fees = feeLines(b);
+    assert.equal(fees.length, 1);
+    for (const part of ['主行动-1', 'HP-2', 'MP-3', 'TP-4', '限次-1（剩1）']) assert.ok(fees[0].includes(part), part);
+    assert.match(text(b), /【测定斩】行动奖励 · TP 16→21/);
+  });
+
+  check('BR-03 高阶与传奇使用真实标志，不靠技能名推断', () => {
+    for (const [flag, label] of [['isHighTier', '高阶'], ['isLegendary', '传奇']]) {
+      const skill = { ...strike, name: '无等级名字', [flag]: true };
+      const b = make(Battle, [unit('h', 'hero', { skills: [skill] }), unit('e', 'enemy')]);
+      assert.ok(b.attack(skill, aim(b, 'e')).ok);
+      assert.match(text(b), new RegExp('施展【无等级名字】 · ' + label));
+    }
+  });
+
+  check('BR-04 辅助行动与上限治疗记录实际值', () => {
+    const heal = { name: '有限治疗', type: '[回复]', power: 20, range: { type: '自身' } };
+    const h = unit('h', 'hero', { hp: 95, maxHp: 100, skills: [heal] });
+    const b = make(Battle, [h, unit('e', 'enemy')]);
+    const r = b.attack(heal);
+    assert.ok(r.ok);
+    assert.equal(h.ref.hp, 100);
+    assert.equal(r.effects.find(e => e.kind === 'heal').value, 5);
+    assert.match(text(b), /治疗 h \+5 HP/);
+    assert.match(feeLines(b)[0], /辅助行动-1/);
+    assert.equal(b.snapshot().resources.main, 1);
+    assert.equal(b.snapshot().resources.aux, 0);
+  });
+
+  check('BR-05 万能点与专用主点不误报为普通主点', () => {
+    const b = make(Battle, [unit('h', 'hero'), unit('e', 'enemy')]);
+    const resources = b.battleState.combatState.clock.currentAction.resources;
+    resources.main = 0; resources.universal = 1;
+    assert.ok(b.attack(strike, aim(b, 'e')).ok);
+    assert.match(feeLines(b)[0], /万能行动-1/);
+    assert.doesNotMatch(feeLines(b)[0], /主行动-1/);
+    const elite = make(Battle, [unit('h', 'hero'), unit('e', 'enemy', { level: '精英', spd: 300, skills: [strike] })]);
+    assert.equal(elite.snapshot().currentId, 'e');
+    assert.ok(elite.attack(strike, aim(elite, 'h')).ok);
+    assert.match(feeLines(elite)[0], /专用主行动-1/);
+    assert.equal(elite.snapshot().resources.main, 1);
+    assert.equal(elite.snapshot().resources.skillMain, 0);
+  });
+
+  check('BR-06 准备和释放分别记录，释放不重扣启动费', () => {
+    const skill = { ...strike, name: '延迟技', delay: 2, cost: 3, tpCost: 2, maxUses: 2, isLegendary: true };
+    const h = unit('h', 'hero', { skills: [skill] });
+    const b = make(Battle, [h, unit('e', 'enemy')]);
+    assert.ok(b.startPreparation(skill).ok);
+    for (let i = 0; i < 8 && !b.snapshot().preparation?.ready; i++) {
+      if (b.endAction().currentId === 'h') assert.ok(b.advancePreparation().ok);
+    }
+    assert.equal(b.snapshot().preparation?.ready, true);
+    const before = [h.ref.mp, h.ref.tp];
+    const r = b.attack(skill, aim(b, 'e'));
+    assert.ok(r.ok);
+    assert.equal(h.ref.mp, before[0]);
+    assert.equal(r.costSummary.tp, 0);
+    assert.equal(feeLines(b).length, 1);
+    assert.match(text(b), /准备【延迟技】 · 传奇/);
+    assert.match(text(b), /准备 延迟技.*投入：主行动-1/);
+    assert.match(text(b), /释放【延迟技】/);
+    assert.match(text(b), /准备时已支付费用，本次不再扣费/);
+    assert.equal(h.ref.mp, 37);
+  });
+
+  check('BR-07 满资源防御与满 TP 法力回响不虚报到账', () => {
+    const h = unit('h', 'hero', { tp: 100 });
+    const b = make(Battle, [h, unit('e', 'enemy')]);
+    assert.ok(b.defend().ok);
+    assert.deepEqual([h.ref.mp, h.ref.tp], [40, 100]);
+    assert.match(text(b), /MP\+0 TP\+0/);
+    assert.doesNotMatch(text(b), /MP\+8|TP\+25/);
+    const mage = unit('h', 'hero', { classType: '施法者', tp: 100 });
+    const magic = make(Battle, [mage, unit('e', 'enemy')], undefined, ROOM, () => 0);
+    assert.ok(magic.attack({ ...strike, cost: 1 }, aim(magic, 'e')).ok);
+    assert.equal(mage.ref.tp, 100);
+    assert.match(text(magic), /法力回响.*TP\+0/);
+    assert.match(text(magic), /行动奖励 · TP 100→100/);
+  });
+
+  check('BR-08 吸血只记录实际上限内的恢复', () => {
+    const h = unit('h', 'hero', { hp: 99, maxHp: 100, attrTags: ['[吸血]'] });
+    const b = make(Battle, [h, unit('e', 'enemy')]);
+    assert.ok(b.attack({ ...strike, power: 100 }, aim(b, 'e')).ok);
+    assert.equal(h.ref.hp, 100);
+    assert.match(text(b), /【吸血】回复 1 HP/);
+  });
+
+  check('BR-09 中毒致死和直接致死都只记录实际损失', () => {
+    const poison = { name: '持续毒', type: '[中毒]', power: 10, turns: 1, guaranteedHit: true, range: strike.range };
+    const b = make(Battle, [unit('h', 'hero'), unit('e', 'enemy', { hp: 5, maxHp: 100 })]);
+    assert.ok(b.attack(poison, aim(b, 'e')).ok);
+    for (let i = 0; i < 8 && !b.snapshot().terminal; i++) b.endAction();
+    assert.match(text(b), /中毒 -5 HP/);
+    assert.equal(b.snapshot().terminal?.type, 'victory');
+    const direct = make(Battle, [unit('h', 'hero'), unit('e', 'enemy', { hp: 5, maxHp: 100 })]);
+    assert.ok(direct.attack({ ...strike, power: 100 }, aim(direct, 'e')).ok);
+    direct.endAction();
+    assert.match(text(direct), /→ e -5 HP.*HP 5\/100→0\/100/);
+    assert.match(text(direct), /e 死亡/);
+    assert.match(text(direct), /胜利：/);
+  });
+
+  check('BR-10 走位跳跃保留起止位置、实际额度和行动结束', () => {
+    const b = make(Battle, [unit('h', 'hero'), unit('e', 'enemy')], { h: at(2), e: at(12) });
+    assert.ok(b.move(3, 3).ok);
+    assert.ok(b.jump(4, 3).ok);
+    b.endAction();
+    assert.match(text(b), /移动 1\.00m.*\(2,3\)→\(3,3\).*剩余移动5\.00m/);
+    assert.match(text(b), /跳跃 1\.00m.*\(3,3\)→\(4,3\)/);
+    assert.match(text(b), /【跳跃】消耗：辅助行动-1/);
+    assert.match(text(b), /t=.*h 行动结束/);
+    assert.doesNotMatch(text(b), /=== 第\d+回合/);
+  });
+
+  check('BR-11 推动碰撞分别保留实际 HP 与护盾损失', () => {
+    const scene = { ...ROOM, objects: [{ id: 'counter', kind: 'lowCounter', bounds: { col: 5, row: 3, width: 1, height: 1 } }] };
+    const h = unit('h', 'hero', { ref: { strength: 100 } });
+    const e = unit('e', 'enemy', { hp: 7, maxHp: 100, ref: { strength: 1, shield: 3 } });
+    const b = make(Battle, [h, e], { h: at(2), e: at(3) }, scene);
+    const r = b.push('e');
+    assert.ok(r.ok);
+    assert.equal(r.collision.hpDmg, 7);
+    assert.equal(r.collision.shieldDmg, 3);
+    assert.match(text(b), /推动.*\(3,3\)→\(4,3\).*碰撞-7 HP · 破盾3/);
+    assert.match(text(b), /地形破坏.*碰撞/);
+    assert.match(text(b), /【推动】消耗：辅助行动-1/);
+  });
+
+  check('BR-12 三槽连发逐发弹药，整次费用和逐段日志索引不重复', () => {
+    const skill = { ...strike, name: '三发', power: 5, type2: '[伤害]', power2: 5, type3: '[伤害]', power3: 5, cost: 3, maxUses: 2 };
+    const ammo = { isItem: true, name: '测试子弹', category: '弹药', count: 12, bindings: [{ skillName: skill.name, cost: 5 }], type: '[无]', power: 0 };
+    const h = unit('h', 'hero', { skills: [skill], items: [ammo] });
+    const b = make(Battle, [h, unit('e', 'enemy')]);
+    const r = b.attack(skill, aim(b, 'e'));
+    assert.ok(r.ok);
+    assert.equal(ammo.count, 7);
+    assert.equal(h.ref.mp, 37);
+    assert.deepEqual(Array.from(r.ammoEvents, event => event.quota), [2, 2, 1]);
+    assert.equal(feeLines(b).length, 1);
+    assert.equal(Array.from(b.snapshot().log).filter(line => line.startsWith('弹药：')).length, 3);
+    const log = b.snapshot().log;
+    const segments = r.hits.flatMap(hit => hit.segments || [hit]);
+    assert.equal(segments.length, 3);
+    for (const segment of segments) {
+      assert.ok(segment.logIndex >= r.logFrom && segment.logEnd <= r.logTo);
+      assert.match(log.slice(segment.logIndex, segment.logEnd).join('\n'), /三发 → e -/);
+    }
+    assert.equal(r.logTo, log.length);
+    assert.match(text(b), /HP .*护盾 .*TP .*第3段/);
+  });
+
+  check('BR-13 领域创建、替换、撤销和自然到期都是实际事件', () => {
+    const skill = { name: '火域', type: '[燃烧]', power: 5, turns: 1, guaranteedHit: true,
+      regionEffect: { type: 'fire' }, range: { type: '爆炸', castRange: 12, radius: 2 } };
+    const b = make(Battle, [unit('h', 'hero', { skills: [skill] }), unit('e', 'enemy')]);
+    assert.ok(b.attack(skill, aim(b, 'e')).ok);
+    assert.match(text(b), /火焰领域【火域】创建.*持续1回/);
+    b.endAction(); takeTurn(b, 'h');
+    const other = { ...skill, name: '新火域' };
+    assert.ok(b.attack(other, aim(b, 'e')).ok);
+    assert.match(text(b), /火焰领域【火域】被替换/);
+    assert.ok(b.dismissField(other));
+    assert.equal(b.ctx.regions.length, 0);
+    assert.match(text(b), /撤销【新火域】/);
+    const expiry = make(Battle, [unit('h', 'hero'), unit('e', 'enemy')]);
+    assert.ok(expiry.attack(skill, aim(expiry, 'e')).ok);
+    for (let i = 0; i < 8 && expiry.ctx.regions.length; i++) expiry.endAction();
+    assert.equal(expiry.ctx.regions.length, 0);
+    assert.match(text(expiry), /火焰领域【火域】到期/);
+  });
+
+  check('BR-14 永久结界替换、实际完整度承伤与破碎', () => {
+    const barrier = { name: '屏障', type: '[肃正]', power: 15, barrierArmor: 0, turns: 1, range: { type: '圆形', castRange: 0, radius: 2 } };
+    const h = unit('h', 'hero', { skills: [barrier] });
+    const b = make(Battle, [h, unit('e', 'enemy')], { h: at(2), e: at(10) });
+    assert.ok(b.attack(barrier, aim(b, 'h')).ok);
+    assert.match(text(b), /结界【屏障】创建.*永久/);
+    b.endAction(); takeTurn(b, 'h');
+    assert.ok(b.attack({ ...barrier, name: '第二屏障' }, aim(b, 'h')).ok);
+    assert.match(text(b), /结界【屏障】被替换/);
+    takeTurn(b, 'e');
+    const hpBefore = h.ref.hp;
+    assert.ok(b.attack({ ...strike, power: 100 }, aim(b, 'h')).ok);
+    assert.equal(h.ref.hp, hpBefore);
+    assert.match(text(b), /攻击结界【第二屏障】 · 完整度-15（15→0）/);
+    assert.match(text(b), /结界【第二屏障】破碎/);
+  });
+
+  check('BR-15 真实攻击拆除低柜，状态与冷却自然到期', () => {
+    const scene = { ...ROOM, objects: [{ id: 'cover', kind: 'lowCounter', bounds: { col: 4, row: 3, width: 1, height: 1 } }] };
+    const b = make(Battle, [unit('h', 'hero'), unit('e', 'enemy')], undefined, scene);
+    const blast = { ...strike, name: '破坏', power: 200, range: { type: '爆炸', castRange: 12, radius: 2 } };
+    assert.ok(b.attack(blast, aim(b, 'e')).ok);
+    assert.equal(b.ctx.scene.objects.length, 0);
+    assert.match(text(b), /地形破坏.*攻击.*\(4,3\)/);
+    const buff = { name: '短增攻', type: '[增攻]', power: 10, turns: 1, cooldownTurns: 1, range: { type: '自身' } };
+    const status = make(Battle, [unit('h', 'hero'), unit('e', 'enemy')]);
+    assert.ok(status.attack(buff).ok);
+    for (let i = 0; i < 8 && status.snapshot().now < 150; i++) status.endAction();
+    assert.match(text(status), /攻击变化.*到期/);
+    assert.match(text(status), /【短增攻】冷却结束/);
+  });
+
+  check('BR-16 看破确实取消来袭，双方费用与原施放索引保全', () => {
+    const kanpo = { name: '看破测试', type: '[无]', range: { type: '自身' }, kanpoTarget: 'all', cost: 2, maxUses: 1 };
+    const incoming = { ...strike, name: '来袭', cost: 5, hpCost: 1, tpCost: 2 };
+    const h = unit('h', 'hero', { skills: [kanpo] });
+    const e = unit('e', 'enemy', { spd: 300, skills: [incoming] });
+    const b = make(Battle, [h, e]);
+    b.battleState.combatState.exposure = { e: { stacks: 1 } };
+    const r = drain(b.beginAttack(incoming, aim(b, 'h'), { autoAnswer: request => request.type === 'kanpo' ? request.candidates[0] : null }));
+    assert.ok(r.ok && r.canceled && r.kanpo);
+    assert.equal(r.hits.length, 0);
+    assert.deepEqual([e.ref.mp, e.ref.hp, e.ref.tp, h.ref.mp], [35, 999, 18, 38]);
+    assert.equal(feeLines(b).length, 2);
+    assert.match(text(b), /反应 · 看破测试.*→ e/);
+    assert.match(text(b), /【来袭】被彻底无效化/);
+    assert.equal(r.logTo, b.snapshot().log.length);
+  });
+
+  check('BR-17 舍身移动、让位、费用与免伤整技收尾仍在原窗口', () => {
+    const guard = { name: '守护测试', type: '[无]', isReaction: true, sheshenTarget: 'all', cost: 2, maxUses: 1, range: { type: '自身' } };
+    const h = unit('h', 'hero'), g = unit('g', 'hero', { skills: [guard], spd: 100 });
+    const e = unit('e', 'enemy', { spd: 300 });
+    const b = make(Battle, [h, g, e], { e: at(2), h: at(3), g: at(4) });
+    const r = drain(b.beginAttack(strike, aim(b, 'h'), { autoAnswer: request => request.candidates?.find(candidate => candidate.guardian) || null }));
+    assert.ok(r.ok);
+    assert.equal(h.ref.hp, 1000);
+    assert.equal(g.ref.mp, 38);
+    assert.match(text(b), /g 舍身保护 h.*\(4,3\)→\(3,3\).*h 让位/);
+    const shield = { name: '免伤反应', type: '[免伤]', power: 100, cost: 1, isReaction: true, reactionTarget: 'all', range: { type: '自身' } };
+    const protectedUnit = unit('h', 'hero', { skills: [shield] });
+    const guarded = make(Battle, [protectedUnit, unit('e', 'enemy', { spd: 300 })]);
+    const hit = drain(guarded.beginAttack(strike, aim(guarded, 'h'), { autoAnswer: request => request.candidates[0] }));
+    assert.ok(hit.ok);
+    assert.equal(hit.logTo, guarded.snapshot().log.length);
+    assert.match(guarded.snapshot().log.slice(hit.logFrom, hit.logTo).join('\n'), /免伤.*结束/);
+  });
+
+  check('BR-18 抽魔分别记录敌方损失与自身实际上限回复，反伤不过报', () => {
+    const drainSkill = { name: '抽魔', type: '[吸蓝]', power: 10, guaranteedHit: true, range: strike.range };
+    const h = unit('h', 'hero'), e = unit('e', 'enemy');
+    const b = make(Battle, [h, e]);
+    assert.ok(b.attack(drainSkill, aim(b, 'e')).ok);
+    assert.deepEqual([h.ref.mp, e.ref.mp], [40, 30]);
+    assert.match(text(b), /从 e 抽取 10 MP · 自身实际回复0 MP/);
+    const weak = unit('h', 'hero', { hp: 5, maxHp: 100 });
+    const thorns = make(Battle, [weak, unit('e', 'enemy', { attrTags: ['[荆棘]'] })]);
+    assert.ok(thorns.attack({ ...strike, power: 100 }, aim(thorns, 'e')).ok);
+    assert.equal(weak.ref.hp, 0);
+    assert.match(text(thorns), /【荆棘】反弹 5 HP → h/);
+  });
+
+  check('BR-19 普通与强力反击低血截断，保留名义值并记录实际破盾', () => {
+    for (const [roll, reason] of [[0.5, 'counter'], [0.05, 'power-counter']]) {
+      const h = unit('h', 'hero', { hp: 5, maxHp: 100, ref: { shield: 3 } });
+      const e = unit('e', 'enemy', { classType: '防守者', ref: { evasion: 10000 } });
+      const b = make(Battle, [h, e], undefined, ROOM, () => roll);
+      const r = b.attack({ ...strike, guaranteedHit: false, hit: 1 }, aim(b, 'e'));
+      assert.ok(r.ok);
+      const event = r.events.find(event => event.type === 'reaction-damage');
+      assert.equal(event.reason, reason);
+      assert.deepEqual([event.hpBefore, event.hpAfter, event.hpDmg, event.shieldDmg], [5, 0, 5, 3]);
+      assert.ok(event.nominalHpDmg > event.hpDmg);
+      assert.equal(h.ref.hp, 0);
+      assert.match(text(b), /反击.*h -5 HP（破盾3）/);
+    }
+  });
+
+  check('BR-20 再动只记录实际授予的万能点，重复来源不虚报', () => {
+    const extra = { name: '再动测试', type: '[再动]', power: 1, range: { type: '自身' } };
+    const b = make(Battle, [unit('h', 'hero', { skills: [extra] }), unit('e', 'enemy')]);
+    const first = b.attack(extra);
+    assert.ok(first.ok);
+    assert.equal(first.effects.find(effect => effect.kind === 'mainPoint').points, 1);
+    assert.equal(b.snapshot().resources.universal, 1);
+    assert.match(text(b), /再动 \+1 万能行动点/);
+    const before = b.snapshot().resources.universal;
+    const second = b.attack(extra);
+    assert.ok(second.ok);
+    const actual = b.snapshot().resources.universal - (before - second.costSummary.universal);
+    assert.equal(second.effects.find(effect => effect.kind === 'mainPoint').points, actual);
+    if (actual === 0) assert.match(text(b), /再动未增加行动点/);
+  });
+
+  check('BR-21 物品和绑定材料按真实库存与次数记录', () => {
+    const item = { name: '药瓶', isItem: true, category: '消耗品', count: 2, type: '[回复]', power: 5, range: { type: '自身' } };
+    const h = unit('h', 'hero', { hp: 90, maxHp: 100, items: [item] });
+    const b = make(Battle, [h, unit('e', 'enemy')]);
+    assert.ok(b.useItem(item).ok);
+    assert.equal(item.count, 1);
+    assert.match(text(b), /使用【药瓶】/);
+    assert.match(text(b), /物品【药瓶】-1（剩1）/);
+    const skill = { ...strike, name: '耗材技' };
+    const material = { name: '法粉', isItem: true, category: '道具', maxUses: 2, usesRemaining: 2, type: '[无]',
+      bindings: [{ skillName: skill.name, cost: 1 }] };
+    const bound = make(Battle, [unit('h', 'hero', { skills: [skill], items: [material] }), unit('e', 'enemy')]);
+    assert.ok(bound.attack(skill, aim(bound, 'e')).ok);
+    assert.equal(material.usesRemaining, 1);
+    assert.match(text(bound), /施展材料：法粉（道具·使用1次，剩1）/);
+  });
+
+  check('BR-22 背负步行区分实际距离和额度消耗，放下记录真实位置', () => {
+    const b = make(Battle, [unit('h', 'hero'), unit('c', 'hero', { hp: 0, maxHp: 100 }), unit('e', 'enemy')],
+      { h: at(2), c: at(2, 4), e: at(12) });
+    assert.ok(b.carry('c').ok);
+    assert.ok(b.move(3, 3).ok);
+    assert.equal(b.snapshot().resources.moveRemaining, 4);
+    assert.match(text(b), /移动 1\.00m.*\(2,3\)→\(3,3\).*消耗移动2\.00m/);
+    assert.match(text(b), /【背起】消耗：主行动-1/);
+    const dropped = b.drop();
+    assert.ok(dropped.ok);
+    assert.match(text(b), /放下 c · 位置\(3,4\)/);
+  });
+
+  return { cases };
+}
+
+export const groups = { 'BATTLE-REPORT': { run: () => runBattleReportCases() } };
