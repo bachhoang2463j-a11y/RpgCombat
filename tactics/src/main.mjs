@@ -8,7 +8,7 @@
 
 import { parseYamlText, parseSkillEntry, parseItemEntry } from './parser.mjs';
 import { loadTacticsRoster, readTacticsRoster, readTacticsState, saveTacticsRoster, saveTacticsState } from './storage.mjs';
-import { buildConfigPackage, finalizeImportDraft } from './config-package.mjs';
+import { collectEditorHeroes, finalizeImportDraft } from './config-package.mjs';
 import { CONFIG_PACKAGE_CONFIG_KEYS, CONFIG_PACKAGE_PERSIST_KEYS } from './protocol.mjs';
 import { applyLoad, emptyBattleState } from './lifecycle.mjs';
 import { createSandbox } from './sandbox.mjs';
@@ -2559,17 +2559,20 @@ export function createApp(rootEl, opts = {}) {
   }
   function makeEditorDraft() {
     const saved = readTacticsRoster();
-    const persistByName = new Map((saved?.heroes || []).map(h => [h.name, h.persist || {}]));
+    const savedByName = new Map((saved?.heroes || []).map(h => [h.name, h]));
     const TIER = { legend: ['首领', 'bg-amber-950 text-amber-300 border-amber-700/60'], elite: ['精英', 'bg-violet-950 text-violet-300 border-violet-700/60'], fodder: ['杂兵', 'bg-slate-800 text-slate-300 border-slate-600/60'] };
     return {
       tab: 'hero', open: new Set(), battleSettings: { ...battleSettings },
       units: currentViewData.units.map(u => {
         const explicit = Array.isArray(u.ref._explicit) ? u.ref._explicit.filter(k => CONFIG_PACKAGE_CONFIG_KEYS.includes(k)) : [];
         const tier = TIER[(unitStyles[u.id] || {}).tier] || TIER.fodder;
+        const savedHero = u.side === 'hero' ? savedByName.get(u.ref.name || u.name) : null;
+        const config = editorConfig(u);
+        if (savedHero?.config?.actCount != null) config.actCount = savedHero.config.actCount;
         return {
           id: u.id, side: u.side, name: u.ref.name || u.name, displayName: u.ref.displayName || u.name, emoji: u.emoji, avatarUrl: u.avatarUrl,
           badge: u.side === 'hero' ? (u.ref.classType || '无职业') : tier[0], tierClass: tier[1],
-          config: editorConfig(u), persist: structuredClone(persistByName.get(u.ref.name || u.name) || u.ref.persist || {}),
+          config, persist: structuredClone(savedHero?.persist || u.ref.persist || {}),
           skills: editorSkillRows(u.skills), items: editorItemRows(u.items),
           resources: { hp: u.ref.hp, mp: u.ref.mp, tp: u.ref.tp },
           sourceText: u.side === 'hero'
@@ -2605,24 +2608,7 @@ export function createApp(rootEl, opts = {}) {
     const selected = editorDraft.units;
     const skills = row => row.skills.map(parseSkillEntry);
     const items = row => row.items.map(parseItemEntry);
-    const saved = editorDraft.existingHeroes.slice();
-    const byName = new Map(saved.map((h, i) => [h.name, i]));
-    const persistent = [];
-    for (const row of selected.filter(u => u.side === 'hero')) {
-      const cfg = {};
-      CONFIG_PACKAGE_CONFIG_KEYS.filter(k => k !== 'actCount').forEach(k => {
-        if (Object.prototype.hasOwnProperty.call(row.config, k)) cfg[k] = row.config[k];
-      });
-      persistent.push({ name: row.name, displayName: row.displayName, config: cfg,
-        persist: row.persist, skills: skills(row), items: items(row) });
-    }
-    const packageData = buildConfigPackage(persistent, 'all');
-    const clean = finalizeImportDraft(packageData.heroes);
-    clean.forEach(h => {
-      if (byName.has(h.name)) saved[byName.get(h.name)] = h;
-      else { byName.set(h.name, saved.length); saved.push(h); }
-    });
-    saveTacticsRoster({ version: 1, heroes: saved });
+    saveTacticsRoster({ version: 1, heroes: finalizeImportDraft(collectEditorHeroes(editorDraft)) });
     const overrides = {};
     for (const row of selected) {
       const live = currentViewData.units.find(u => u.id === row.id);

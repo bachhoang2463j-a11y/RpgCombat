@@ -15,6 +15,7 @@ import { normalizeEffectTag } from './effect-definitions.mjs';
 import { REGION_OPTIONS } from './regions.mjs';
 import { getFxTagOptions } from './fx-library.mjs';
 import { BATTLE_SETTING_MAX, normalizeBattleSettings } from './battle-settings.mjs';
+import { buildConfigPackage, collectEditorHeroes, stageEditorConfig, validateConfigPackage } from './config-package.mjs';
 
 // 七范围（六范围 + 自身）：protocol.RANGE_TYPES 仍是六范围（协议文件不动），「自身」在编辑器本地扩展；
 // 解析支持（parser/[范围:自身]）待规则代理落地，落地前保存带「自身」的技能会走 parseSkillEntry 校验。
@@ -36,7 +37,7 @@ export const NEW_ITEM = () => ({ isItem: true, name: '新物品', category: '道
 export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, onCancel }) {
   const E = s => rpgUi.escapeHistoryHtml(s == null ? '' : String(s));
   const modal = shell.els.editorModal;
-  let draft = null;
+  let draft = null, packageRead = null;
   const $ = id => modal.querySelector('#' + CSS.escape(id));
   const val = id => { const el = $(id); return el ? el.value : ''; };
   const num = (id, d = 0) => { const v = val(id); return v === '' ? d : Number(v); };
@@ -265,7 +266,7 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
     h += '<div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5 text-[10px] grid-stats-responsive">';
     h += '<div class="bg-slate-900/90 px-2 py-1 rounded border border-slate-700/50 flex flex-col"><span class="text-amber-200 font-semibold text-[9px]">原型</span><select id="edit-' + p + '-prototype" class="edit-input-game w-full mt-0.5 text-[10px] py-0.5"><option value="">不指定</option>' +
       ['标准人形', '轻型生物', '大型生物'].map(t => '<option value="' + t + '"' + (c.prototype === t ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>';
-    h += '<div class="bg-slate-900/90 px-2 py-1 rounded border border-slate-700/50 flex flex-col"><span class="text-amber-200 font-semibold text-[9px]">占格 宽×高</span><span class="flex items-center gap-0.5 mt-0.5"><input type="number" min="1" id="edit-' + p + '-fpw" value="' + fp.width + '" class="edit-input-game w-full font-mono-num text-[11px] py-0.5 px-1"><b class="text-slate-500">×</b><input type="number" min="1" id="edit-' + p + '-fph" value="' + fp.height + '" class="edit-input-game w-full font-mono-num text-[11px] py-0.5 px-1"></span></div>';
+    h += '<div class="bg-slate-900/90 px-2 py-1 rounded border border-slate-700/50 flex flex-col"><span class="text-amber-200 font-semibold text-[9px]">占格 宽×高</span><span class="flex items-center gap-0.5 mt-0.5"><input type="number" min="1" id="edit-' + p + '-fpw" value="' + (c.footprint?.width ?? '') + '" placeholder="1" class="edit-input-game w-full font-mono-num text-[11px] py-0.5 px-1"><b class="text-slate-500">×</b><input type="number" min="1" id="edit-' + p + '-fph" value="' + (c.footprint?.height ?? '') + '" placeholder="1" class="edit-input-game w-full font-mono-num text-[11px] py-0.5 px-1"></span></div>';
     h += statCell('移动 (m)', 'text-amber-200', 'edit-' + p + '-moveDistance', c.moveDistance) + statCell('力量', 'text-amber-200', 'edit-' + p + '-strength', c.strength) +
       statCell('总重', 'text-amber-200', 'edit-' + p + '-totalWeight', c.totalWeight) + statCell('感知', 'text-amber-200', 'edit-' + p + '-perception', c.perception) +
       statCell('闪避', 'text-amber-200', 'edit-' + p + '-evasion', c.evasion);
@@ -319,6 +320,23 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
     });
   }
 
+  function configPackageHtml(heroes) {
+    const names = [...new Set([...draft.existingHeroes.map(h => h.name), ...heroes.map(([h]) => h.name)])];
+    const button = (act, label) => '<button type="button" data-ed-act="' + act + '" class="t-ed-btn-cancel px-2 py-1"' +
+      (act !== 'package-load' && !names.length ? ' disabled' : '') + '>' + label + '</button>';
+    const summary = draft.packageSummary;
+    const line = (label, group) => '<div>' + label + '：' + (group.length ? group.map(E).join('、') : '无') + '</div>';
+    return '<section class="t-ed-rules space-y-1.5" aria-label="角色配置包"><div class="font-bold">角色配置包</div>' +
+      '<div class="flex flex-wrap items-center gap-2">' + button('package-load', '导入配置包') +
+      '<input type="file" id="t-ed-package-file" accept=".json,application/json" hidden>' + button('package-all', '导出全体') +
+      '<select id="t-ed-package-hero" aria-label="选择导出的角色" class="edit-input-game px-2 py-1">' +
+      names.map(name => '<option value="' + E(name) + '">' + E(name) + '</option>').join('') + '</select>' +
+      button('package-hero', '导出选定角色') + '</div>' +
+      '<div>导出当前我方草稿和未上场存档，不含战斗进度。导入只改草稿；新角色不上场，保存后才写入持久档。</div>' +
+      (summary ? '<div role="status" class="text-amber-200"><strong>导入预览 · 尚未保存</strong>' +
+        line('新增', summary.added) + line('完整替换', summary.replaced) + line('保留', summary.kept) + '</div>' : '') + '</section>';
+  }
+
   function render(keepScroll) {
     const sc = modal.querySelector('#main-scroll-area');
     const top = keepScroll && sc ? sc.scrollTop : 0;
@@ -333,7 +351,8 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
     h += '<div class="t-ed-global-box overflow-hidden"><div data-ed-fold="g" data-ed-ns="t-ed-global" class="t-ed-global-head px-3 py-2 cursor-pointer flex items-center justify-between gap-2 transition-colors"><div class="flex items-center gap-2 flex-wrap min-w-0"><span class="text-xs">⚙️</span><span class="t-ed-global-title text-xs font-bold">战斗全局设置</span>' +
       '<span id="t-ed-global-summary" class="flex gap-1 flex-wrap text-[10px] font-mono-num">' + globalSummary(draft.battleSettings) + '</span></div>' + arrow('t-ed-global-arrow', gOpen) + '</div>' +
       '<div id="t-ed-global-body" class="' + (gOpen ? '' : 'hidden') + ' p-2.5 space-y-2 text-[11px]">' + battleSettingsHtml(draft.battleSettings) + globalHtml() +
-      '<div class="t-ed-rules">💾 保存 = 写入战斗设置与我方持久档 + 立即<b>重置本场</b>（限次、冷却、行动进度清零）。本场 HP/MP 与敌方配置只留在本场内存；YAML 显式字段在后续载入时仍优先于持久档。配置包导入/导出留在 P11。</div></div></div>';
+      '<div class="t-ed-rules">💾 保存 = 写入战斗设置与我方持久档 + 立即<b>重置本场</b>（限次、冷却、行动进度清零）。本场 HP/MP 与敌方配置只留在本场内存；YAML 显式字段在后续载入时仍优先于持久档。</div>' +
+      configPackageHtml(heroes) + '</div></div>';
     h += '<div class="t-ed-tabs flex items-center justify-between gap-2 pb-1.5"><div class="t-ed-tab-group flex items-center gap-1 p-0.5">' +
       '<button data-ed-act="tab" data-tab="hero" class="t-ed-tab px-3 py-1 text-xs font-bold transition-all flex items-center gap-1.5 ' + (tab === 'hero' ? 'is-active is-hero' : '') + '"><span>🛡️</span> 我方 <span class="t-ed-tab-cnt">' + heroes.length + '</span></button>' +
       '<button data-ed-act="tab" data-tab="enemy" class="t-ed-tab px-3 py-1 text-xs font-bold transition-all flex items-center gap-1.5 ' + (tab === 'enemy' ? 'is-active is-enemy' : '') + '"><span>👾</span> 敌方 <span class="t-ed-tab-cnt">' + foes.length + '</span></button></div>' +
@@ -405,8 +424,8 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
     it.bindings = (it.bindings || []).map((b, bi) => ({ skillName: val(id('b-' + bi + '-skill')), cost: Math.max(1, num(id('b-' + bi + '-cost'), 1)) }));
     (it.children || []).forEach((c, ci) => readSkill(ns + '-c-' + ci, c));
   }
-  function readUnit(ui) {
-    const row = draft.units[ui], p = pfx(ui);
+  function readUnit(ui, row) {
+    const p = pfx(ui);
     if (!$('edit-' + p + '-dname')) return;
     const id = k => 'edit-' + p + '-' + k;
     row.displayName = val(id('dname')).trim() || row.name;
@@ -424,7 +443,7 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
     row.skills.forEach((s, si) => readSkill(p + '-s-' + si, s));
     row.items.forEach((it, ii) => readItem(p + '-it-' + ii, it));
   }
-  function readAll() { draft.battleSettings = readBattleSettings(); draft.units.forEach((_, ui) => readUnit(ui)); }
+  function readAll(target = draft) { target.battleSettings = readBattleSettings(); target.units.forEach((row, ui) => readUnit(ui, row)); }
 
   function showError(msg) {
     const el = modal.querySelector('#t-editor-error');
@@ -440,8 +459,46 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
   }
   function listAt(row, path) { return path[0] === 's' ? row.skills[Number(path.slice(1))] : row.items[Number(path.slice(1))]; }
 
+  async function readPackage(input) {
+    const file = input.files[0], active = draft;
+    input.value = '';
+    if (!file) return;
+    packageRead = file;
+    try {
+      const text = await file.text();
+      if (draft !== active || packageRead !== file) return;
+      const pkg = JSON.parse(text);
+      const snapshot = structuredClone(draft);
+      readAll(snapshot);
+      draft = stageEditorConfig(snapshot, pkg);
+      render(true);
+    } catch (err) {
+      if (draft === active && packageRead === file) showError('配置包导入失败：' + err.message);
+    }
+  }
+  function downloadPackage(single) {
+    const name = val('t-ed-package-hero');
+    const heroes = collectEditorHeroes(draft);
+    const pkg = buildConfigPackage(single ? heroes.filter(h => h.name === name) : heroes, single ? 'hero' : 'all');
+    validateConfigPackage(pkg);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(pkg, null, 2) + '\n'], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '战棋配置包-' + (single ? name.replace(/[\\/:*?"<>|]/g, '_') : '全体') + '.json';
+    modal.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   function act(btn) {
     const a = btn.dataset.edAct, ui = Number(btn.dataset.ui), row = draft.units[ui];
+    if (a === 'package-load') { $('t-ed-package-file').click(); return; }
+    if (a === 'package-all' || a === 'package-hero') {
+      try { readAll(); downloadPackage(a === 'package-hero'); showError(''); }
+      catch (err) { showError('配置包导出失败：' + err.message); }
+      return;
+    }
     if (a === 'cancel') { draft = null; shell.closeModal(); onCancel(); return; }
     if (a === 'save') {
       try { readAll(); validate(draft); } catch (err) { showError(String(err.message || err)); return; }
@@ -505,6 +562,7 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
   });
   modal.addEventListener('change', e => {
     const t = e.target;
+    if (t.id === 't-ed-package-file' && draft) { void readPackage(t); return; }
     if (t.dataset.edRtype) {
       const ns = t.dataset.edRtype, keep = RANGE_FIELDS[t.value] || [];
       modal.querySelectorAll('[data-rp-for="' + CSS.escape(ns) + '"]').forEach(l => { l.hidden = !keep.includes(l.dataset.rp); });

@@ -31,6 +31,10 @@ const FX01_CASES = path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'f
 
 // 阶段注册表：只登记真实存在的用例文件；--all 只聚合这里的条目，不虚构未来阶段。
 const STAGES = {
+  'config-package': {
+    file: path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'config-package-node-cases.mjs'),
+    groups: ['CONFIG-PACKAGE'], modules: [], requiredExports: [],
+  },
   'melee-skill-tp': {
     file: path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'melee-skill-tp-node-cases.mjs'),
     groups: ['MELEE-SKILL-TP'], modules: [], requiredExports: [],

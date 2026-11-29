@@ -7,6 +7,7 @@ import {
   CONFIG_PACKAGE_FORMAT, CONFIG_PACKAGE_VERSION, CONFIG_PACKAGE_HERO_KEYS,
   CONFIG_PACKAGE_CONFIG_KEYS, CONFIG_PACKAGE_PERSIST_KEYS,
 } from './protocol.mjs';
+import { parseSkillEntry, parseItemEntry } from './parser.mjs';
 
 function hasOwn(obj, key) {
   return obj != null && Object.prototype.hasOwnProperty.call(obj, key);
@@ -15,6 +16,34 @@ function hasOwn(obj, key) {
 function pickWhitelist(src, keys) {
   const out = {};
   keys.forEach(k => { if (hasOwn(src, k)) out[k] = src[k]; });
+  return out;
+}
+
+const CONFIG_OBJECT_KEYS = { footprint: ['width', 'height'] };
+const SKILL_OBJECT_KEYS = {
+  range: ['type', 'castRange', 'length', 'width', 'radius', 'angle'],
+  actionCost: ['main', 'aux'], evadeShift: ['mode', 'distance'],
+  regionEffect: ['type'], displacements: ['type', 'distance', 'direction'],
+};
+function pickScalars(src, keys) {
+  return Object.fromEntries(Object.entries(pickWhitelist(src, keys)).filter(([, v]) =>
+    v == null || ['string', 'number', 'boolean'].includes(typeof v)));
+}
+function packConfig(cfg) {
+  const out = pickScalars(cfg, CONFIG_PACKAGE_CONFIG_KEYS);
+  for (const [key, keys] of Object.entries(CONFIG_OBJECT_KEYS)) {
+    if (cfg[key] && typeof cfg[key] === 'object') out[key] = pickScalars(cfg[key], keys);
+  }
+  return out;
+}
+function packAction(row, keys) {
+  const out = pickScalars(row, keys);
+  for (const [key, fields] of Object.entries(SKILL_OBJECT_KEYS)) {
+    if (!keys.includes(key) || !row[key] || typeof row[key] !== 'object') continue;
+    out[key] = key === 'displacements' && Array.isArray(row[key])
+      ? row[key].map(x => pickScalars(x, fields)) : pickScalars(row[key], fields);
+  }
+  if (Array.isArray(row.slotTargets)) out.slotTargets = row.slotTargets.map(v => v === 'self' ? 'self' : 'default');
   return out;
 }
 
@@ -46,7 +75,7 @@ const ITEM_PACK_KEYS = [
 ];
 
 function packSkill(s) {
-  const out = pickWhitelist(s, SKILL_PACK_KEYS);
+  const out = packAction(s, SKILL_PACK_KEYS);
   if (s.isGroup) {
     out.isGroup = true;
     if (s.groupOnly) out.groupOnly = true;
@@ -56,7 +85,7 @@ function packSkill(s) {
 }
 
 function packItem(it) {
-  const out = pickWhitelist(it, ITEM_PACK_KEYS);
+  const out = packAction(it, ITEM_PACK_KEYS);
   // bindings 逐条白名单（skillName/cost）
   out.bindings = (Array.isArray(it.bindings) ? it.bindings : []).map(b => ({ skillName: b.skillName, cost: b.cost }));
   // 变体用法 children 与技能同构：逐条走 packSkill 白名单（原版 _serializeSkillForRoster 口径），防运行态键泄漏
@@ -73,8 +102,8 @@ export function buildConfigPackage(heroes, scope = 'all') {
   const packed = list.map(h => {
     const entry = { name: h.name };
     if (h.displayName != null) entry.displayName = h.displayName;
-    entry.config = pickWhitelist(h.config || h, CONFIG_PACKAGE_CONFIG_KEYS);
-    if (h.persist) entry.persist = pickWhitelist(h.persist, CONFIG_PACKAGE_PERSIST_KEYS);
+    entry.config = packConfig(h.config || h);
+    if (h.persist) entry.persist = pickScalars(h.persist, CONFIG_PACKAGE_PERSIST_KEYS);
     // 技能：平铺子行（_inGroup）随组父 children 走（原版口径，防组结构丢失）
     entry.skills = (Array.isArray(h.skills) ? h.skills : []).filter(s => !s._inGroup).map(packSkill);
     entry.items = (Array.isArray(h.items) ? h.items : []).map(packItem);
@@ -84,6 +113,10 @@ export function buildConfigPackage(heroes, scope = 'all') {
   return { format: CONFIG_PACKAGE_FORMAT, version: CONFIG_PACKAGE_VERSION, scope, heroes: packed };
 }
 
+const ACTION_NUMBER_KEYS = ['cost', 'hpCost', 'tpCost', 'charge', 'delay', 'haste', 'maxUses', 'cooldownTurns', 'hit', 'turns',
+  'slotTurns', 'slotTurns2', 'slotTurns3', 'power', 'power2', 'power3', 'critRate', 'barrierArmor'];
+const ACTION_TEXT_KEYS = ['type', 'type2', 'type3'];
+
 // 导入前校验：结构与白名单（未知键不带回禁项）
 export function validateConfigPackage(pkg) {
   if (!pkg || typeof pkg !== 'object') throw new Error('配置包不是对象');
@@ -92,9 +125,44 @@ export function validateConfigPackage(pkg) {
   if (pkg.scope !== 'all' && pkg.scope !== 'hero') throw new Error('scope 不符');
   if (!Array.isArray(pkg.heroes)) throw new Error('heroes 不是数组');
   if (pkg.scope === 'hero' && pkg.heroes.length !== 1) throw new Error('单角色包必须恰好一项');
+  finalizeImportDraft(pkg.heroes);
+  const isRecord = v => v != null && typeof v === 'object' && !Array.isArray(v);
+  const actions = (rows, label) => {
+    if (!Array.isArray(rows)) throw new Error(label + ' 必须为数组');
+    for (const row of rows) {
+      if (!isRecord(row) || typeof row.name !== 'string' || !row.name.trim()) throw new Error(label + '含无效条目');
+      if (ACTION_NUMBER_KEYS.some(k => row[k] != null && !Number.isFinite(row[k])) ||
+        ACTION_TEXT_KEYS.some(k => row[k] != null && (typeof row[k] !== 'string' || /[<>]/.test(row[k])))) {
+        throw new Error(label + '「' + row.name + '」含无效数值或标签');
+      }
+      for (const [key, fields] of [['range', ['castRange', 'length', 'width', 'radius', 'angle']], ['actionCost', ['main', 'aux']]]) {
+        const value = row[key];
+        if (value != null && (!isRecord(value) || fields.some(k => value[k] != null && !Number.isFinite(value[k])))) {
+          throw new Error(label + '「' + row.name + '」含无效 ' + key);
+        }
+      }
+      if (hasOwn(row, 'children')) actions(row.children, label);
+      if (hasOwn(row, 'bindings') && (!Array.isArray(row.bindings) || row.bindings.some(b => !isRecord(b) || typeof b.skillName !== 'string' || !Number.isFinite(b.cost)))) {
+        throw new Error(label + '含无效绑定');
+      }
+    }
+  };
   pkg.heroes.forEach(h => {
-    if (!h || typeof h !== 'object' || !h.name) throw new Error('角色条目缺 name');
-    if (hasOwn(h, 'config') && h.config && typeof h.config !== 'object') throw new Error('config 不合法');
+    if (h.displayName != null && typeof h.displayName !== 'string') throw new Error(h.name + ' · 显示名不合法');
+    if (hasOwn(h, 'config')) {
+      if (!isRecord(h.config)) throw new Error(h.name + ' · config 不合法');
+      for (const k of CONFIG_PACKAGE_CONFIG_KEYS) {
+        const v = h.config[k];
+        if (v == null) continue;
+        const valid = k === 'footprint' ? isRecord(v) && Number.isFinite(v.width) && Number.isFinite(v.height) && v.width >= 1 && v.height >= 1
+          : k === 'isWise' ? typeof v === 'boolean'
+          : ['img', 'classType', 'prototype'].includes(k) ? typeof v === 'string' : Number.isFinite(v);
+        if (!valid) throw new Error(h.name + ' · 属性 ' + k + ' 不合法');
+      }
+    }
+    if (hasOwn(h, 'persist') && !isRecord(h.persist)) throw new Error(h.name + ' · persist 不合法');
+    if (hasOwn(h, 'skills')) actions(h.skills, h.name + ' · 技能');
+    if (hasOwn(h, 'items')) actions(h.items, h.name + ' · 物品');
   });
   return true;
 }
@@ -103,29 +171,11 @@ export function validateConfigPackage(pkg) {
 function unpackHero(h) {
   const entry = { name: h.name };
   if (hasOwn(h, 'displayName')) entry.displayName = h.displayName;
-  if (hasOwn(h, 'config')) entry.config = pickWhitelist(h.config || {}, CONFIG_PACKAGE_CONFIG_KEYS);
-  if (hasOwn(h, 'persist')) entry.persist = pickWhitelist(h.persist || {}, CONFIG_PACKAGE_PERSIST_KEYS);
-  if (hasOwn(h, 'skills')) entry.skills = (Array.isArray(h.skills) ? h.skills : []).map(unpackSkill);
-  if (hasOwn(h, 'items')) entry.items = (Array.isArray(h.items) ? h.items : []).map(unpackItem);
+  if (hasOwn(h, 'config')) entry.config = packConfig(h.config);
+  if (hasOwn(h, 'persist')) entry.persist = pickScalars(h.persist, CONFIG_PACKAGE_PERSIST_KEYS);
+  if (hasOwn(h, 'skills')) entry.skills = h.skills.map(packSkill);
+  if (hasOwn(h, 'items')) entry.items = h.items.map(packItem);
   return entry;
-}
-
-function unpackSkill(s) {
-  const out = pickWhitelist(s, SKILL_PACK_KEYS);
-  if (s.isGroup) {
-    out.isGroup = true;
-    if (s.groupOnly) out.groupOnly = true;
-    out.children = (Array.isArray(s.children) ? s.children : []).map(unpackSkill);
-  }
-  return out;
-}
-
-function unpackItem(it) {
-  const out = pickWhitelist(it, ITEM_PACK_KEYS);
-  out.bindings = (Array.isArray(it.bindings) ? it.bindings : []).map(b => ({ skillName: b.skillName, cost: b.cost }));
-  // 变体用法 children 逐条走 unpackSkill 白名单，外部文件不得走私任意键
-  out.children = (Array.isArray(it.children) ? it.children : []).map(unpackSkill);
-  return out;
 }
 
 // ---------- 草稿事务 ----------
@@ -160,9 +210,33 @@ export function finalizeImportDraft(draft) {
   if (!Array.isArray(draft)) throw new Error('草稿不是数组');
   const names = new Set();
   draft.forEach(h => {
-    if (!h || !h.name) throw new Error('草稿角色缺 name');
+    if (!h || typeof h.name !== 'string' || !h.name.trim()) throw new Error('草稿角色缺 name');
     if (names.has(h.name)) throw new Error('草稿角色重名: ' + h.name);
     names.add(h.name);
   });
   return JSON.parse(JSON.stringify(draft));
+}
+
+// 当前我方草稿覆盖同名存档；未上场的配置也可以单独导出。
+export function collectEditorHeroes(d) {
+  const current = buildConfigPackage(d.units.filter(u => u.side === 'hero')).heroes;
+  const byName = new Map(d.existingHeroes.map(h => [h.name, h]));
+  current.forEach(h => byName.set(h.name, h));
+  return [...byName.values()];
+}
+
+export function stageEditorConfig(d, pkg) {
+  const { draft, ...packageSummary } = createImportDraft(collectEditorHeroes(d), pkg);
+  const replaced = new Set(packageSummary.replaced);
+  const byName = new Map(draft.map(h => [h.name, h]));
+  const units = d.units.map(row => {
+    if (row.side !== 'hero' || !replaced.has(row.name)) return row;
+    const h = byName.get(row.name), config = structuredClone(h.config || {});
+    const counts = new Map(row.items.map(it => [it.name, it.count]));
+    return { ...row, config, displayName: h.displayName || h.name, badge: config.classType || '无职业',
+      persist: structuredClone(h.persist || {}),
+      skills: (h.skills || []).map(s => ({ ...parseSkillEntry(s), ...structuredClone(s) })),
+      items: (h.items || []).map(it => ({ ...parseItemEntry(it), ...structuredClone(it), count: counts.get(it.name) ?? 0 })) };
+  });
+  return { ...d, units, existingHeroes: draft, packageSummary };
 }
