@@ -1257,3 +1257,9 @@
 - 对照回合制：高阶／传奇首秀合并旁白、治疗、普通施术按优先级互斥；战棋仅迁移部分发言筛选，首次蓄势和三档提示词仍未对齐。
 - 文件：`tactics/src/{battle-narration,dialogue,main}.mjs`、`integration-test/fixtures/tactics/{battle-dialogue,battle-narration}-node-cases.mjs`、`tactics/mvp-standalone.html`。
 - 验证：源码对白与旁白 24/24、单文件专项 24/24；IAB 独立试玩页防御正常扣主行动、TP +25；未动用户对局，未调用外部 LLM。唯一全量停在既有 `FB-AV09/10`。
+
+## 2026-11-29 · 原版高阶首秀触发词与战报去方位（1117eb0）
+- 对白：迁入原版高阶／传奇首秀的触发词与三级敌方反应文案，实际请求携带技能名、稀有度、伤害类型、最高阶智慧敌方名单；延迟技能首次准备时触发，释放不再重复。普通台词保留原有战棋触发节奏。
+- 战报：原文、定性战况与战后总结不再生成单位相对方位、坐标、距离或纯移动流水；同类单位用出场序号区分。保留技能、借机攻击、受伤、破盾、舍身、碰撞伤害和地形破坏，不改地图、事件轨迹或移动规则。
+- 文件：`tactics/src/{battle,battle-report,battle-digest,battle-narrative,battle-narration,main,dialogue}.mjs`、`tactics/tools/verify-battle-dialogue-artifact.cjs`、`integration-test/fixtures/tactics/{battle-dialogue,battle-digest,battle-narration,battle-report,phase3}-node-cases.mjs`、`tactics/mvp-standalone.html`。
+- 验证：单文件对白 25/25、摘要 15/15；抓取模拟 POST 验证生体流转与首次准备的完整触发词。IAB 实测冲刺仍扣主行动并增加额度，但完整原文不出现流水；未动用户对局或请求外部模型。唯一全量在旧冲刺文案断言停止，改验真实移动事件后 `phase3` 12/12，未重跑全量。
