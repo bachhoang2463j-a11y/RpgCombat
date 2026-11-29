@@ -42,8 +42,8 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
   const chk = id => { const el = $(id); return !!(el && el.checked); };
   const pfx = ui => (draft.units[ui].side === 'hero' ? 'h-' : 'e-') + ui;
 
-  // ---------- 小部件（原版类名） ----------
-  const chip = (cls, html) => '<span class="px-1 py-0.2 rounded text-[8px] border shrink-0 ' + cls + '">' + html + '</span>';
+  // ---------- 小部件（暗金直角化） ----------
+  const chip = (cls, html) => '<span class="t-ed-chip ' + cls + '">' + html + '</span>';
   const unmig = (txt) => '<span class="t-unmig" title="' + E(txt || '战棋执行器尚未迁移该能力；字段会保存，但战斗中不会生效') + '">未迁移</span>';
   const arrow = (id, open) => '<span id="' + id + '" class="text-slate-400 text-[10px] transition-transform duration-200 ' + (open ? 'rotate-180' : '') + '">▼</span>';
   const delBtn = (act, data, title) => '<button data-ed-act="' + act + '" ' + data + ' class="w-4 h-4 rounded hover:bg-red-900/60 text-slate-500 hover:text-red-300 flex items-center justify-center text-[10px] transition-colors" title="' + title + '">✕</button>';
@@ -97,21 +97,36 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
 
   // 槽标签预览统一走官方规范名（输入别名可接受，显示只规范）：'[单体(枪击)]' → '[伤害(枪击)]'
   const normSlotTag = t => (t && t !== '[无]' && normalizeEffectTag(t)) ? '[' + normalizeEffectTag(t) + ']' : (t || '[无]');
+  const slotToneClass = tag => {
+    const base = String(tag || '').replace(/[\[\]]/g, '').trim().replace(/[(（][^)）]+[)）]\s*$/, '');
+    if (/^(?:伤害|穿透|散射|单体|群攻|群穿透|群散射|钝击|切割|枪击|霰弹|火焰|圣光|雷电|水流|冰霜|诅咒)$/.test(base)) return 't-slot-atk';
+    if (/^(?:回复|单回|群回|治疗|回蓝|单回蓝|群回蓝|充能|单冲|群冲|护盾|单盾|群盾|加盾|驱散|群驱散|复活)$/.test(base)) return 't-slot-heal';
+    if (/^(?:降防|单降|群降|致盲|单盲|群盲|停滞|单滞|群滞|迟滞|弱攻|单弱|群弱|虚弱|缓速|单缓|群缓|减速|中毒|群中毒|燃烧|群燃烧|麻痹|群麻痹|眩晕|群眩晕|吸蓝|自盲|自降|自弱|自滞|自缓)$/.test(base)) return 't-slot-debuff';
+    if (/^(?:肃正|召唤|嘲讽)/.test(base)) return 't-slot-ward';
+    return 't-slot-buff';
+  };
+  const editorTagPreview = (t1, p1, t2, p2, t3, p3) => [[t1, p1], [t2, p2], [t3, p3]]
+    .filter(([t]) => t && t !== '[无]')
+    .map(([t, p]) => {
+      const core = String(t).replace(/[\[\]]/g, '');
+      const powerText = !/^赋予\s*[:：]/.test(core) && Number(p) ? ' <b>' + p + '</b>' : '';
+      return '<span' + rpgUi.tagTipAttrs(core, p, t) + ' class="t-ed-slot ' + slotToneClass(t) + '">' + rpgUi.tagDisplayLabel(core, p) + powerText + '</span>';
+    }).join('');
   function skillHeader(ns, s, tone, foldKey, delHtml, open) {
     const dmgBadge = s.damageType === '近战' ? '🗡️' : s.damageType === '远程' ? '🎯' : s.damageType === '法术' ? '⚡' : '🌀';
     let h = '<div data-ed-fold="' + foldKey + '" data-ed-ns="' + ns + '" class="px-2.5 py-1.5 cursor-pointer bg-slate-900/90 hover:bg-slate-800/90 transition-colors flex items-center justify-between gap-1.5">';
     h += '<div class="flex items-center gap-1.5 flex-wrap min-w-0 flex-1"><span class="text-xs shrink-0">' + dmgBadge + '</span>';
     h += '<span id="' + ns + '-hd-name" class="text-xs font-bold text-slate-100 tracking-wide">' + E(s.name || '新技能') + '</span>';
-    h += '<div class="flex items-center gap-1 flex-wrap">' + rpgUi.buildEditorSkillTagPreview(normSlotTag(s.type), s.power, normSlotTag(s.type2), s.power2, normSlotTag(s.type3), s.power3, tone) + '</div>';
-    h += chip('bg-amber-950/80 text-amber-200 border-amber-700/70', '🗺 ' + E(rangeText(s.range)));
-    if (s.actionCost && s.actionCost.aux > 0) h += chip('bg-sky-950 text-sky-300 border-sky-700', '◇辅助');
-    if (s.charge > 0) h += chip('bg-cyan-950 text-cyan-300 border-cyan-700', '⏳充能' + s.charge);
-    if (s.isReaction) h += chip('bg-indigo-950 text-indigo-300 border-indigo-700', '反应');
-    if (s.guaranteedHit) h += chip('bg-rose-950 text-rose-300 border-rose-700', '必中');
-    if (s.maxUses > 0) h += chip('bg-fuchsia-950 text-fuchsia-300 border-fuchsia-700', '限' + s.maxUses);
+    h += '<div class="flex items-center gap-1 flex-wrap">' + editorTagPreview(normSlotTag(s.type), s.power, normSlotTag(s.type2), s.power2, normSlotTag(s.type3), s.power3) + '</div>';
+    h += chip('t-ed-chip-range', E(rangeText(s.range)));
+    if (s.actionCost && s.actionCost.aux > 0) h += chip('t-ed-chip-aux', '辅助');
+    if (s.charge > 0) h += chip('t-ed-chip-charge', '充能' + s.charge);
+    if (s.isReaction) h += chip('t-ed-chip-react', '反应');
+    if (s.guaranteedHit) h += chip('t-ed-chip-hit', '必中');
+    if (s.maxUses > 0) h += chip('t-ed-chip-limit', '限' + s.maxUses);
     h += '</div><div class="desktop-single-row items-center gap-1 ml-auto mr-1 font-mono-num text-[10px]">';
-    h += '<span class="px-1.5 py-0.2 rounded bg-cyan-950/80 text-cyan-300 border border-cyan-800/60">💧MP:<span id="' + ns + '-hd-cost">' + (s.cost || 0) + '</span></span>';
-    h += '<span class="px-1.5 py-0.2 rounded bg-rose-950/80 text-rose-300 border border-rose-800/60">🩸HP:<span id="' + ns + '-hd-hpCost">' + (s.hpCost || 0) + '</span></span>';
+    if (s.cost > 0) h += '<span class="t-ed-cost t-ed-cost-mp">MP <b id="' + ns + '-hd-cost">' + s.cost + '</b></span>';
+    if (s.hpCost > 0) h += '<span class="t-ed-cost t-ed-cost-hp">HP <b id="' + ns + '-hd-hpCost">' + s.hpCost + '</b></span>';
     h += '</div><div class="flex items-center gap-1 shrink-0">' + delHtml + arrow(ns + '-arrow', open) + '</div></div>';
     return h;
   }
@@ -170,7 +185,7 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
       h += '<div data-ed-fold="' + key + '" data-ed-ns="' + ns + '" class="px-2.5 py-1.5 cursor-pointer bg-slate-900/90 hover:bg-slate-800/90 transition-colors flex items-center justify-between gap-1.5"><div class="flex items-center gap-1.5 flex-wrap min-w-0 flex-1">';
       h += '<span class="text-xs shrink-0">🎒</span><span id="' + ns + '-hd-name" class="text-xs font-bold text-slate-100 tracking-wide">' + E(it.name || '新物品') + '</span>';
       h += chip(cat === '弹药' ? 'bg-amber-950 text-amber-300 border-amber-700' : cat === '消耗品' ? 'bg-emerald-950 text-emerald-300 border-emerald-700' : 'bg-sky-950 text-sky-300 border-sky-700', cat);
-      h += '<div class="flex items-center gap-1 flex-wrap">' + rpgUi.buildEditorSkillTagPreview(it.type, it.power, it.type2, it.power2, it.type3, it.power3, 'hero') + '</div></div>';
+      h += '<div class="flex items-center gap-1 flex-wrap">' + editorTagPreview(it.type, it.power, it.type2, it.power2, it.type3, it.power3) + '</div></div>';
       h += '<div class="flex items-center gap-1 shrink-0"><span class="font-mono-num text-[10px] text-amber-300">' + stockLabel + stock + '</span>' + delBtn('del-item', 'data-ui="' + ui + '" data-ii="' + ii + '"', '删除物品') + arrow(ns + '-arrow', open) + '</div></div>';
       h += '<div id="' + ns + '-body" class="' + (open ? '' : 'hidden') + ' p-2 sm:p-2.5 space-y-2 bg-black/50 border-t border-slate-800 text-[11px]">';
       h += '<div class="grid grid-cols-1 sm:grid-cols-12 gap-1.5 text-xs items-center">';
@@ -233,24 +248,24 @@ export function createEditorPanel({ rpgUi, shell, globalHtml, validate, onSave, 
       (cls && !CLASSES.includes(cls) ? '<option value="' + E(cls) + '" selected>' + E(cls) + '</option>' : '') + CLASSES.map(k => '<option value="' + E(k) + '"' + (k === cls ? ' selected' : '') + '>' + E(k) + '</option>').join('') + '</select></div>';
     h += '<div class="sm:col-span-4 flex items-center gap-1"><span class="text-slate-400 text-[10px] whitespace-nowrap">头像URL</span><input type="text" id="edit-' + p + '-img" value="' + E(c.img || '') + '" class="edit-input-game w-full text-slate-400 font-mono-num text-[10px] py-1" placeholder="留空=按名字查找；名字带 emoji 时显示 emoji"></div></div>';
     h += '<div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5 text-[10px] grid-stats-responsive">' +
-      statCell('❤️ 本场HP', 'text-rose-400', 'edit-' + p + '-hp', row.resources.hp, 'min="0"') + statCell('MaxHP 上限', 'text-slate-400', 'edit-' + p + '-maxHp', c.maxHp) +
-      statCell('💧 本场MP', 'text-cyan-400', 'edit-' + p + '-mp', row.resources.mp, 'min="0"') + statCell('MaxMP 上限', 'text-slate-400', 'edit-' + p + '-maxMp', c.maxMp) +
-      statCell('⚔️ 攻击(Atk)', 'text-orange-400', 'edit-' + p + '-atk', c.atk) + statCell('🛡️ 防御(Def)', 'text-blue-400', 'edit-' + p + '-def', c.def) +
-      statCell('⚡ 速度(Spd)', 'text-yellow-400', 'edit-' + p + '-spd', c.spd) + statCell('🔥 MaxTP', 'text-emerald-400', 'edit-' + p + '-maxTp', c.maxTp) + '</div></div>';
+      statCell('本场 HP', 'text-rose-300', 'edit-' + p + '-hp', row.resources.hp, 'min="0"') + statCell('HP 上限', 'text-slate-400', 'edit-' + p + '-maxHp', c.maxHp) +
+      statCell('本场 MP', 'text-sky-300', 'edit-' + p + '-mp', row.resources.mp, 'min="0"') + statCell('MP 上限', 'text-slate-400', 'edit-' + p + '-maxMp', c.maxMp) +
+      statCell('攻击 Atk', 'text-amber-200', 'edit-' + p + '-atk', c.atk) + statCell('防御 Def', 'text-amber-200', 'edit-' + p + '-def', c.def) +
+      statCell('速度 Spd', 'text-amber-200', 'edit-' + p + '-spd', c.spd) + statCell('TP 上限', 'text-amber-200', 'edit-' + p + '-maxTp', c.maxTp) + '</div></div>';
     // 战棋属性
     const jump = ((Math.max(0, c.spd || 0) + Math.max(0, c.strength || 0)) / 20);
     h += '<div class="space-y-2"><div class="flex items-center gap-1 text-[11px] font-bold text-amber-400 border-l-2 border-amber-500 pl-1.5">战棋属性 <span class="text-[9px] font-normal text-slate-500 ml-1">跳跃上限 ≈ (速度+力量)/20 = ' + jump.toFixed(1) + 'm · 可推动总重 &lt; 力量×1.5</span></div>';
     h += '<div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5 text-[10px] grid-stats-responsive">';
-    h += '<div class="bg-slate-900/90 px-2 py-1 rounded border border-slate-700/50 flex flex-col"><span class="text-amber-300 font-semibold text-[9px]">🧬 原型</span><select id="edit-' + p + '-prototype" class="edit-input-game w-full mt-0.5 text-[10px] py-0.5"><option value="">不指定</option>' +
+    h += '<div class="bg-slate-900/90 px-2 py-1 rounded border border-slate-700/50 flex flex-col"><span class="text-amber-200 font-semibold text-[9px]">原型</span><select id="edit-' + p + '-prototype" class="edit-input-game w-full mt-0.5 text-[10px] py-0.5"><option value="">不指定</option>' +
       ['标准人形', '轻型生物', '大型生物'].map(t => '<option value="' + t + '"' + (c.prototype === t ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>';
-    h += '<div class="bg-slate-900/90 px-2 py-1 rounded border border-slate-700/50 flex flex-col"><span class="text-amber-300 font-semibold text-[9px]">⬛ 占格 宽×高</span><span class="flex items-center gap-0.5 mt-0.5"><input type="number" min="1" id="edit-' + p + '-fpw" value="' + fp.width + '" class="edit-input-game w-full font-mono-num text-[11px] py-0.5 px-1"><b class="text-slate-500">×</b><input type="number" min="1" id="edit-' + p + '-fph" value="' + fp.height + '" class="edit-input-game w-full font-mono-num text-[11px] py-0.5 px-1"></span></div>';
-    h += statCell('🦶 移动(m)', 'text-sky-300', 'edit-' + p + '-moveDistance', c.moveDistance) + statCell('💪 力量', 'text-orange-300', 'edit-' + p + '-strength', c.strength) +
-      statCell('⚖️ 总重', 'text-stone-300', 'edit-' + p + '-totalWeight', c.totalWeight) + statCell('👁 感知', 'text-violet-300', 'edit-' + p + '-perception', c.perception) +
-      statCell('💨 闪避', 'text-teal-300', 'edit-' + p + '-evasion', c.evasion);
-    h += '<div class="bg-slate-900/90 px-2 py-1 rounded border border-slate-700/50 flex items-center">' + pill(p + '-isWise', c.isWise, 'border-amber-500 text-amber-300 bg-amber-950/70', '🧠', '智慧') + '</div></div></div>';
+    h += '<div class="bg-slate-900/90 px-2 py-1 rounded border border-slate-700/50 flex flex-col"><span class="text-amber-200 font-semibold text-[9px]">占格 宽×高</span><span class="flex items-center gap-0.5 mt-0.5"><input type="number" min="1" id="edit-' + p + '-fpw" value="' + fp.width + '" class="edit-input-game w-full font-mono-num text-[11px] py-0.5 px-1"><b class="text-slate-500">×</b><input type="number" min="1" id="edit-' + p + '-fph" value="' + fp.height + '" class="edit-input-game w-full font-mono-num text-[11px] py-0.5 px-1"></span></div>';
+    h += statCell('移动 (m)', 'text-amber-200', 'edit-' + p + '-moveDistance', c.moveDistance) + statCell('力量', 'text-amber-200', 'edit-' + p + '-strength', c.strength) +
+      statCell('总重', 'text-amber-200', 'edit-' + p + '-totalWeight', c.totalWeight) + statCell('感知', 'text-amber-200', 'edit-' + p + '-perception', c.perception) +
+      statCell('闪避', 'text-amber-200', 'edit-' + p + '-evasion', c.evasion);
+    h += '<div class="bg-slate-900/90 px-2 py-1 rounded border border-slate-700/50 flex items-center">' + pill(p + '-isWise', c.isWise, 't-ed-wise-pill', '◆', '智慧') + '</div></div></div>';
     if (hero) {
-      h += '<div class="space-y-1.5"><div class="flex items-center gap-1 text-[11px] font-bold text-emerald-400 border-l-2 border-emerald-500 pl-1.5">持久化开关 <span class="text-[9px] font-normal text-slate-500 ml-1">开启 = YAML 未给出该字段时采用存档值；YAML 显式字段始终优先</span></div><div class="flex items-center gap-1.5 flex-wrap">' +
-        CONFIG_PACKAGE_PERSIST_KEYS.map(k => pill(p + '-' + k, row.persist[k] !== false, 'border-emerald-500 text-emerald-300 bg-emerald-950/70', '💾', PERSIST_LABEL[k] || k)).join('') + '</div></div>';
+      h += '<div class="space-y-1.5"><div class="flex items-center gap-1 text-[11px] font-bold text-amber-300 border-l-2 border-amber-500 pl-1.5">持久化开关 <span class="text-[9px] font-normal text-slate-500 ml-1">开启 = YAML 未给出该字段时采用存档值；YAML 显式字段始终优先</span></div><div class="flex items-center gap-1.5 flex-wrap">' +
+        CONFIG_PACKAGE_PERSIST_KEYS.map(k => pill(p + '-' + k, row.persist[k] !== false, 't-ed-persist-pill', '✓', PERSIST_LABEL[k] || k)).join('') + '</div></div>';
     }
     h += '<div class="t-ed-source">' + E(row.sourceText || '') + '</div>';
     h += skillsHtml(row, ui, p);

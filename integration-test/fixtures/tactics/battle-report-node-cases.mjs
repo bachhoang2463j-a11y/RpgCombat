@@ -1,4 +1,4 @@
-import { groupBattleHistory, filterBattleHistory } from '../../../tactics/src/battle-history.mjs';
+import { groupBattleHistory, filterBattleHistory, compactHistoryRounds } from '../../../tactics/src/battle-history.mjs';
 import assert from 'node:assert/strict';
 import { createBattle } from '../../../tactics/src/battle.mjs';
 
@@ -403,6 +403,40 @@ export async function runBattleReportCases({ Battle = createBattle } = {}) {
     assert.deepEqual(filterBattleHistory(rounds, 'key').flatMap(r => r.cards.flatMap(c => c.rows.map(row => row.text))), ['乙 破盾']);
     assert.equal(filterBattleHistory(rounds, 'dialogue')[0].cards[0].rows[0].speaker, '甲');
     assert.deepEqual(lines, original);
+  });
+
+  check('BR-24 compactHistoryRounds 展示层去冗与同技多目标聚合', () => {
+    const lines = [
+      't=125.00 · 玛德琳 行动',
+      't=125.00 · 玛德琳 行动结束',
+      '玛德琳 施展【寂静指令】 · 普通 → 埃利奥特、弗兰克、玛德琳',
+      '玛德琳 · 【寂静指令】消耗：辅助行动-1 · MP-2',
+      '埃利奥特 增攻 +10 · 3回',
+      '弗兰克 增攻 +10 · 3回',
+      '玛德琳 增攻 +10 · 3回',
+      '玛德琳 · 射击 → 敌兵 -120 HP · HP 200/200→80/200 · 护盾 0→0 · TP 0→10',
+      '玛德琳 · 【寂静指令】行动奖励 · TP 10→20',
+    ];
+    const entries = [
+      { at: 125, actionId: 'a0', fact: { kind: 'action-start' } },
+      { at: 125, actionId: 'a0', fact: { kind: 'action-end' } },
+      { at: 125, actionId: 'a1', attackId: 'c1', fact: { kind: 'cast', skillName: '寂静指令' } },
+      { at: 125, actionId: 'a1', attackId: 'c1', fact: { kind: 'cost' } },
+      { at: 125, actionId: 'a1', attackId: 'c1', fact: { kind: 'buff', tag: '增攻', value: 10, turns: 3 } },
+      { at: 125, actionId: 'a1', attackId: 'c1', fact: { kind: 'buff', tag: '增攻', value: 10, turns: 3 } },
+      { at: 125, actionId: 'a1', attackId: 'c1', fact: { kind: 'buff', tag: '增攻', value: 10, turns: 3 } },
+      { at: 125, actionId: 'a1', attackId: 'c1', fact: { kind: 'hit' } },
+      { at: 125, actionId: 'a1', attackId: 'c1', fact: { kind: 'reward' } },
+    ];
+    const compacted = compactHistoryRounds(groupBattleHistory(lines, entries));
+    assert.equal(compacted.length, 1);
+    assert.equal(compacted[0].cards.length, 1);
+    const texts = compacted[0].cards[0].rows.map(r => r.text);
+    assert.deepEqual(texts, [
+      '消耗：MP-2',
+      '埃利奥特 等3人 · 增攻 +10（3回）',
+      '命中 敌兵 -120 HP · HP 200/200→80/200',
+    ]);
   });
 
   return { cases };

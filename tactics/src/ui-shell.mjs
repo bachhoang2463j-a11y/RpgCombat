@@ -12,7 +12,7 @@ import { normalizeEffectTag } from './effect-definitions.mjs';
 import { skillActionKind, actionPayment } from './actions.mjs';
 import { CLASS_STYLE } from './unit-style.mjs';
 import { createHeroFlameFx } from './hero-flame-fx.mjs';
-import { groupBattleHistory, filterBattleHistory } from './battle-history.mjs';
+import { groupBattleHistory, filterBattleHistory, compactHistoryRounds } from './battle-history.mjs';
 
 const ESC = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 // 禁用原因短标签（卡面一行可读；完整原因仍写入 title/aria 与点击后的战报）
@@ -54,10 +54,11 @@ export function buildShell(root) {
       '<div id="menu-outer" class="relative self-end"><div id="t-res-strip" class="t-res" hidden></div>' + RPG_UI_MENU_HTML + '</div>' +
     '</div>',
     '<div id="chat-input-area"><div id="chat-input-bar">' +
-      '<input type="text" id="chat-text-input" placeholder="说点什么... (Enter发送)" maxlength="200">' +
-      '<button id="chat-ally-toggle" class="t-toggle-on">友方旁白</button>' +
-      '<button id="chat-enemy-toggle" class="t-toggle-on">敌方旁白</button>' +
-      '<button id="chat-send-btn">发送</button>' +
+      '<span id="chat-player-avatar" class="t-chat-avatar" aria-hidden="true"></span>' +
+      '<input type="text" id="chat-text-input" placeholder="说点什么... (Enter发送)" maxlength="200" autocomplete="off">' +
+      '<button id="chat-ally-toggle" class="t-toggle-on" title="开关：友方角色自动发言">友方旁白 ON</button>' +
+      '<button id="chat-enemy-toggle" class="t-toggle-on" title="开关：智慧敌方自动发言">敌方旁白 ON</button>' +
+      '<button id="chat-send-btn" title="发送" aria-label="发送"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></button>' +
     '</div></div>',
     '<div id="panel-overlay" style="display:none">' +
       '<div id="panel-box">' +
@@ -211,10 +212,23 @@ export function buildShell(root) {
     row.classList.toggle('t-down', bars.hp <= 0);
     row.classList.toggle('t-low', bars.hp > 0 && bars.hp / (bars.maxHp || 1) < 0.3);
   }
+  function syncChatAvatar(heroes) {
+    const slot = $('chat-player-avatar');
+    if (!slot) return;
+    const player = heroes.find(u => !u.isTemporaryAlly) || heroes[0];
+    const key = player ? (player.id + '|' + (player.emoji || '') + '|' + (player.avatarUrl || '')) : '';
+    if (slot.dataset.key === key) return;
+    slot.dataset.key = key;
+    if (!player) { slot.replaceChildren(); return; }
+    slot.innerHTML = faceHtml(player, 't-chat-avatar-inner');
+    const img = slot.querySelector('img');
+    if (img) img.addEventListener('error', () => slot.querySelector('.t-chat-avatar-inner')?.classList.add('t-avatar-missing'), { once: true });
+  }
   function renderHeroes(units, heroCardIds) {
     state.units = units;
     const friendlies = units.filter(u => u.side === 'hero');
     const heroes = friendlies.filter(u => !u.isSummon && (!heroCardIds || heroCardIds.has(u.id))).slice(0, 4);
+    syncChatAvatar(heroes);
     const heroIds = new Set(heroes.map(u => u.id));
     renderAllies(friendlies.filter(u => !heroIds.has(u.id)));
     const keyNow = heroes.map(u => u.id).join('|');
@@ -813,7 +827,7 @@ export function buildShell(root) {
       + '<button type="button" data-history-view aria-pressed="' + state.historyRaw + '">' + (state.historyRaw ? '返回卡片' : '完整原文') + '</button>'
       + (state.historyRaw ? '<button type="button" data-history-copy>复制</button>' : '') + '</nav>';
     if (state.historyRaw) return bar + '<textarea class="t-history-transcript" aria-label="完整原文" readonly spellcheck="false"></textarea>';
-    const rounds = filterBattleHistory(groupBattleHistory(state.history, state.historyEntries), state.historyFilter);
+    const rounds = compactHistoryRounds(filterBattleHistory(groupBattleHistory(state.history, state.historyEntries), state.historyFilter));
     if (!rounds.length) return bar + '<div class="t-submenu-empty">当前筛选下无记录。</div>';
     const units = new Map(state.units.map(unit => [unit.id, unit]));
     const face = unit => unit ? faceHtml(unit, 't-history-face') : '';
@@ -847,15 +861,19 @@ export function buildShell(root) {
         const caster = units.get(fact.casterId || fact.targetId || event?.unitId);
         const targets = (fact.targetIds || (fact.casterId && fact.targetId ? [fact.targetId] : [])).map(id => units.get(id)).filter(Boolean);
         const isEnemy = caster?.side === 'enemy';
-        const actors = face(caster) + (caster ? '<b class="' + (isEnemy ? 't-actor-enemy' : 't-actor-hero') + '">' + ESC(caster.name) + '</b>' : '') +
-          (targets.length ? '<span class="t-history-arrow">▶</span>' + targets.map(u => face(u) + '<span class="t-history-target">' + ESC(u.name) + '</span>').join('') : '');
-        const title = fact.kind === 'cast' && fact.skillName ? '<span class="t-history-badge">【' + ESC(fact.skillName) + '】</span>' : '';
+        const selfOnly = caster && targets.length === 1 && targets[0].id === caster.id;
+        const targetHtml = !targets.length ? '' : selfOnly ? '<span class="t-history-self">自身</span>'
+          : targets.length > 2 ? '<span class="t-history-arrow">▶</span><span class="t-history-target-pack" title="' + ESC(targets.map(u => u.name).join('、')) + '">目标 ' + targets.length + ' 人</span>'
+          : '<span class="t-history-arrow">▶</span>' + targets.map(u => face(u) + '<span class="t-history-target">' + ESC(u.name) + '</span>').join('');
+        const actors = face(caster) + (caster ? '<b class="' + (isEnemy ? 't-actor-enemy' : 't-actor-hero') + '">' + ESC(caster.name) + '</b>' : '') + targetHtml;
+        const tierTag = / · (传奇|高阶)/.test(head.text || '') ? '<span class="t-history-tier">' + ESC(RegExp.$1) + '</span>' : '';
+        const title = fact.kind === 'cast' && fact.skillName ? '<span class="t-history-badge">' + tierTag + '【' + ESC(fact.skillName) + '】</span>' : '';
         const hasHead = !!(actors || title);
-        const rows = card.rows.map((row, i) => {
+        const rows = card.rows.map(row => {
           if (row.critical) return critBanner(row);
           if (row.field) return '<div class="t-history-field t-history-field-sub"><span aria-hidden="true">🏟️</span><span>' + ESC(row.text) + '</span></div>';
-          return '<div class="t-history-row t-history-tone-' + row.tone + '">' +
-            (i > 0 || (title && row !== head) ? '<span class="t-history-indent" aria-hidden="true">↳</span>' : '') + '<span>' + ESC(row.text) + '</span></div>';
+          const tip = row.tooltip ? ' title="' + ESC(row.tooltip) + '"' : '';
+          return '<div class="t-history-row t-history-tone-' + row.tone + '"' + tip + '><span>' + ESC(row.text) + '</span></div>';
         }).join('');
         return '<article class="t-history-card' + (isEnemy ? ' t-history-card-enemy' : '') + '">' +
           (hasHead ? '<div class="t-history-head">' + actors + title + '</div>' : '') +
@@ -915,25 +933,64 @@ export function buildShell(root) {
   function showWorldbook() { openPanel('📚 世界书', '<div class="t-submenu-empty">世界书管理属后续阶段接线。</div>'); }
   function toggleFullScreen() { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); else document.exitFullscreen().catch(() => {}); }
 
+  function squadToneClass(row) {
+    if (row.down) return ' t-result-down';
+    const v = String(row.value || '');
+    if (v.startsWith('完好') || v.startsWith('已撤离')) return ' t-res-ok';
+    if (v.startsWith('擦伤')) return ' t-res-scratch';
+    if (v.startsWith('轻伤')) return ' t-res-light';
+    if (v.startsWith('受创')) return ' t-res-warn';
+    if (v.startsWith('重创') || v.startsWith('濒危')) return ' t-res-down';
+    return '';
+  }
+  function formatResultDigestHtml(raw) {
+    const src = String(raw || '').split('\n').map(s => s.trim()).filter(Boolean);
+    const items = [];
+    for (const line of src) {
+      const m = line.match(/^(.+?) · 共同受到(【[^】]+】)影响$/);
+      const prev = items.at(-1);
+      if (m && prev?.type === 'groupBuff' && prev.who === m[1]) {
+        if (!prev.tags.includes(m[2])) prev.tags.push(m[2]);
+        prev.text = m[1] + ' · 共同受到' + prev.tags.join('') + '影响';
+        continue;
+      }
+      if (/^.+ · 当前伤势：/.test(line) && prev && !prev.note) {
+        prev.note = line.replace(/^.+ · 当前伤势：/, '当前伤势：');
+        continue;
+      }
+      if (line === '【关键术式】' || line.startsWith('【结局】')) {
+        items.push({ type: 'section', text: line });
+        continue;
+      }
+      items.push(m ? { type: 'groupBuff', who: m[1], tags: [m[2]], text: line } : { type: 'line', text: line });
+    }
+    return items.map(it => {
+      if (it.type === 'section') return '<div class="t-rd-sec">' + ESC(it.text) + '</div>';
+      const cls = /阵亡|倒地|重创|破盾/.test(it.text) ? ' t-rd-hit' : /治疗|护盾|复活/.test(it.text) ? ' t-rd-heal' : '';
+      return '<div class="t-rd-item' + cls + '"><span>' + ESC(it.text) + '</span>' + (it.note ? '<em class="t-rd-note">' + ESC(it.note) + '</em>' : '') + '</div>';
+    }).join('');
+  }
   function openResult(type, options, onRestart) {
     const result = options;
     const title = type === 'evacuated' || type === 'retreat' ? '撤离成功' : type === 'annihilated' ? '敌方全灭' : type === 'subdued' ? '敌方全制服' : type === 'defeat' ? '战斗失败' : '混合胜利';
-    const sub = type === 'evacuated' || type === 'retreat' ? '我方已成功撤离' : type === 'annihilated' ? '敌方已全灭' : type === 'subdued' ? '敌方已全部制服' : type === 'defeat' ? '我方已全部倒地' : '敌方已被击败';
-    const rowsHtml = rows => (rows || []).map(row => '<div class="t-result-row' + (row.down ? ' t-result-down' : '') + '"><span>' + ESC(row.label) + '</span><b>' + ESC(row.value) + '</b></div>').join('');
-    const digest = result.digest ? '<section class="t-result-digest"><h3>战局摘要</h3><p>' + ESC(result.digest) + '</p></section>' : '';
-    const squad = (result.squad || []).length ? '<section class="t-result-squad"><h3>队伍结果</h3><div class="t-result-rows">' + rowsHtml(result.squad) + '</div></section>' : '';
-    const exact = (result.exact || []).length ? '<details class="t-result-exact"><summary>战后状态（精确数值）</summary><div class="t-result-rows">' + rowsHtml(result.exact) + '</div></details>' : '';
-    openPanel(title, '<div class="t-result t-result-' + type + '"><div class="t-result-title">' + title + '</div><div class="t-result-sub">' + sub + '</div>' +
-      (squad + digest + exact) + '<button class="t-result-restart" id="t-result-restart">🔄 重新开始</button>' +
+    const sub = type === 'evacuated' || type === 'retreat' ? '我方全员已安全撤离战场' : type === 'annihilated' ? '敌方作战单位已全部清除' : type === 'subdued' ? '敌方单位已全部失去战斗能力' : type === 'defeat' ? '我方已无人可继续战斗' : '战局已分出胜负';
+    const rowsHtml = (rows, withTone) => (rows || []).map(row => '<div class="t-result-row' + (withTone ? squadToneClass(row) : (row.down ? ' t-result-down' : '')) + '"><span>' + ESC(row.label) + '</span><b>' + ESC(row.value) + '</b></div>').join('');
+    const digest = result.digest ? '<section class="t-result-digest"><h3>战局摘要</h3><div class="t-result-digest-list">' + formatResultDigestHtml(result.digest) + '</div></section>' : '';
+    const squad = (result.squad || []).length ? '<section class="t-result-squad"><h3>队伍结果</h3><div class="t-result-rows t-result-grid">' + rowsHtml(result.squad, true) + '</div></section>' : '';
+    const exact = (result.exact || []).length ? '<details class="t-result-exact"><summary>战后状态（精确数值）</summary><div class="t-result-rows">' + rowsHtml(result.exact, false) + '</div></details>' : '';
+    openPanel('战斗结算', '<div class="t-result t-result-' + type + '"><div class="t-result-title">' + title + '</div><div class="t-result-sub">' + sub + '</div>' +
+      (squad + digest + exact) + '<button class="t-result-restart" id="t-result-restart">重新开始</button>' +
       '<div class="t-submenu-empty">本 Demo 不同步 MMS；也可用右上「重置」。</div></div>', 't-panel-result');
     const btn = root.querySelector('#t-result-restart');
     if (btn) btn.onclick = () => { closePanel(); if (onRestart) onRestart(); };
   }
 
   function setSpeak({ allyAutoSpeak, enemyAutoSpeak }) {
-    for (const [id, on] of [['chat-ally-toggle', allyAutoSpeak], ['chat-enemy-toggle', enemyAutoSpeak]]) {
-      $(id).classList.toggle('t-toggle-on', on);
-      $(id).setAttribute('aria-pressed', String(on));
+    for (const [id, label, on] of [['chat-ally-toggle', '友方旁白', allyAutoSpeak], ['chat-enemy-toggle', '敌方旁白', enemyAutoSpeak]]) {
+      const btn = $(id);
+      btn.classList.toggle('t-toggle-on', !!on);
+      btn.setAttribute('aria-pressed', String(!!on));
+      btn.textContent = label + (on ? ' ON' : '');
     }
   }
   function toggleSpeak(kind) { state.dialogue?.toggle(kind); }

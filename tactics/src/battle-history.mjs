@@ -48,3 +48,64 @@ export function filterBattleHistory(rounds, filter) {
     return rows.length ? [{ ...card, head: card.rows[0], rows }] : [];
   }) })).filter(round => round.cards.length);
 }
+
+const NOISE_LINE_RE = /^(?:消耗：无|准备时已支付费用，本次不再扣费|没有负面状态可驱散)$|隐匿急袭已释放，攻击力加成消失|·\s*(?:行动|闪避|闪现)奖励\s*·\s*TP/;
+const ACTION_COST_TOKEN_RE = /^(?:主行动|专用主行动|辅助行动|万能行动)-\d+$/;
+
+function cleanCostLine(text, hasCastHead) {
+  let body = text.replace(/^.+?\s*·\s*【[^】]+】消耗：/, '消耗：');
+  if (!body.startsWith('消耗：')) return hasCastHead ? text.replace(/^.+?\s*·\s*【[^】]+】/, '') : text;
+  const parts = body.slice(3).split(/\s*·\s*/).filter(p => p && !ACTION_COST_TOKEN_RE.test(p));
+  return parts.length ? '消耗：' + parts.join(' · ') : '';
+}
+
+function cleanHistoryRowText(row, hasCastHead) {
+  const kind = row.fact?.kind;
+  if (kind === 'action-start' || kind === 'action-end' || start.test(row.text) || end.test(row.text)) return '';
+  if (hasCastHead && kind === 'cast') return '';
+  if (kind === 'reward' || NOISE_LINE_RE.test(row.text)) return '';
+  let t = row.text.replace(/^t=[\d.]+\s*·\s*/, '');
+  if (kind === 'cost' || /【[^】]+】消耗：/.test(t)) return cleanCostLine(t, hasCastHead);
+  t = t.replace(/（已满，待施放【[^】]+】）/g, '（充能已满）')
+    .replace(/\(可叠加\)/g, '')
+    .replace(/（职业被动）/g, '');
+  if (kind === 'hit' || kind === 'counter-hit' || kind === 'self-destruct-hit') {
+    if (hasCastHead) t = t.replace(/^.+?\s*·\s*.+?\s*→\s*/, '命中 ');
+    t = t.replace(/\s*·\s*护盾 0→0/g, '').replace(/\s*·\s*TP \d+→\d+/g, '');
+  }
+  return t.trim();
+}
+
+export function compactHistoryRounds(rounds) {
+  return rounds.map(round => {
+    const cards = round.cards.flatMap(card => {
+      const head = card.head || card.rows[0];
+      const hasCastHead = !!(head?.fact?.kind === 'cast' && head?.fact?.skillName);
+      const out = [];
+      for (const row of card.rows) {
+        if (row.dialogue) { out.push(row); continue; }
+        const text = cleanHistoryRowText(row, hasCastHead);
+        if (!text) continue;
+        const fact = row.fact;
+        const prev = out.at(-1);
+        if (fact?.kind === 'buff' && prev?.fact?.kind === 'buff' && prev.fact.tag === fact.tag
+          && prev.fact.value === fact.value && prev.fact.turns === fact.turns) {
+          const targetName = text.split(/\s+/)[0];
+          if (targetName && !prev._targets.includes(targetName)) prev._targets.push(targetName);
+          const sign = fact.value < 0 ? '' : '+';
+          const detail = fact.tag + ' ' + sign + fact.value + '（' + fact.turns + '回）';
+          const names = prev._targets;
+          prev.text = (names.length > 2 ? names[0] + ' 等' + names.length + '人' : names.join('、')) + ' · ' + detail;
+          prev.tooltip = names.join('、');
+          continue;
+        }
+        const item = { ...row, text };
+        if (fact?.kind === 'buff') item._targets = [text.split(/\s+/)[0]].filter(Boolean);
+        out.push(item);
+      }
+      if (!out.length) return [];
+      return [{ ...card, head, rows: out }];
+    });
+    return cards.length ? [{ ...round, cards }] : [];
+  }).flat();
+}

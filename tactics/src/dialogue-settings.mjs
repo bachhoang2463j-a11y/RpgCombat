@@ -237,14 +237,20 @@ export function createDialogueSettings({ host = globalThis, onChange = () => {} 
     addSetting(secCtx, '上下文楼层数（0 为战局楼层）', 'contextLimit', 'number', false, '0');
     addSetting(secCtx, '合并战况条目', 'digestBattle', 'checkbox');
     addSetting(secCtx, '不合并时的战况条数（0 为全部）', 'historyLimit', 'number', false, '0');
-    make('h4', '旁白触发点', secCtx);
-    make('small', '子项仅在对应阵营的旁白总开关开启时生效。', secCtx);
-    make('h5', '我方', secCtx);
-    addSetting(secCtx, '回合首次攻击', 'allyFirstAttack', 'checkbox');
-    addSetting(secCtx, '回合首次辅助', 'allyFirstSupport', 'checkbox');
-    addSetting(secCtx, '蓄力技能释放', 'allyChargeRelease', 'checkbox');
-    make('h5', '敌方（智慧敌人）', secCtx);
-    addSetting(secCtx, '回合首次攻击', 'enemyFirstAttack', 'checkbox');
+
+    const secTriggers = make('section', null, grid, 't-dlg-card t-dlg-span2');
+    const trigHead = make('div', null, secTriggers, 't-dlg-card-head');
+    make('h4', '旁白触发点', trigHead);
+    make('small', '子项仅在对应阵营的旁白总开关开启时生效', trigHead);
+    const trigCols = make('div', null, secTriggers, 't-dlg-pair t-dlg-trig-cols');
+    const colAlly = make('div', null, trigCols, 't-dlg-subcard');
+    make('h5', '我方', colAlly, 't-dlg-sub-hero');
+    addSetting(colAlly, '回合首次攻击', 'allyFirstAttack', 'checkbox');
+    addSetting(colAlly, '回合首次辅助', 'allyFirstSupport', 'checkbox');
+    addSetting(colAlly, '蓄力技能释放', 'allyChargeRelease', 'checkbox');
+    const colEnemy = make('div', null, trigCols, 't-dlg-subcard t-dlg-subcard-enemy');
+    make('h5', '敌方（智慧敌人）', colEnemy, 't-dlg-sub-enemy');
+    addSetting(colEnemy, '回合首次攻击', 'enemyFirstAttack', 'checkbox');
 
     const secPrompt = make('section', null, grid, 't-dlg-card t-dlg-span2');
     make('h4', '提示词与注入', secPrompt);
