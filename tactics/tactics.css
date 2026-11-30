@@ -872,10 +872,15 @@ button:disabled { opacity: .42; cursor: default; }
 .t-dlg-del-btn:hover { border-color: #e0525e; background: rgba(100,20,28,.75); color: #fff; }
 .t-dlg-add-btn { margin-top: 4px; padding: 6px 10px; border: 1px dashed var(--g-line-2); background: rgba(201,164,92,.05); color: var(--g-gold-2); font-size: 11px; font-weight: 700; letter-spacing: .08em; transition: background .15s, border-color .15s; }
 .t-dlg-add-btn:hover { background: rgba(201,164,92,.14); border-style: solid; }
-.t-dlg-footer { position: sticky; bottom: -14px; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px -15px -14px; padding: 10px 15px;
+.t-dlg-footer { position: sticky; bottom: -14px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 4px -15px -14px; padding: 10px 15px;
   background: linear-gradient(180deg, rgba(16,13,9,.94), rgba(10,9,7,.99)); border-top: 1px solid var(--g-line-2); }
 .t-dlg-error { color: #f0a0a8; font-size: 11px; min-height: 16px; }
+.t-dlg-error:empty { display: none; }
+.t-dlg-error[data-ok] { color: var(--g-mute); }
 .t-dlg-actions { display: flex; gap: 8px; margin-left: auto; }
+.t-dlg-transfer-actions { margin-left: 0; }
+.t-dlg-export-dialog { width: min(330px, 92vw); margin: auto; padding: 0; border: 0; background: #120f0b; color: var(--g-text); }
+.t-dlg-export-dialog::backdrop { background: rgba(0,0,0,.65); }
 .t-dlg-btn-cancel { padding: 6px 14px; border: 1px solid var(--g-line); background: rgba(255,255,255,.03); color: var(--g-mute); font-size: 12px; font-weight: 700; }
 .t-dlg-btn-cancel:hover { color: var(--g-text); border-color: var(--g-line-2); }
 .t-dlg-btn-save { padding: 6px 18px; border: 1px solid var(--g-gold-2); background: linear-gradient(180deg, rgba(201,164,92,.28), rgba(201,164,92,.1)); color: var(--g-gold-2); font-size: 12px; font-weight: 800; letter-spacing: .1em; }

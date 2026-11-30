@@ -8,6 +8,9 @@ const DEFAULT_PRESET = Object.freeze({
   maxTokens: 4096, disableThinking: false, endInjectionEnabled: false, endInjection: '',
   allyFirstAttack: false, allyFirstSupport: false, allyChargeRelease: false, enemyFirstAttack: false, enemyChargeFull: false,
 });
+const BACKUP_FORMAT = 'rpg-tactics-dialogue-config';
+const BACKUP_FIELDS = Object.keys(DEFAULT_PRESET).filter(key => key !== 'apiKey' && key !== 'characterPrompts');
+const cleanApiUrl = url => url.trim().replace(/\/+$/, '');
 const copy = value => JSON.parse(JSON.stringify(value));
 const defaults = () => ({
   activePreset: 0,
@@ -15,6 +18,27 @@ const defaults = () => ({
   allyAutoSpeak: false,
   enemyAutoSpeak: false,
 });
+
+function backupPreset(preset, includeKey) {
+  return {
+    ...Object.fromEntries(BACKUP_FIELDS.map(key => [key, preset[key]])),
+    characterPrompts: preset.characterPrompts.map(({ name, prompt, id }) => ({ name, prompt, id })),
+    ...(includeKey ? { apiKey: preset.apiKey } : {}),
+  };
+}
+
+function readBackup(text, count) {
+  const backup = JSON.parse(text);
+  if (backup?.format !== BACKUP_FORMAT || backup.version !== 1 || !Array.isArray(backup.presets) || backup.presets.length !== count
+    || !Number.isInteger(backup.activePreset) || backup.activePreset < 0 || backup.activePreset >= count
+    || backup.presets.some(p => !p || BACKUP_FIELDS.some(key => typeof p[key] !== typeof DEFAULT_PRESET[key])
+      || (p.apiKey !== undefined && typeof p.apiKey !== 'string') || !Array.isArray(p.characterPrompts)
+      || p.characterPrompts.some(row => !row || typeof row.name !== 'string' || typeof row.prompt !== 'string'
+        || (row.id !== undefined && typeof row.id !== 'string')))) {
+    throw new Error('战棋对话配置格式不正确');
+  }
+  return backup;
+}
 
 export function createDialogueSettings({ host = globalThis, onChange = () => {} } = {}) {
   let state = defaults();
@@ -140,7 +164,7 @@ export function createDialogueSettings({ host = globalThis, onChange = () => {} 
     const collect = () => {
       const p = presetData();
       for (const [key, el] of Object.entries(controls)) p[key] = el.type === 'checkbox' ? el.checked : el.value;
-      p.apiUrl = p.apiUrl.trim().replace(/\/+$/, '');
+      p.apiUrl = cleanApiUrl(p.apiUrl);
       p.apiKey = p.apiKey.trim();
       p.model = p.model.trim() || 'gpt-4o';
       p.maxTokens = Number(p.maxTokens) || 4096;
@@ -306,25 +330,80 @@ export function createDialogueSettings({ host = globalThis, onChange = () => {} 
       presetButtons.push(button);
     }
     const footer = make('footer', null, root, 't-dlg-footer');
+    const transfer = make('div', null, footer, 't-dlg-actions t-dlg-transfer-actions');
+    const loadButton = make('button', '导入配置', transfer, 't-dlg-btn-cancel'); loadButton.type = 'button';
+    const exportButton = make('button', '导出配置', transfer, 't-dlg-btn-cancel'); exportButton.type = 'button';
+    const input = make('input', null, transfer); input.type = 'file'; input.accept = '.json,application/json'; input.hidden = true;
     const error = make('div', '', footer, 't-dlg-error'); error.setAttribute('role', 'alert');
     const actions = make('div', null, footer, 't-dlg-actions');
     const cancel = make('button', '取消', actions, 't-dlg-btn-cancel'); cancel.type = 'button';
     const save = make('button', '保存配置', actions, 't-dlg-btn-save'); save.type = 'button';
+    const showNotice = (text, ok = false) => {
+      error.toggleAttribute('data-ok', ok);
+      error.textContent = text;
+    };
+    const setBusy = busy => { loadButton.disabled = exportButton.disabled = save.disabled = busy; };
+    loadButton.addEventListener('click', () => input.click());
+    input.addEventListener('change', async () => {
+      const file = input.files[0]; input.value = '';
+      if (!file) return;
+      setBusy(true);
+      try {
+        const backup = readBackup(await file.text(), draft.presets.length);
+        if (!root.isConnected) return;
+        collect();
+        draft.presets = backup.presets.map((preset, i) => {
+          const prior = draft.presets[i];
+          const sameApi = cleanApiUrl(prior.apiUrl) === cleanApiUrl(preset.apiUrl);
+          return { ...backupPreset(preset, false), apiKey: preset.apiKey ?? (sameApi ? prior.apiKey : '') };
+        });
+        showPreset(backup.activePreset, false);
+        showNotice('已导入五个预设，保存配置后生效。', true);
+      } catch {
+        if (root.isConnected) showNotice('导入失败：请选择有效的战棋对话配置 JSON。');
+      } finally { setBusy(false); }
+    });
+
+    const exportDialog = make('dialog', null, root, 't-dlg-export-dialog');
+    exportDialog.setAttribute('aria-label', '导出配置');
+    for (const area of [transfer, exportDialog]) area.addEventListener('keydown', event => event.stopPropagation());
+    const exportBody = make('div', null, exportDialog, 't-dlg-card');
+    make('h4', '导出配置', exportBody);
+    make('small', '备份全部五个预设', exportBody);
+    const includeKey = field(exportBody, '包含 API Key', 'includeApiKey', 'checkbox');
+    const exportActions = make('div', null, exportBody, 't-dlg-actions');
+    const closeExport = make('button', '取消', exportActions, 't-dlg-btn-cancel'); closeExport.type = 'button';
+    const download = make('button', '下载 JSON', exportActions, 't-dlg-btn-save'); download.type = 'button';
+    exportButton.addEventListener('click', () => { includeKey.checked = false; exportDialog.showModal(); });
+    closeExport.addEventListener('click', () => exportDialog.close());
+    download.addEventListener('click', () => {
+      collect();
+      const backup = { format: BACKUP_FORMAT, version: 1, activePreset: active,
+        presets: draft.presets.map(preset => backupPreset(preset, includeKey.checked)) };
+      const view = doc.defaultView;
+      const url = view.URL.createObjectURL(new view.Blob([JSON.stringify(backup, null, 2) + '\n'], { type: 'application/json' }));
+      const link = make('a', null, exportDialog); link.hidden = true;
+      link.href = url; link.download = '战棋-对话配置.json';
+      link.click(); link.remove();
+      view.setTimeout(() => view.URL.revokeObjectURL(url), 1000);
+      exportDialog.close();
+    });
+
     const discard = () => { resetApiRequest(); root.remove(); close(); };
     cancel.addEventListener('click', discard);
     save.addEventListener('click', async () => {
       resetApiRequest();
       collect(); draft.activePreset = active;
       draft.allyAutoSpeak = state.allyAutoSpeak; draft.enemyAutoSpeak = state.enemyAutoSpeak;
-      save.disabled = true;
+      setBusy(true);
       try {
         await persist(draft);
         state = copy(draft);
         if (root.isConnected) { root.remove(); close(); }
         onChange(config());
       } catch (_) {
-        error.textContent = '保存失败，请检查存储后重试。';
-        save.disabled = false;
+        showNotice('保存失败，请检查存储后重试。');
+        setBusy(false);
       }
     });
     container.appendChild(root);

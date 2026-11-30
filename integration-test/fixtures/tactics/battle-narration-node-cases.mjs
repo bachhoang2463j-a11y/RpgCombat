@@ -3,6 +3,7 @@ import { createBattle } from '../../../tactics/src/battle.mjs';
 import { createBattleDialogue, labelDialogueUnits, buildDialogueMessages } from '../../../tactics/src/dialogue.mjs';
 import { collectBattleNarration } from '../../../tactics/src/battle-narration.mjs';
 import { createDialogueSettings, DIALOGUE_SETTINGS_KEY } from '../../../tactics/src/dialogue-settings.mjs';
+import { runDialogueConfigTransferCases } from './dialogue-config-transfer-node-cases.mjs';
 
 const scene = { sceneId: 'battle-narration', grid: { columns: 12, rows: 10, metersPerCell: 1 }, ground: {}, objects: [], encounter: true };
 const point = (col, row = 3) => ({ col, row, facing: 0 });
@@ -473,6 +474,7 @@ export async function runBattleNarrationCases({ Battle = createBattle, narration
     assert.equal(switched.config().enemyFirstAttack, true);
     assert.equal(switched.config().enemyChargeFull, true);
   });
+  cases.push(...await runDialogueConfigTransferCases({ Settings }));
   return cases;
 }
 
