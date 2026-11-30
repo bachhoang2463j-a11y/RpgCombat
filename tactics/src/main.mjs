@@ -24,7 +24,7 @@ import { createBattle, BASIC_ATTACK } from './battle.mjs';
 import { BATTLE_SETTINGS_KEY, normalizeBattleSettings } from './battle-settings.mjs';
 import { applyOpeningMutations } from './variant-rules.mjs';
 import { actionBalance } from './actions.mjs';
-import { boostAffordable, BOOST_TP_COST } from './boost.mjs';
+import { BOOST_TP_COST } from './boost.mjs';
 import { getVisibleTurnQueue } from './clock.mjs';
 import { findReachable } from './movement.mjs';
 import { createAvHost, heroAvatarUrl } from './av-host.mjs';
@@ -682,14 +682,6 @@ export function createApp(rootEl, opts = {}) {
     renderCommand();
     return true;
   }
-  function selectBoostFor(skill) {
-    const boost = battle.boostState();
-    if (boost.tier && !boostAffordable(skill, boost.tier, currentUnit().ref.tp || 0)) {
-      battle.setBoostTier(0);
-      ui.setBoost(currentUnit().id, 0);
-      syncBoost();
-    }
-  }
   async function doRescue(targetId) {
     const preview = battle.previewRescue(targetId);
     if (!preview.ok) { ui('deny'); shell.showLog(preview.reason || '无法扶起该队员', 'warn'); return false; }
@@ -946,13 +938,6 @@ export function createApp(rootEl, opts = {}) {
     if (skill.isGroup) return (skill.children || []).some(skillUsable);
     return !!(battle && battle.skillStatus(skill).ok);
   }
-  function menuSkillUsable(skill) {
-    if (skill.isGroup) return (skill.children || []).some(menuSkillUsable);
-    return battle.skillStatus(skill).ok || battle.boostState().tier > 0 && battle.skillStatus(skill, undefined, 0).ok;
-  }
-  function menuSkillReason(skill) {
-    return menuSkillUsable(skill) ? '' : skillReason(skill);
-  }
   function skillReason(skill) {
     if (!battle) return '当前不能使用技能';
     // 变体组父项无自身行动语义：有可用子项即不标原因，否则报首个子项的真实原因
@@ -1041,13 +1026,13 @@ export function createApp(rootEl, opts = {}) {
       aimHint: !hero ? null : fieldAction ? fieldHint[fieldAction] : !aim ? null : pending
         ? '【' + esc(aim.skill.name) + '】已锁定<br>再次点击目标或 Enter 发动'
         : '【' + esc(aim.skill.name) + '】请在地图上选择目标',
-      canUse: s => battle.hasActiveField(s) || menuSkillUsable(s),
+      canUse: s => battle.hasActiveField(s) || skillUsable(s),
       canDismissSkill: battle.hasActiveField,
       canStationary: hero && !busy && battle.canStationaryPrepare(),
       stationary, startPayment: battle.previewStationaryStart,
       preparePayment: prep?.payment || null, continueReason: prep?.reason,
       onStationary: (idx) => handleCommand('sk:' + idx, true),
-      skillReason: menuSkillReason,
+      skillReason,
       itemStatus: (it, child) => {
         const skill = battle.itemSkill(it, child);
         if (battle.hasActiveField(skill)) return { ok: true, mainCost: 0, auxCost: 0, reason: '已生效 · 点击撤销' };
@@ -1817,13 +1802,12 @@ export function createApp(rootEl, opts = {}) {
     if (!battle || !isHeroTurn()) return;
     if (busy) { ui('deny'); return; }
     if (key === 'end') { requestEnd(); return; }
-    fieldAction = null;
     const base = skillOfKey(key);
     if (!base || base.isGroup) return;
     if (dismissOwnField(base)) return;
-    selectBoostFor(base);
     const skill = battle.effectiveSkill(base);
     if (!skillUsable(skill)) { ui('deny'); shell.showLog(skillReason(skill), 'warn'); return; }
+    fieldAction = null;
     if (base.delay > 0) {
       if (battle.snapshot().preparation?.ready) offerPreparedRelease(true);
       else declarePreparation(base, stationary);

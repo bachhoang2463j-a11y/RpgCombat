@@ -30,8 +30,8 @@ export function boostAffordable(skill, tier, tp) {
 }
 
 export function nextBoostTier(skill, tier, tp) {
-  const next = (tier + 1) % 4;
-  return boostAffordable(skill, next, tp) ? next : 0;
+  const next = tier + 1;
+  return next < BOOST_TP_COST.length && boostAffordable(skill, next, tp) ? next : Math.max(0, tier - 1);
 }
 
 // 不改名册技能；快照保留未强化底稿，换档/重复查询不会再次叠倍率。

@@ -3,7 +3,7 @@
 // 源: index.html  sha256=5c1ab2a1a243bb7d7e79b4aca76026ad1058af2a74bf9dfbf8763ae8b13554e7
 // 入选声明 56 段: VARIANT_GRANT_NAMES@3103, VARIANT_GRANT_TIPS@3104, getGrantedVariantName@3112, SKILL_TYPES@3121, SKILL_TYPE_EDIT_OPTIONS@3139, TAG_EXPAND_MAP@3149, expandTagLabel@3169, tagDisplayLabel@3182, TAG_EFFECT_TIPS@3188, getTagTip@3256, tagTipAttrs@3272, ASSET_ORIGIN@3340, ASSET_BASE@3341, escapeHistoryHtml@3563, RLYEH_FOG_CLOUD_URL@15572, WEBM_FX_REGISTRY@16678, getEffectiveGroupChildren@19073, _queueUidCounter@20543, _prevQueueCurrentUid@20544, _roundStartGlowPending@20545, _recentSpeedChanges@20546, _TURN_QUEUE_ANIM_MS@20547, _TURN_QUEUE_EASE@20548, renderTurnQueue@20550, isItemUsable@26818, MENU_DAMAGE_TAGS@26978, isAttackSkill@26979, formatTagPill@26985, createSkillCard@27020, createSkillGroupCard@27156, updateSkillMenus@27199, closeAllSubMenus@27267, openBasicMenu@27272, closeBasicMenu@27273, openAttackSkillMenu@27276, closeAttackSkillMenu@27277, openSupportSkillMenu@27278, closeSupportSkillMenu@27279, ITEM_CATEGORY_META@27284, createItemCard@27290, updateItemMenu@27416, openItemMenu@27433, closeItemMenu@27439, closeSkillMenu@27445, buildEditorSkillTagPreview@27533, buildSkillFormFieldsHtml@27553, syncGrantSlotPower@27616, renderSkillTypeOptions@27627, closeSkillTypeCombo@27639, openSkillTypeCombo@27643, filterSkillTypeCombo@27662, applySkillTypeCombo@27677, togglePillClass@28478, _rcTipTimer@31334, showTagTipFor@31335, hideTagTip@31361
 // 宿主注入: state, isSkillActionable, prepareSkillTarget, teamBarrier, skillHasBarrierTag, hasEnoughBindings, isSummonBlockedByLimit, getHeroItemBindings, itemBindingKnowledge, itemStatus, prepareItemTarget, handleBasicAttack, handleBasicDefend, handleBasicRetreat, cancelTargeting, getSkillGroupChildren, prepareGroupedItemSkill, normalizeEffectTag, damageCategories
-// 宿主适配补丁: 技能卡挂全局索引（宿主补射程胶囊）×1; 物品父子卡共用物品判定与库存视图×1; 物品按实际费用悬停、灰态原因可读×1; 物品显示真实不可用原因×1; 物品子项不进普通技能索引×1; 物品变体数×1; 子用法复用物品卡而非技能卡×1; 库存耗尽仍可展开查看子项×1; SKILL_TYPES 去单群规范化×1; TAG_EXPAND_MAP 加规范标签显示名×1; 旧标签仅保留当前选值×1; 搜索同时支持特效和标签×1; 特效搜索提示×1; 特效按显示名回填×1; 赋予飞行选项×1; 赋予飞行提示×1; 攻击技能判定复用规则伤害槽×1; 移除不再使用的旧分类标签表×1; 胶囊配色识别规范伤害标签×1; 伤害标签悬浮说明×1; 技能卡消耗限次行展平×1; 行动条外层加 id（宿主安全区）×1; 内联 onclick → 委托×13; 防御/撤退禁用注明×2; 标签下拉浮层挂作用域×1
+// 宿主适配补丁: 技能卡挂全局索引（宿主补射程胶囊）×1; 可用技能变体优先×1; 物品父子卡共用物品判定与库存视图×1; 物品按实际费用悬停、灰态原因可读×1; 物品显示真实不可用原因×1; 物品子项不进普通技能索引×1; 物品变体数×1; 可用道具子项优先并复用物品卡×1; 库存耗尽仍可展开查看子项×1; 可用物品优先且保留原库存索引×1; SKILL_TYPES 去单群规范化×1; TAG_EXPAND_MAP 加规范标签显示名×1; 旧标签仅保留当前选值×1; 搜索同时支持特效和标签×1; 特效搜索提示×1; 特效按显示名回填×1; 赋予飞行选项×1; 赋予飞行提示×1; 攻击技能判定复用规则伤害槽×1; 移除不再使用的旧分类标签表×1; 胶囊配色识别规范伤害标签×1; 伤害标签悬浮说明×1; 技能卡消耗限次行展平×1; 行动条外层加 id（宿主安全区）×1; 内联 onclick → 委托×13; 防御/撤退禁用注明×2; 标签下拉浮层挂作用域×1
 // ==========================================
 /* eslint-disable */
 import { skillSlots } from '../../effect-definitions.mjs';
@@ -602,7 +602,8 @@ function createSkillGroupCard(hero, parent, parentIdx, children, groupUsable) {
     // 子卡直接复用 createSkillCard → prepareSkillTarget(全局idx) 生效）
     const wrap = document.createElement('div');
     wrap.className = 'pl-2 flex flex-col gap-1 border-l border-slate-800 ml-1' + (parent.isGroupExpanded ? '' : ' hidden');
-    children.forEach(c => {
+    children.map(c => ({ c, usable: isSkillActionable(hero, c) }))
+        .sort((a, b) => Number(b.usable) - Number(a.usable)).forEach(({ c }) => {
         const gIdx = hero.skills.indexOf(c);
         if (gIdx >= 0) wrap.appendChild(createSkillCard(hero, c, gIdx));
     });
@@ -691,14 +692,13 @@ const ITEM_CATEGORY_META = {
   '弹药':   { icon: '🔹', badgeClass: 'bg-amber-950/90 text-amber-300 border-amber-600/60' }
 };
 
-function createItemCard(hero, entry, idx, childIdx = null) {
+function createItemCard(entry, idx, status, childIdx = null) {
     const children = childIdx == null && entry.children?.length ? entry.children : null;
     const child = childIdx == null ? null : entry.children[childIdx];
     const item = child ? { ...entry, ...child, category: entry.category, bindings: entry.bindings,
         count: entry.count, maxUses: entry.maxUses, usesRemaining: entry.usesRemaining } : entry;
     const meta = ITEM_CATEGORY_META[item.category] || ITEM_CATEGORY_META['道具'];
     const isAmmo = item.category === '弹药';
-    const status = itemStatus(entry, child);
     const isBlocked = !status.ok;
     const isExhausted = isBlocked && !isAmmo && (item.category === '道具'
         ? item.maxUses > 0 && (item.usesRemaining ?? item.maxUses) <= 0 : !(item.count > 0));
@@ -708,6 +708,8 @@ function createItemCard(hero, entry, idx, childIdx = null) {
     else if (isBlocked) cardStateClass = 'disabled-card';
     const btn = document.createElement('button');
     btn.className = `w-full p-1.5 rounded-lg border border-slate-800/80 text-left shrink-0 flex flex-col gap-1 relative overflow-hidden transition-all duration-200 group ${cardStateClass}`;
+    btn.dataset.itemIdx = idx;
+    if (child) btn.dataset.itemChildIdx = childIdx;
     if (isBlocked && !children) btn.setAttribute('aria-disabled', 'true');
     btn.title = status.reason || (children ? '展开道具子用法' : item.category + (status.auxCost ? ' · 消耗1辅助行动' : ' · 已就绪'));
     if (!isBlocked && !children) {
@@ -795,7 +797,9 @@ function createItemCard(hero, entry, idx, childIdx = null) {
         }
         const wrap = document.createElement('div');
         wrap.className = 'pl-2 flex flex-col gap-1 border-l border-slate-800 ml-1' + (item.isGroupExpanded ? '' : ' hidden');
-        children.forEach((c, cIdx) => wrap.appendChild(createItemCard(hero, entry, idx, cIdx)));
+        children.map((c, cIdx) => ({ cIdx, status: itemStatus(entry, c) }))
+            .sort((a, b) => Number(b.status.ok) - Number(a.status.ok))
+            .forEach(({ cIdx, status }) => wrap.appendChild(createItemCard(entry, idx, status, cIdx)));
         const _toggle = () => {
             item.isGroupExpanded = !item.isGroupExpanded;
             wrap.classList.toggle('hidden', !item.isGroupExpanded);
@@ -825,7 +829,9 @@ function updateItemMenu(hero) {
     list.appendChild(div);
     return;
   }
-  items.forEach((item, idx) => list.appendChild(createItemCard(hero, item, idx)));
+  items.map((item, idx) => ({ item, idx, status: itemStatus(item) }))
+    .sort((a, b) => Number(b.status.ok) - Number(a.status.ok))
+    .forEach(({ item, idx, status }) => list.appendChild(createItemCard(item, idx, status)));
 }
 
 function openItemMenu() {
@@ -1040,12 +1046,15 @@ function hideTagTip() {
 })();
 
   const __acts = { openBasicMenu: () => openBasicMenu(), closeBasicMenu: () => closeBasicMenu(), openAttackSkillMenu: () => openAttackSkillMenu(), closeAttackSkillMenu: () => closeAttackSkillMenu(), openSupportSkillMenu: () => openSupportSkillMenu(), closeSupportSkillMenu: () => closeSupportSkillMenu(), openItemMenu: () => openItemMenu(), closeItemMenu: () => closeItemMenu(), closeSkillMenu: () => closeSkillMenu(), handleBasicAttack: () => handleBasicAttack(), handleBasicDefend: () => handleBasicDefend(), handleBasicRetreat: () => handleBasicRetreat(), cancelTargeting: () => cancelTargeting() };
+  const scrollLists = { openAttackSkillMenu: 'attack-skill-list', openSupportSkillMenu: 'support-skill-list', openItemMenu: 'item-list' };
   function bind(root) {
     root.addEventListener('click', e => {
       const el = e.target.closest('[data-rpg-ui-act]');
       if (!el || el.disabled) return;
-      const fn = __acts[el.getAttribute('data-rpg-ui-act')];
-      if (fn) { e.stopPropagation(); fn(); }
+      const act = el.getAttribute('data-rpg-ui-act'), fn = __acts[act];
+      if (!fn) return;
+      e.stopPropagation(); fn();
+      if (!state.isAnimating && scrollLists[act]) root.querySelector('#' + scrollLists[act]).scrollTop = 0;
     });
   }
   return { bind, tagDisplayLabel, tagTipAttrs, escapeHistoryHtml, WEBM_FX_REGISTRY, renderTurnQueue, formatTagPill, updateSkillMenus, closeAllSubMenus, openBasicMenu, closeBasicMenu, openAttackSkillMenu, openSupportSkillMenu, updateItemMenu, openItemMenu, buildEditorSkillTagPreview, buildSkillFormFieldsHtml, syncGrantSlotPower, renderSkillTypeOptions, closeSkillTypeCombo, openSkillTypeCombo, filterSkillTypeCombo, applySkillTypeCombo, togglePillClass, hideTagTip,

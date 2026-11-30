@@ -48,6 +48,14 @@ function make(hp = 200) {
   return b;
 }
 const aim = { x: 6.5, y: 4.5, targetId: 'e' };
+const cycle = make();
+cycle.ctx.units[0].ref.tp = 45;
+assert.deepEqual(Array.from({ length: 3 }, () => cycle.cycleBoost().tier), [1, 2, 1]);
+assert.equal(cycle.cycleBoost().tier, 2);
+assert.equal(cycle.skillStatus(skill).ok, false);
+assert.equal(cycle.attack(skill, aim).ok, false);
+assert.equal(cycle.boostState().tier, 2);
+assert.equal(cycle.ctx.units[0].ref.tp, 45);
 const b = make();
 assert.equal(b.previewAttack(skill, aim).ok, false, '0档应超出射程');
 assert.equal(b.setBoostTier(3, skill).tier, 3);

@@ -156,21 +156,25 @@ function build() {
 
   // 宿主适配补丁（固定命中数）
   js = patch(js, 'if (isEnough) btn.onclick = () => prepareSkillTarget(idx);', 'btn.dataset.skillIdx = idx; if (isEnough) btn.onclick = () => prepareSkillTarget(idx);', 1, '技能卡挂全局索引（宿主补射程胶囊）');
+  js = patch(js, '    children.forEach(c => {\n        const gIdx = hero.skills.indexOf(c);', `    children.map(c => ({ c, usable: isSkillActionable(hero, c) }))
+        .sort((a, b) => Number(b.usable) - Number(a.usable)).forEach(({ c }) => {
+        const gIdx = hero.skills.indexOf(c);`, 1, '可用技能变体优先');
   js = patch(js, /function createItemCard\(hero, item, idx\) \{[\s\S]*?(?=    let cardStateClass)/,
-    `function createItemCard(hero, entry, idx, childIdx = null) {
+    `function createItemCard(entry, idx, status, childIdx = null) {
     const children = childIdx == null && entry.children?.length ? entry.children : null;
     const child = childIdx == null ? null : entry.children[childIdx];
     const item = child ? { ...entry, ...child, category: entry.category, bindings: entry.bindings,
         count: entry.count, maxUses: entry.maxUses, usesRemaining: entry.usesRemaining } : entry;
     const meta = ITEM_CATEGORY_META[item.category] || ITEM_CATEGORY_META['道具'];
     const isAmmo = item.category === '弹药';
-    const status = itemStatus(entry, child);
     const isBlocked = !status.ok;
     const isExhausted = isBlocked && !isAmmo && (item.category === '道具'
         ? item.maxUses > 0 && (item.usesRemaining ?? item.maxUses) <= 0 : !(item.count > 0));
     const isMpShort = status.reason === 'MP不足';
 `, 1, '物品父子卡共用物品判定与库存视图');
-  js = patch(js, '    if (isBlocked) btn.disabled = true;', `    if (isBlocked && !children) btn.setAttribute('aria-disabled', 'true');
+  js = patch(js, '    if (isBlocked) btn.disabled = true;', `    btn.dataset.itemIdx = idx;
+    if (child) btn.dataset.itemChildIdx = childIdx;
+    if (isBlocked && !children) btn.setAttribute('aria-disabled', 'true');
     btn.title = status.reason || (children ? '展开道具子用法' : item.category + (status.auxCost ? ' · 消耗1辅助行动' : ' · 已就绪'));
     if (!isBlocked && !children) {
         btn.dataset.costMain = status.mainCost;
@@ -185,8 +189,14 @@ function build() {
 `, 1, '物品子项不进普通技能索引');
   js = patch(js, "'⇅ 变体×' + _children.length", "'⇅ 变体×' + children.length", 1, '物品变体数');
   js = patch(js, /        _children\.forEach\(\(c, cIdx\) => \{[\s\S]*?\n        \}\);/,
-    '        children.forEach((c, cIdx) => wrap.appendChild(createItemCard(hero, entry, idx, cIdx)));', 1, '子用法复用物品卡而非技能卡');
+    `        children.map((c, cIdx) => ({ cIdx, status: itemStatus(entry, c) }))
+            .sort((a, b) => Number(b.status.ok) - Number(a.status.ok))
+            .forEach(({ cIdx, status }) => wrap.appendChild(createItemCard(entry, idx, status, cIdx)));`, 1, '可用道具子项优先并复用物品卡');
   js = patch(js, '        if (!isExhausted) btn.onclick = _toggle;', '        btn.onclick = _toggle;', 1, '库存耗尽仍可展开查看子项');
+  js = patch(js, '  items.forEach((item, idx) => list.appendChild(createItemCard(hero, item, idx)));',
+    `  items.map((item, idx) => ({ item, idx, status: itemStatus(item) }))
+    .sort((a, b) => Number(b.status.ok) - Number(a.status.ok))
+    .forEach(({ item, idx, status }) => list.appendChild(createItemCard(item, idx, status)));`, 1, '可用物品优先且保留原库存索引');
 
   // —— FX02 规范标签（编辑器下拉去单群）：单/群前缀标签映射为规范标签（单群由空间范围决定，不再进标签）——
   // 官方规范名以 src/effect-definitions.mjs EFFECT_DEFINITIONS / LEGACY_TAG_ALIASES 为唯一权威（v3）：
@@ -344,12 +354,15 @@ ${js}
 ${tipInit}
 
   const __acts = { ${ACTS.map(n => n + ': () => ' + n + '()').join(', ')} };
+  const scrollLists = { openAttackSkillMenu: 'attack-skill-list', openSupportSkillMenu: 'support-skill-list', openItemMenu: 'item-list' };
   function bind(root) {
     root.addEventListener('click', e => {
       const el = e.target.closest('[data-rpg-ui-act]');
       if (!el || el.disabled) return;
-      const fn = __acts[el.getAttribute('data-rpg-ui-act')];
-      if (fn) { e.stopPropagation(); fn(); }
+      const act = el.getAttribute('data-rpg-ui-act'), fn = __acts[act];
+      if (!fn) return;
+      e.stopPropagation(); fn();
+      if (!state.isAnimating && scrollLists[act]) root.querySelector('#' + scrollLists[act]).scrollTop = 0;
     });
   }
   return { bind, ${names.filter(n => /^[a-zA-Z]/.test(n) && /^(renderTurnQueue|updateSkillMenus|updateItemMenu|closeAllSubMenus|openBasicMenu|closeBasicMenu|openAttackSkillMenu|openSupportSkillMenu|openItemMenu|hideTagTip|formatTagPill|tagTipAttrs|tagDisplayLabel|escapeHistoryHtml|buildSkillFormFieldsHtml|buildEditorSkillTagPreview|renderSkillTypeOptions|WEBM_FX_REGISTRY|openSkillTypeCombo|filterSkillTypeCombo|applySkillTypeCombo|closeSkillTypeCombo|syncGrantSlotPower|togglePillClass)$/.test(n)).join(', ')},

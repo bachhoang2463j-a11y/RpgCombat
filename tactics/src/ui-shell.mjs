@@ -365,7 +365,8 @@ export function buildShell(root) {
         preview.style.left = left; preview.style.width = width;
       } else preview?.remove();
     }
-    card.title = next ? 'BOOST ' + next + (canChange ? ' · 左键升档，右键归零' : ' · 已锁定') : (canChange ? '左键循环Boost档位，右键归零' : '当前不可调整Boost');
+    const controls = '左键升档，满档退一档；右键归零';
+    card.title = next ? 'BOOST ' + next + (canChange ? ' · ' + controls : ' · 已锁定') : (canChange ? controls : '当前不可调整Boost');
   }
   function boostCast(id, tier) {
     const card = cardOf(id);
@@ -649,6 +650,8 @@ export function buildShell(root) {
       const sta = state.cmd?.stationary || { available: false };
       const dismiss = callCmd('canDismissSkill', s);
       if (dismiss) btn.classList.remove('exhausted-card');
+      if (btn.matches('.disabled-card, .exhausted-card')) btn.setAttribute('aria-disabled', 'true');
+      else btn.removeAttribute('aria-disabled');
       const showStart = !dismiss && !!costLine && !hide && s.delay > 0 && !s.isGroup && sta.available && !state.cmd.preparation && state.cmd.canUse(s);
       const plan = showStart && sta.ok ? state.cmd.startPayment(s) : null;
       const startKey = showStart ? [sta.reason, sta.movement, s.delay, JSON.stringify(plan)].join('|') : '';
@@ -689,30 +692,24 @@ export function buildShell(root) {
   function decorateItemCards(u) {
     if (!u || !state.cmd?.itemStatus) return;
     const list = $('item-list');
-    [...list.children].forEach((wrap, idx) => {
-      const entry = u.items[idx];
-      if (!entry) return;
-      const parent = wrap.matches('button') ? wrap : wrap.firstElementChild;
-      const decorate = (btn, item, child) => {
-        if (!btn) return;
-        const kinds = child ? [skillActionKind(child)] : item.children?.length ? [...new Set(item.children.map(skillActionKind))] : [skillActionKind(item)];
-        const pay = actionPayment(state.cmd.resources || {}, kinds[0], 1);
-        if (child || !item.children?.length) {
-          btn.dataset.costMain = pay.mainCost || 0;
-          btn.dataset.costAux = pay.auxCost || 0;
-          btn.dataset.costUniversal = pay.universalCost || 0;
-        } else {
-          delete btn.dataset.costMain; delete btn.dataset.costAux; delete btn.dataset.costUniversal;
-        }
-        const row = btn.children[2]?.firstElementChild;
-        if (!row) return;
-        row.querySelectorAll('.t-act-cost').forEach(el => el.remove());
-        row.insertAdjacentHTML('afterbegin', kinds.map(kind => kind === 'main'
-          ? '<span class="t-act-cost t-main">主×1</span>' : '<span class="t-act-cost t-aux">辅×1</span>').join(''));
-      };
-      decorate(parent, entry, null);
-      const childWrap = wrap.matches('button') ? null : wrap.children[1];
-      if (childWrap) [...childWrap.children].forEach((btn, childIdx) => decorate(btn, entry, entry.children?.[childIdx]));
+    list.querySelectorAll('[data-item-idx]').forEach(btn => {
+      const item = u.items[Number(btn.dataset.itemIdx)];
+      if (!item) return;
+      const child = item.children?.[btn.dataset.itemChildIdx];
+      const kinds = child ? [skillActionKind(child)] : item.children?.length ? [...new Set(item.children.map(skillActionKind))] : [skillActionKind(item)];
+      const pay = actionPayment(state.cmd.resources || {}, kinds[0], 1);
+      if (child || !item.children?.length) {
+        btn.dataset.costMain = pay.mainCost || 0;
+        btn.dataset.costAux = pay.auxCost || 0;
+        btn.dataset.costUniversal = pay.universalCost || 0;
+      } else {
+        delete btn.dataset.costMain; delete btn.dataset.costAux; delete btn.dataset.costUniversal;
+      }
+      const row = btn.children[2]?.firstElementChild;
+      if (!row) return;
+      row.querySelectorAll('.t-act-cost').forEach(el => el.remove());
+      row.insertAdjacentHTML('afterbegin', kinds.map(kind => kind === 'main'
+        ? '<span class="t-act-cost t-main">主×1</span>' : '<span class="t-act-cost t-aux">辅×1</span>').join(''));
     });
   }
   const itemListObserver = new MutationObserver(() => { const u = cmdHero(); if (u) decorateItemCards(u); });
@@ -766,12 +763,6 @@ export function buildShell(root) {
     // 不可用入口（未迁移/资源不足）：点击或触屏同样给出完整原因，战报条持久显示
     const off = e.target.closest('[aria-disabled="true"]');
     if (off) { e.stopPropagation(); uiSound('deny'); showLog(off.dataset.tacticsUnmigrated ? off.title : (off.title || '当前不可用'), 'warn', 5200); return; }
-    const card = e.target.closest('[data-skill-idx]');
-    if (card && card.classList.contains('disabled-card') || card && card.classList.contains('exhausted-card')) {
-      const s = cmdHero() && cmdHero().skills[Number(card.dataset.skillIdx)];
-      if (s && state.cmd?.onSkill) { state.cmd.onSkill(Number(card.dataset.skillIdx)); return; }
-      uiSound('deny'); showLog((s ? '【' + s.name + '】' : '') + (s && callCmd('skillReason', s) || '当前不可用'), 'warn', 5200); return;
-    }
     const action = e.target.closest('[data-tactics-action]');
     if (action) {
       e.stopPropagation();

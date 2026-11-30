@@ -42,12 +42,18 @@ export const groups = {
       try { fn(); check(id, true); }
       catch (e) { check(id, false, e.stack || String(e)); }
     };
-    test('BOOST-01 升档TP按基础技能TP逐档递增；不足时下一个档位回归0', () => {
+    test('BOOST-01 左键升到可负担的最高档，再点退一档；右键可归零', () => {
       assert.deepEqual([0, 1, 2, 3].map(t => resolveBoostModifiers(attack, t).tpCost), [0, 20, 40, 60]);
       assert.equal(boostAffordable({ ...attack, tpCost: 10 }, 3, 70), true);
       assert.equal(boostAffordable({ ...attack, tpCost: 11 }, 3, 70), false);
-      assert.equal(nextBoostTier(attack, 2, 59), 0);
-      assert.equal(nextBoostTier(attack, 1, 100), 2);
+      assert.equal(nextBoostTier(attack, 0, 24), 0);
+      assert.equal(nextBoostTier(attack, 1, 25), 0);
+      assert.equal(nextBoostTier(attack, 2, 59), 1);
+      assert.equal(nextBoostTier(attack, 3, 100), 2);
+      const b = make([unit('h', 'hero', { skills: [attack], tp: 45 }), unit('e', 'enemy')], { h: at(2), e: at(5) });
+      assert.deepEqual(Array.from({ length: 4 }, () => b.cycleBoost().tier), [1, 2, 1, 2]);
+      assert.equal(b.setBoostTier(0).tier, 0);
+      assert.equal(b.ctx.units[0].ref.tp, 45);
     });
 
     test('BOOST-02 通用威力与Aim按0~3档累计，延迟伤害保底并行、纯减益按控制行', () => {
@@ -350,13 +356,18 @@ export const groups = {
       assert.equal(result.effects.find(e => e.kind === 'healTp').value, 20);
       assert.equal(b.ctx.units[0].ref.tp, 65);
     });
-    test('BOOST-21 眩晕强化延长一次跳过，0档菜单校验不改变所选档位', () => {
+    test('BOOST-21 眩晕强化延长一次跳过，TP不够的技能不能施放或清掉档位', () => {
       const stun = { ...cross, name: '眩晕', type: '[眩晕]', power: 0 };
       const b = make([unit('h', 'hero', { skills: [stun], tp: 70 }), unit('e', 'enemy')], { h: at(2), e: at(5) });
+      const expensive = { ...stun, tpCost: 15 };
       b.setBoostTier(3, stun);
-      assert.equal(b.skillStatus({ ...stun, tpCost: 15 }).ok, false);
-      assert.equal(b.skillStatus({ ...stun, tpCost: 15 }, undefined, 0).ok, true);
+      assert.equal(b.skillStatus(expensive).ok, false);
+      assert.equal(b.attack(expensive, aim(b, 'e')).ok, false);
+      assert.equal(b.ctx.units[0].ref.tp, 70);
       assert.equal(b.boostState().tier, 3);
+      assert.equal(b.setBoostTier(2).tier, 2);
+      assert.equal(b.skillStatus(expensive).ok, true);
+      assert.equal(b.setBoostTier(3).tier, 3);
       assert.equal(b.attack(stun, aim(b, 'e')).ok, true);
       assert.equal(b.battleState.combatState.clock.units.e.stun.remaining, 2);
     });
