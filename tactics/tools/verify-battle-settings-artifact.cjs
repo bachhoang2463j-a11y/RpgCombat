@@ -14,7 +14,8 @@ async function main() {
   assert.doesNotMatch(scripts[0][1], /\bimport\s*(?:\(|[{*'"\w])/);
   assert.ok(!html.includes('\u0060\u0060\u0060'), '单文件内不可有裸围栏');
   const strings = scripts[0][1].replace(/\\u([\da-f]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16)));
-  for (const token of ['t-ed-global-summary', 'tactics.battleSettings.v1', '战斗全局设置', '音频资源状态', 'data-music-track', 'data-audio-pref']) {
+  for (const token of ['t-ed-global-summary', 'tactics.battleSettings.v1', '战斗全局设置', '音频资源状态', 'data-music-track', 'data-audio-pref',
+    'volSkill', 'volResult', '命中与结算', '100% 为原音量']) {
     assert.ok(strings.includes(token), '缺少入包标记：' + token);
   }
   for (const selector of ['.t-ed-global-chip', '.t-panel-music', '.t-mix-volume']) assert.ok(html.includes(selector), '缺少样式：' + selector);

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import path from 'node:path';
 import { SPEED_STEPS, fxNow, setTimeScale, getTimeScale } from '../../../tactics/src/time-scale.mjs';
 import { createViewScope } from '../../../tactics/src/view-scope.mjs';
@@ -77,6 +78,53 @@ async function vendor() {
   });
   await check('AVP-V03 声像提示只作用于战斗音效轨（技能/结果），显式声像优先', () => {
     assert.ok(av.includes("const __p = opts.pan != null ? opts.pan : (cue.track === 'skill' || cue.track === 'result') ? __panHint : null;"));
+  });
+  const prefKey = 'tactics.audioPrefs.v1';
+  const src = read('main.mjs');
+  const mixerUi = src.slice(src.indexOf('  const AUDIO_PREF_KEY'), src.indexOf('  function escapeText(s)'));
+  function mountMixer(storage) {
+    const gains = {}, events = {}, mute = {}, noop = () => {};
+    const panelBody = { addEventListener: (type, listener) => { events[type] = listener; }, querySelector: () => mute };
+    const { audioMixerHtml, toggleMute } = runInNewContext(mixerUi + '\n({ audioMixerHtml, toggleMute })', {
+      localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+      moveSfxOn: true, activeGlides: new Map(), shell: { els: { panelBody }, showLog: noop },
+      avHost: { av: {}, setAtmoTheme: noop, setAtmoSound: noop, setBusVolume: (name, value) => { gains[name] = value; },
+        resourceReport: () => ({ audio: [], missing: [] }) },
+    });
+    return { gains, events, mute, html: audioMixerHtml, toggleMute };
+  }
+  await check('AVP-V04 六条总线按保存值渲染，旧战斗音量同时继承给技能与结算', () => {
+    const { gains, html } = mountMixer(new Map([[prefKey, '{"volSfx":0.65,"volMaster":0.55,"volUi":0.7,"volVoice":0,"volAtmo":0.9}']]));
+    assert.deepEqual(gains, { master: 0.55, skill: 0.65, result: 0.65, aux: 0.7, voice: 0, atmo: 0.9 });
+    const markup = html();
+    assert.equal((markup.match(/type="range"/g) || []).length, 6);
+    for (const [key, max, value] of [['volMaster', 100, 55], ['volSkill', 300, 65], ['volResult', 300, 65],
+      ['volUi', 300, 70], ['volVoice', 300, 0], ['volAtmo', 300, 90]]) {
+      assert.match(markup, new RegExp(`max="${max}" step="1" data-audio-pref="${key}"[^>]* value="${value}"><output[^>]*>${value}%`));
+    }
+    assert.equal(mountMixer(new Map([[prefKey, '{"volSfx":0}']])).gains.result, 0);
+  });
+  await check('AVP-V05 轨道增益超过 100% 即时生效且独立，松手保存、恢复静音和重开不丢值', () => {
+    const legacy = '{"volSfx":0.65,"volMaster":0.55,"move":false}';
+    const storage = new Map([[prefKey, legacy]]);
+    const { gains, events, mute, toggleMute } = mountMixer(storage);
+    const out = {};
+    const target = { dataset: { audioPref: 'volSkill' }, type: 'range', value: '180', max: '300',
+      parentElement: { querySelector: () => out }, style: { setProperty: (key, value) => { out[key] = value; } } };
+    events.input({ type: 'input', target });
+    assert.equal(gains.skill, 1.8);
+    assert.equal(gains.result, 0.65);
+    assert.deepEqual(out, { textContent: '180%', '--mix-volume': '60%' });
+    assert.equal(storage.get(prefKey), legacy);
+    events.change({ type: 'change', target });
+    assert.equal(JSON.parse(storage.get(prefKey)).move, false);
+    toggleMute();
+    assert.deepEqual([mute.checked, gains.master, gains.skill, gains.result], [true, 0, 1.8, 0.65]);
+    toggleMute();
+    assert.deepEqual([mute.checked, gains.master], [false, 0.55]);
+    const reloaded = mountMixer(storage);
+    assert.deepEqual(reloaded.gains, gains);
+    assert.match(reloaded.html(), /data-audio-pref="volSkill"[^>]* value="180"><output[^>]*>180%/);
   });
   return { cases };
 }

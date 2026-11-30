@@ -2663,16 +2663,25 @@ export function createApp(rootEl, opts = {}) {
   }
 
   const AUDIO_PREF_KEY = 'tactics.audioPrefs.v1';
+  const AUDIO_TRACKS = [
+    ['master', 'volMaster', '主音量（含配乐）', 100],
+    ['skill', 'volSkill', '技能音效', 300],
+    ['result', 'volResult', '命中与结算', 300],
+    ['aux', 'volUi', '界面 · 提示 · 脚步', 300],
+    ['voice', 'volVoice', '角色语音', 300],
+    ['atmo', 'volAtmo', '环境音', 300],
+  ];
   const audioPrefs = (() => {
     const def = { move: true, identity: true, variant: true, status: true, selfDestruct: true, atmoSound: false, atmoTheme: 'rain',
-      volMaster: 1, volSfx: 1, volUi: 1, volVoice: 1, volAtmo: 1, muted: false, liteCine: true };
-    try { return Object.assign(def, JSON.parse(localStorage.getItem(AUDIO_PREF_KEY) || '{}')); } catch (_) { return def; }
+      muted: false, liteCine: true };
+    for (const [, key] of AUDIO_TRACKS) def[key] = 1;
+    try {
+      const { volSfx = 1, ...saved } = JSON.parse(localStorage.getItem(AUDIO_PREF_KEY) || '{}');
+      return Object.assign(def, { volSkill: volSfx, volResult: volSfx }, saved);
+    } catch (_) { return def; }
   })();
-  // 分轨：主音量（含配乐）/ 战斗音效（技能+结果轨）/ 界面·提示·脚步（aux）/ 角色语音 / 环境音
   function applyVolumes() {
-    avHost.setBusVolume('master', audioPrefs.muted ? 0 : audioPrefs.volMaster);
-    avHost.setBusVolume('skill', audioPrefs.volSfx); avHost.setBusVolume('result', audioPrefs.volSfx);
-    avHost.setBusVolume('aux', audioPrefs.volUi); avHost.setBusVolume('voice', audioPrefs.volVoice); avHost.setBusVolume('atmo', audioPrefs.volAtmo);
+    for (const [bus, key] of AUDIO_TRACKS) avHost.setBusVolume(bus, bus === 'master' && audioPrefs.muted ? 0 : audioPrefs[key]);
   }
   function applyAudioPrefs() {
     moveSfxOn = !!audioPrefs.move;
@@ -2695,7 +2704,7 @@ export function createApp(rootEl, opts = {}) {
       audioPrefs[key] = Number(t.value) / 100;
       const out = t.parentElement && t.parentElement.querySelector('output');
       if (out) out.textContent = t.value + '%';
-      t.style.setProperty('--mix-volume', t.value + '%');
+      t.style.setProperty('--mix-volume', (t.value / t.max * 100) + '%');
       applyVolumes();
       if (e.type === 'change') saveAudioPrefs();
       return;
@@ -2733,17 +2742,17 @@ export function createApp(rootEl, opts = {}) {
   function audioMixerHtml() {
     const toggle = (key, label) => '<label class="t-mix-toggle"><span>' + label + '</span><input type="checkbox" role="switch" data-audio-pref="' + key +
       '"' + (audioPrefs[key] ? ' checked' : '') + '></label>';
-    const vol = (key, label) => {
+    const vol = ([, key, label, max]) => {
       const pct = Math.round(audioPrefs[key] * 100);
-      return '<label class="t-mix-volume"><span>' + label + '</span><input type="range" min="0" max="100" step="5" data-audio-pref="' + key +
-        '" style="--mix-volume:' + pct + '%" value="' + pct + '"><output aria-hidden="true">' + pct + '%</output></label>';
+      return '<label class="t-mix-volume"><span>' + label + '</span><input type="range" min="0" max="' + max + '" step="1" data-audio-pref="' + key +
+        '" style="--mix-volume:' + (pct / max * 100) + '%" value="' + pct + '"><output aria-hidden="true">' + pct + '%</output></label>';
     };
     const themes = [['baseline', '默认静音'], ['rain', '夜雨'], ['mist', '冷雾'], ['ruins', '废墟尘埃'], ['eldritch', '异界低光']];
     const rep = avHost.resourceReport();
     const count = status => rep.audio.filter(r => r.status === status).length;
-    return '<section class="t-audio-mix" aria-label="音效设置"><div class="t-mix-heading"><strong>音效设置</strong><span>即时生效</span></div>' +
+    return '<section class="t-audio-mix" aria-label="音效设置"><div class="t-mix-heading"><strong>音效设置</strong><span>100% 为原音量 · 即时生效</span></div>' +
       '<div class="t-mix-grid"><section class="t-mix-group t-mix-levels"><h4>总音量与分轨</h4>' +
-      vol('volMaster', '主音量（含配乐）') + vol('volSfx', '战斗音效') + vol('volUi', '界面 · 提示 · 脚步') + vol('volVoice', '角色语音') + vol('volAtmo', '环境音') +
+      AUDIO_TRACKS.map(vol).join('') +
       toggle('muted', '全局静音（M）') + '</section>' +
       '<section class="t-mix-group"><h4>战斗音效</h4>' + toggle('move', '步态移动') + toggle('identity', '攻击身份') + toggle('variant', '怪物变体与抗性') +
       toggle('status', '异常状态发作') + toggle('selfDestruct', '死亡自爆') + '</section>' +
