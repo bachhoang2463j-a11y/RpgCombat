@@ -1397,3 +1397,10 @@
 - 变更：`tactics/src/dialogue-settings.mjs`、`tactics/tactics.css` 在对话面板底部加导入和导出；全部五预设打包，导出弹窗默认不含 API Key，只有勾选才写入。导入先更新草稿，沿用保存配置；无 Key 时仅同槽同接口保留目标 Key，旁白总开关不随文件变动。新增 `dialogue-config-transfer-node-cases.mjs` 并接入 `battle-narration-node-cases.mjs`，重建 `tactics/mvp-standalone.html`（SHA256 `5fd621d1…`）。
 - 验证：源码对话 18/18、旁白与配置 22/22；产物结构与相关断言 40/40。唯一一次全量仍止于原有被动视听 `FB-AV09/10`。IAB 在 8123 验证底部入口、导出默认不勾选 Key、取消弹窗及玛德琳回合推进至索恩；原生文件选择未在 IAB 操作，导入流程由共享用例覆盖。用虚构数据验证，不接触 8126 中的用户配置。
 - 目的 vs 现状：确认适用原 8126 → 本地 JSON → 同路径单文件的迁移流程，无需改变原端口或自动搬运浏览器数据。
+
+## 2026-12-01 · 实际音效分轨与独立增益（becf266）
+- 目的：默认混音不变，让 Demo 里偏小的音效能单独放大，面板读数与实际设置一致。配乐仍是独立拉杆，最终经过主总线。
+- 变更：音乐面板就地接入 `master/skill/result/aux/voice/atmo`，技能和命中结算各自独立；五条音效轨 0–300%、主音量与配乐 0–100%，以 1% 为步进。旧 `volSfx` 初次迁入技能和结算，拖动实时生效、松手保存。全局静音只改主总线输出，不覆盖分轨设定。保留采样原增益及优先级压低。
+- 文件：`tactics/src/main.mjs`、`integration-test/fixtures/tactics/av-polish-node-cases.mjs`、`tactics/tools/verify-battle-settings-artifact.cjs`、`tactics/mvp-standalone.html`。单文件 3,423,368 字节，SHA256 `bff63f35660f8af0d0ce39886504feff1b60bd4f676274e17ff169a0d515f134`。
+- 验证：源码定向 40/40，唯一全量仍止于历史 `FB-AV09/10`。单文件 79 个模块、151 个关键符号入包，零外部 import、一个脚本闭合；战斗设置产物 9/9，八方音效 30 项与激活语音 12 项资源校验通过。雷电离线未测，未操作真机。
+- 目的 vs 现状：隔离单文件实页验证技能 300% 可调、299% 微调和结算独立归零；配乐静音与 `M` 不改其他轨读数，刷新读回设置；关闭音乐面板后，玛德琳回合正常推进到索恩。
