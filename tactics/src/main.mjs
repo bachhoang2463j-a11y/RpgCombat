@@ -40,7 +40,7 @@ import { canSeeUnit } from './perception.mjs';
 import { createEncounterScenario, createScenarioData, createSeededRandom } from './scenario-data.mjs';
 import { statusBadges, compactStatusHtml, iconStatusHtml, inspectorHtml, auraList } from './status-ui.mjs';
 import { passiveGainLabel, getFxTagOptions } from './fx-library.mjs';
-import { applyFxInference, unitElement, ELEMENT_COLORS } from './fx-infer.mjs';
+import { applyFxInference, unitElement, ELEMENT_COLORS, skillElement } from './fx-infer.mjs';
 import { resolveLore } from './lore.mjs';
 import { getEffectiveStats } from './class-passives.mjs';
 import { hitChance } from './damage.mjs';
@@ -468,9 +468,11 @@ export function createApp(rootEl, opts = {}) {
     onReveal: (hit, meta) => revealHit(hit, meta),
     onEffectReveal: (e) => revealEffect(e),
     onCast: result => {
+      cancelBoostVoice();
       const tier = result.skill?.boostTier || 0;
       if (!tier) return;
       ui.castBoost(result.casterId, tier);
+      if (tier >= 3 && avHost?.av?.audioUrls?.ot_boost_max_burst) avHost.sfx('ot_boost_max_burst', 0.86, { category: 'M' });
       shell.boostCast(result.casterId, tier);
     },
     onMoveFeedback: (id, kind, p) => moveFeedback(id, kind, p),
@@ -618,6 +620,8 @@ export function createApp(rootEl, opts = {}) {
   let aim = null;            // 瞄准模式 { key, skill }；null = 自由模式（点地面移动、点敌人攻击）
   let aimHit = null;
   let boostOwner = null;
+  let boostVoiceTimer = null;
+  function cancelBoostVoice() { clearTimeout(boostVoiceTimer); boostVoiceTimer = null; }
   let fieldAction = null;    // P04：跳跃/推动/背负/放下目标选择
   let pending = null;        // 已锁定的攻击 { key, aim }
   let offeredPreparation = null;
@@ -648,7 +652,7 @@ export function createApp(rootEl, opts = {}) {
     const snap = battle.snapshot(), u = currentUnit();
     const id = u?.side === 'hero' && u.ref.hp > 0 && !snap.terminal ? u.id : null;
     if (boostOwner !== id) {
-      if (boostOwner) { shell.setBoost(boostOwner, 0, false, 0); ui.setBoost(boostOwner, 0); }
+      if (boostOwner) { cancelBoostVoice(); shell.setBoost(boostOwner, 0, false, 0); ui.setBoost(boostOwner, 0); }
       boostOwner = id;
     }
     const boost = battle.boostState(), base = aim?.skill.boostBase || aim?.skill;
@@ -663,8 +667,20 @@ export function createApp(rootEl, opts = {}) {
     const skill = aim?.skill.boostBase || aim?.skill;
     const result = reset ? battle.setBoostTier(0) : battle.cycleBoost(skill);
     if (!result.ok) return false;
-    if (result.changed) ui.setBoost(id, result.tier);
-    else if (!reset) ui('deny');
+    if (result.changed) {
+      cancelBoostVoice();
+      ui.setBoost(id, result.tier);
+      if (result.tier > 0) {
+        const unit = currentUnit();
+        const tier = result.tier;
+        boostVoiceTimer = setTimeout(() => {
+          boostVoiceTimer = null;
+          if (!busy && battle?.snapshot().currentId === id && battle.boostState().tier === tier) {
+            avHost.playBoostVoice?.(unit, tier);
+          }
+        }, 80);
+      }
+    } else if (!reset) ui('deny');
     sandbox.getUnitView()?.clearPredict();
     if (aim && !aim.item && aim.key !== 'release') {
       aim.skill = battle.effectiveSkill(aim.skill);
@@ -832,6 +848,7 @@ export function createApp(rootEl, opts = {}) {
       flow++;
       liveBgmBefore = liveBgmAction = liveBgmStart = null;
       bgm.stopBattle();
+      cancelBoostVoice();
       ui.clearBoost(); boostOwner = null; aimHit = null;
       cancelRetargetPrompt();
       dialogue.reset(); dialogueBubbles.clear();
@@ -1109,7 +1126,7 @@ export function createApp(rootEl, opts = {}) {
       shown.set(full.id, { hp: full.ref.hp, mp: full.ref.mp, tp: full.ref.tp || 0, shield: full.ref.shield || 0, subdued: !!full.ref.isSubdued });
     }
   }
-  const PASSIVE_CARD_COLOR = { taunt: '#f87171', stealth: '#a5b4fc', haste: '#22d3ee' };
+  const PASSIVE_CARD_COLOR = { taunt: '#f87171', stealth: '#a5b4fc', haste: '#22d3ee', boost: '#fde047' };
   const naturalTurnAudio = new Set();
   let focusFxRun = null, lastFocusFxSeq = 0;
   let intentSeen = new Set();
@@ -1617,10 +1634,11 @@ export function createApp(rootEl, opts = {}) {
     if (kind === 'release') { offerPreparedRelease(true); return; }
     if (kind === 'prepare' || kind === 'stationary-prepare' || kind === 'cancel-charge') {
       const canceled = kind === 'cancel-charge';
+      const prepSkill = battle.snapshot().preparation?.skill || null;
       const result = canceled ? battle.cancelPreparation() : battle.advancePreparation({ stationary: kind === 'stationary-prepare' });
       if (!result.ok) { ui('deny'); shell.showLog(result.reason, 'warn'); return; }
       ui(canceled ? 'cancel' : 'charge');
-      if (!canceled) avHost.sfx(result.ready ? 'herochargedone' : 'herocharge', 0.65, { category: 'K' });
+      if (!canceled) playAdvanceChargeSfx(prepSkill, result.ready, 0.65);
       shell.showLog(battle.snapshot().log.at(-1), 'act');
       if (!canceled) fxAtUnit(battle.snapshot().currentId, 't-charge-pulse', 900);
       afterHeroAction(); return;
@@ -1899,7 +1917,12 @@ export function createApp(rootEl, opts = {}) {
     const beforeBgm = bgmFrame();
     const result = battle.startPreparation(skill, { stationary });
     if (!result.ok) { ui('deny'); shell.showLog(result.reason, 'warn'); return; }
-    ui.setBoost(result.casterId, 0, { cancel: false });
+    cancelBoostVoice();
+    if (result.boostTier > 0) {
+      ui.castBoost(result.casterId, result.boostTier);
+      if (result.boostTier >= 3 && avHost?.av?.audioUrls?.ot_boost_max_burst) avHost.sfx('ot_boost_max_burst', 0.86, { category: 'M' });
+      shell.boostCast(result.casterId, result.boostTier);
+    } else ui.setBoost(result.casterId, 0, { cancel: false });
     aim = null; pending = null; fieldAction = null;
     shell.closeMenus(); sandbox.setPreview(null); sandbox.setHint(null);
     setBusy(true); sandbox.beginAction();
@@ -2097,9 +2120,10 @@ export function createApp(rootEl, opts = {}) {
         if (!battle.defend().ok) break;
         avHost.sfx('defUp', 0.55, { category: 'K' }); fxAtUnit(actorId, 't-heal-pulse', 700); refreshBattle();
       } else if (plan.action === 'prepare' && !plan.skill) {
+        const prepSkill = battle.snapshot().preparation?.skill || null;
         const pr = battle.advancePreparation();
         if (!pr.ok) break;
-        avHost.sfx(pr.ready ? 'herochargedone' : 'herocharge', 0.58, { category: 'K' }); fxAtUnit(actorId, 't-charge-pulse', 900); refreshBattle();
+        playAdvanceChargeSfx(prepSkill, pr.ready, 0.58); fxAtUnit(actorId, 't-charge-pulse', 900); refreshBattle();
       } else if (plan.skill) {
         if (plan.skill.delay > 0 && !battle.snapshot().preparation) {
           const beforeBgm = bgmFrame();
@@ -2385,6 +2409,19 @@ export function createApp(rootEl, opts = {}) {
     if (u && u.side === 'hero') shell.flashHeroPassive(u.id, (poison ? '☠️ ' : '🔥 ') + '-' + ev.damage, poison ? '#bef264' : '#fb923c');
     if (ev.hpAfter <= 0) { ui('lethal'); downTag(ev.unitId, '☠ ' + (poison ? '中毒' : '燃烧') + '致死'); }
   }
+  const ADVANCE_OMEN_KEY = { holy: 'ot_holy_omen', thunder: 'ot_thunder_omen', fire: 'ot_fire_omen', frost: 'ot_ice_omen', void: 'ot_dark_omen', curse: 'ot_dark_omen' };
+  function playAdvanceChargeSfx(skill, ready, vol = 0.65) {
+    const urls = avHost?.av?.audioUrls;
+    if (ready) {
+      avHost.sfx('herochargedone', vol, { category: 'K' });
+      if (urls?.ot_boost_gauge) avHost.sfx('ot_boost_gauge', vol * 0.72, { category: 'K', rate: 1.08 });
+      return;
+    }
+    const elKey = skill ? ADVANCE_OMEN_KEY[skillElement(skill)] : null;
+    const key = elKey && urls?.[elKey] ? elKey : 'herocharge';
+    avHost.sfx(key, vol, { category: 'K' });
+    if (urls?.ot_boost_gauge) avHost.sfx('ot_boost_gauge', vol * 0.60, { category: 'K' });
+  }
   // 敌方充能已满的前摇：本体红光震颤先起（t-unit-charge-full 常驻）+ 一次红色聚气 + 低鸣
   function playChargeWindup(id) {
     const view = sandbox.getUnitView(), c = sandbox.unitWorldCenter(id);
@@ -2393,6 +2430,7 @@ export function createApp(rootEl, opts = {}) {
     sandbox.getScope().after(900, () => view.setFlag(id, 't-unit-charge-windup', false));
     fxNode('t-danger-gather', c.x, c.y, 1000);
     ui('enemyCharge');
+    if (avHost?.av?.audioUrls?.ot_enemy_omen) avHost.sfx('ot_enemy_omen', 0.54, { category: 'E' });
   }
   function blinkRadius(skill) { return skill.displacements.find(d => d.type === '闪现').distance; }
   function moveFeedback(id, kind, p) {

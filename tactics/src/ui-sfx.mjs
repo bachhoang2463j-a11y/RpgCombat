@@ -53,13 +53,14 @@ export function createUiSfx(mixer, audioUrls = {}) {
   }
   function gate(kind, ms) {
     const now = performance.now();
-    if (now - (last.get(kind) || 0) < ms) return false;
+    if (last.has(kind) && now - last.get(kind) < ms) return false;
     last.set(kind, now); return true;
   }
-  function boostPlay(key, vol = 0.84) {
+  function boostPlay(key, vol = 0.84, opts = {}) {
     const url = audioUrls[key];
     if (!url) return null;
-    return mixer.play(url, { track: 'aux', category: 'K', vol });
+    const category = opts.category || (key === 'boost_cast' ? 'M' : 'K');
+    return mixer.play(url, Object.assign({ track: 'aux', category, vol }, opts));
   }
   function stopBoostLoop(unitId) {
     const rec = boostLoops.get(unitId);
@@ -280,6 +281,14 @@ export function createUiSfx(mixer, audioUrls = {}) {
   const RATE = { hover: 60, select: 50, step: 40, heavyStep: 60, sparkle: 60 };
 
   function play(kind, opts) {
+    if (kind === 'tpFull' && audioUrls.ot_boost_countfull) {
+      if (gate('tpFull', 120)) boostPlay('ot_boost_countfull', 0.68, { category: 'M' });
+      return;
+    }
+    if (kind === 'tpUp') {
+      if (audioUrls.ot_boost_countup && gate('tpUp', 80)) boostPlay('ot_boost_countup', 0.44, { category: 'K', rate: opts?.rate || 1 });
+      return;
+    }
     const fn = SFX[kind];
     if (!fn || !gate(kind, RATE[kind] || 30)) return;
     const c = ctx();
@@ -296,7 +305,7 @@ export function createUiSfx(mixer, audioUrls = {}) {
   };
   play.castBoost = (unitId, tier) => {
     stopBoostLoop(unitId);
-    if (tier > 0) boostPlay('boost_cast');
+    if (tier > 0) boostPlay('boost_cast', 0.84, { category: 'M', rate: tier === 1 ? 0.96 : tier === 2 ? 1 : 1.06 });
   };
   play.clearBoost = () => stopAllBoostLoops();
   return play;

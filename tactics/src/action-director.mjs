@@ -309,9 +309,13 @@ export function createActionDirector(deps) {
     avHost.syncRoster();
     const kind = resolveWindupKind(skill);
     if (!kind) return { kind, ok: true, handle: null };
-    avHost.setPanHint?.(panOf(unitId));
+    const pan = panOf(unitId);
+    avHost.setPanHint?.(pan);
     const handle = av.playEnemyWindup(avHost.entity(unitId), kind);
     if (!handle) return { kind, ok: false };
+    if (av.audioUrls?.ot_enemy_omen && (kind.endsWith('-wide') || kind === 'violet-single' || kind === 'gloom-foe')) {
+      av.playSound('ot_enemy_omen', 0.34, 1, { track: 'skill', category: 'E', pan });
+    }
     const ok = await wait(WINDUP_BEAT_MS);
     return { kind, ok, handle };
   }
@@ -359,7 +363,119 @@ export function createActionDirector(deps) {
         for (let i = 0; i <= 8; i++) { const k = amp * (1 - i / 8); frames.push({ transform: i === 8 ? 'translate3d(0,0,0)' : 'translate3d(' + ((i % 2 ? 1 : -1) * k).toFixed(1) + 'px,' + ((i % 3 - 1) * k * 0.6).toFixed(1) + 'px,0)' }); }
         L.dom.shake.animate(frames, { duration: ms });
       },
-      sfx: (key, vol) => av.playSound(key, vol, 1, { track: 'skill', category, audioContext, pan: audioContext?.pan }),
+      sfx: (key, vol, opts = {}) => {
+        const rate = opts && Number.isFinite(opts.rate) ? opts.rate : 1;
+        return av.playSound(key, vol, rate, Object.assign({ track: 'skill', category, audioContext, pan: audioContext?.pan }, opts));
+      },
+      // 蓄力期循环层：支持低通扫频、倍率递增、淡入淡出与 scope 销毁即时停音
+      loop: (key, vol = 0.38, opts = {}) => {
+        const s = L.scope, mixer = av.CombatAudioMixer;
+        const url = (av.audioUrls && av.audioUrls[key]) || (EXTRA_AUDIO[key] && av.ASSET_BASE ? av.ASSET_BASE + '/' + EXTRA_AUDIO[key] : null);
+        if (!s || !s.isLive || !url || !mixer?.context || !mixer?.output) return { stop() {} };
+        let stopped = false, src = null, g = null, lp = null, panNode = null, disposeCancel = null;
+        const releaseNodes = () => { try { src?.disconnect(); lp?.disconnect(); panNode?.disconnect(); g?.disconnect(); } catch (_) {} };
+        const stop = (fadeOutMs = opts.fadeOutMs ?? 120) => {
+          if (stopped) return; stopped = true;
+          if (disposeCancel) { disposeCancel(); disposeCancel = null; }
+          const audioCtx = mixer.context?.();
+          if (g && audioCtx && fadeOutMs > 0) {
+            try {
+              const t = audioCtx.currentTime;
+              g.gain.cancelScheduledValues(t);
+              g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), t);
+              g.gain.exponentialRampToValueAtTime(0.0001, t + fadeOutMs / 1000);
+              src?.stop(t + fadeOutMs / 1000 + 0.02);
+            } catch (_) { try { src?.stop(); } catch (__) {} }
+          } else {
+            try { src?.stop(); } catch (_) {}
+          }
+          setTimeout(releaseNodes, Math.max(40, fadeOutMs + 40));
+        };
+        disposeCancel = s.settleOnDispose(() => stop(0));
+        const startWithBuffer = buf => {
+          const audioCtx = mixer.context?.();
+          if (stopped || !s.isLive || !buf || !audioCtx) return;
+          if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+          const t = audioCtx.currentTime, durSec = opts.durationMs ? opts.durationMs / 1000 : 0;
+          src = audioCtx.createBufferSource(); src.buffer = buf; src.loop = true;
+          const r0 = opts.rate ?? 1, r1 = opts.rateEnd ?? r0;
+          src.playbackRate.setValueAtTime(r0, t);
+          if (r1 !== r0 && durSec > 0.05) src.playbackRate.linearRampToValueAtTime(r1, t + durSec);
+          g = audioCtx.createGain();
+          const fadeIn = Math.max(0.015, (opts.fadeInMs ?? 120) / 1000);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(Math.max(0.001, vol), t + fadeIn);
+          let head = src;
+          if ((opts.lpStart || opts.lpEnd) && audioCtx.createBiquadFilter) {
+            lp = audioCtx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = opts.lpQ ?? 1.2;
+            const l0 = opts.lpStart ?? 420, l1 = opts.lpEnd ?? 3600;
+            lp.frequency.setValueAtTime(l0, t);
+            if (l1 !== l0 && durSec > 0.05) lp.frequency.exponentialRampToValueAtTime(Math.max(40, l1), t + durSec);
+            head.connect(lp); head = lp;
+          }
+          head.connect(g);
+          const pVal = opts.pan ?? audioContext?.pan;
+          const dest = mixer.output('skill', opts.category || category, audioContext?.combat);
+          if (pVal != null && audioCtx.createStereoPanner && dest) {
+            panNode = audioCtx.createStereoPanner(); panNode.pan.value = pVal;
+            g.connect(panNode); panNode.connect(dest);
+          } else if (dest) g.connect(dest);
+          src.onended = () => { if (disposeCancel) { disposeCancel(); disposeCancel = null; } stopped = true; releaseNodes(); };
+          src.start(t);
+          if (durSec > 0.05) {
+            const fo = Math.min(durSec * 0.4, (opts.fadeOutMs ?? 120) / 1000);
+            g.gain.setValueAtTime(Math.max(0.001, vol), t + durSec - fo);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + durSec);
+            src.stop(t + durSec + 0.02);
+          }
+        };
+        const cached = mixer.buffers?.get(url);
+        if (cached) startWithBuffer(cached);
+        else mixer.prepare?.(url)?.then(startWithBuffer).catch(() => {});
+        return { stop };
+      },
+      // 合成上冲/吸气声底：消除单次采样末尾的空洞断层
+      riser: ({ f0 = 140, f1 = 880, ms = 1000, gain = 0.08, type = 'sine', noiseGain = 0, noiseF0 = 360, noiseF1 = 2600 } = {}) => {
+        const s = L.scope, mixer = av.CombatAudioMixer;
+        const audioCtx = mixer?.context?.();
+        const dest = audioCtx && mixer.output?.('skill', category, audioContext?.combat);
+        if (!s || !s.isLive || !audioCtx || !dest) return null;
+        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        const t = audioCtx.currentTime, dur = Math.max(0.08, ms / 1000);
+        const osc = audioCtx.createOscillator(), og = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(Math.max(24, f0), t);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(24, f1), t + dur);
+        og.gain.setValueAtTime(0.0001, t);
+        og.gain.exponentialRampToValueAtTime(Math.max(0.001, gain), t + dur * 0.85);
+        og.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        osc.connect(og); og.connect(dest);
+        let nSrc = null, nBp = null, nG = null;
+        if (noiseGain > 0 && audioCtx.createBuffer && audioCtx.createBufferSource) {
+          const len = Math.max(1, Math.floor(audioCtx.sampleRate * dur));
+          const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate), ch = buf.getChannelData(0);
+          for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+          nSrc = audioCtx.createBufferSource(); nSrc.buffer = buf;
+          nG = audioCtx.createGain();
+          nG.gain.setValueAtTime(0.0001, t);
+          nG.gain.exponentialRampToValueAtTime(noiseGain, t + dur * 0.88);
+          nG.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+          if (audioCtx.createBiquadFilter) {
+            nBp = audioCtx.createBiquadFilter(); nBp.type = 'bandpass'; nBp.Q.value = 1.4;
+            nBp.frequency.setValueAtTime(Math.max(60, noiseF0), t);
+            nBp.frequency.exponentialRampToValueAtTime(Math.max(60, noiseF1), t + dur);
+            nSrc.connect(nBp); nBp.connect(nG);
+          } else nSrc.connect(nG);
+          nG.connect(dest);
+          nSrc.start(t); nSrc.stop(t + dur + 0.02);
+        }
+        osc.start(t); osc.stop(t + dur + 0.02);
+        const disposeCancel = s.settleOnDispose(() => {
+          try { osc.stop(); nSrc?.stop(); osc.disconnect(); og.disconnect(); nSrc?.disconnect(); nBp?.disconnect(); nG?.disconnect(); } catch (_) {}
+        });
+        osc.onended = () => { disposeCancel?.(); try { osc.disconnect(); og.disconnect(); nSrc?.disconnect(); nBp?.disconnect(); nG?.disconnect(); } catch (_) {} };
+        return { stop() { try { osc.stop(); nSrc?.stop(); } catch (_) {} } };
+      },
     };
   }
   function prepareAudio(keys) {
@@ -402,6 +518,9 @@ export function createActionDirector(deps) {
   }
   function ageMarks(now) { marks.age(now); }
 
+  const MAGIC_HIT_AUDIO = { holy: 'ot_dmg_light', thunder: 'ot_dmg_thunder', fire: 'ot_dmg_fire', frost: 'ot_dmg_ice', void: 'ot_dmg_dark', curse: 'ot_dmg_dark' };
+  const PREPARE_OMEN_AUDIO = { holy: 'ot_holy_omen', thunder: 'ot_thunder_omen', fire: 'ot_fire_omen', frost: 'ot_ice_omen', void: 'ot_dark_omen', curse: 'ot_dark_omen' };
+
   // ---------- 攻击：注册表分发演出 + 接触拍点逐段揭示 ----------
   async function playAttack(result) {
     try { return await playAttackBody(result); } finally { avHost.setPanHint?.(null); }
@@ -411,6 +530,7 @@ export function createActionDirector(deps) {
     const actionScope = scope();
     if (!actionScope || !actionScope.isLive) return false;
     const isCurrent = () => actionScope === scope() && actionScope.isLive;
+    const boostLeadStart = (result.skill?.boostTier || 0) >= 2 && !result.preparing ? fxDateNow() : 0;
     if (deps.onCast) deps.onCast(result);
     if (result.kanpo) {
       const ev = (result.events || []).find(e => e.type === 'kanpo-resolved') || result.kanpo;
@@ -496,7 +616,16 @@ export function createActionDirector(deps) {
     await sandbox.guideTo(pts);
     avHost.setPanHint?.(panOf(result.casterId));
     const ruleKeys = [...(guardEvents.length && !deps.presentGuard ? GUARD_AUDIO_KEYS : []), ...((result.events || []).some(ev => ev.type.startsWith('barrier-')) ? BARRIER_AUDIO_KEYS : [])];
-    if ((result.events || []).some(ev => ev.type === 'reaction-damage' && ev.reason !== 'power-counter')) ruleKeys.push('parry_2');
+    if ((result.events || []).some(ev => ev.type === 'reaction-damage')) {
+      ruleKeys.push('ot_counter_trigger');
+      if ((result.events || []).some(ev => ev.type === 'reaction-damage' && ev.reason !== 'power-counter')) ruleKeys.push('parry_2');
+    }
+    const allSegs = hits.flatMap(h => h.segments || [h]);
+    if (allSegs.some(s => s.isCrit || s.crit)) ruleKeys.push('ot_crit_sweetener');
+    if (allSegs.some(s => s.guardBroken || (s.shieldDmg > 0 && s.shieldAfter === 0))) ruleKeys.push('ot_shield_break');
+    if (allSegs.some(s => s.heal) || (result.effects || []).some(e => e.kind === 'heal')) ruleKeys.push('ot_heal_light', 'ot_heal_major');
+    const preEl = skillElement(skill);
+    if (MAGIC_HIT_AUDIO[preEl]) ruleKeys.push(MAGIC_HIT_AUDIO[preEl]);
     ruleKeys.push(...new Set([...kill.lethal].map(killSound).filter(Boolean)));
     if (kill.lethal.size) ruleKeys.push('hitDown');
     if (kill.focus || charge || lunges.size) ruleKeys.push('tackle_start');
@@ -630,9 +759,11 @@ export function createActionDirector(deps) {
             deps.onRuleReveal?.(cev, { kind: 'reaction-damage', result });
           };
           if (power) {
+            av.playSound?.('ot_counter_trigger', 0.62, 1, { track: 'result', combat: true, pan: panOf(cev.casterId), category: 'G' });
             const dom = sandbox.getUnitView().nodes.get(cev.casterId)?.sprite;
             return untilScope(av.playPowerCounterEffect(cFrom, cTo, dom, impact));
           }
+          av.playSound?.('ot_counter_trigger', 0.56, 1, { track: 'result', combat: true, pan: panOf(cev.casterId), category: 'G' });
           av.playSound?.('parry_2', 0.85, 1, { track: 'result', combat: true, pan: panOf(cev.casterId), category: 'G' });
           if (!(await wait(300)) || !isCurrent()) return false;
           return untilScope(av.playCounterAttackL1(cFrom, cTo, impact).done);
@@ -679,6 +810,9 @@ export function createActionDirector(deps) {
       })());
       return guardRuns.get(key);
     }
+    let lastMagicHitAt = 0;
+    let lastCritSfxAt = 0;
+    let lastBreakSfxAt = 0;
     function revealSegment(targetId, i, meta = {}) {
       if (!isCurrent()) return;
       const h = byId.get(targetId);
@@ -728,7 +862,7 @@ export function createActionDirector(deps) {
         if (vh?.handle && (vh.trigger === 'revive' || vh.trigger === 'molt')) reactionRuns.push(awaitHandle(vh.handle, vh.trigger === 'revive' ? 1500 : 1000));
       }
       const fatalReason = seg.fatalResult && seg.fatalResult.reason;
-      if (healed) playHealPulse(targetId);
+      if (healed) playHealPulse(targetId, { major: !!(seg.crit || (seg.hpAfter - seg.hpBefore) >= 40) });
       else if (fatalReason === 'avoid-fatal' && !seg.barrierHitId) {
         if (seg.shieldDmg > 0) {
           const sr = { ...r, hpDmg: 0, hpAfter: seg.hpBefore };
@@ -743,6 +877,22 @@ export function createActionDirector(deps) {
         wave: hitWaves[waveIndex] || (hitWaves[waveIndex] = { shook: false, hitStopped: false, classified: [] }),
         suppressDodgeFx: !!reaction?.shift || !!guardianReaction?.shift,
       });
+      if (!healed && !seg.barrierHitId && seg.hit && (seg.hpDmg > 0 || seg.shieldDmg > 0)) {
+        const now = fxDateNow();
+        if ((seg.isCrit || seg.crit) && av.audioUrls?.ot_crit_sweetener && now - lastCritSfxAt >= 50) {
+          lastCritSfxAt = now;
+          av.playSound?.('ot_crit_sweetener', 0.44, 1, { track: 'result', category: 'G', pan });
+        }
+        if (((seg.shieldDmg > 0 && seg.shieldAfter === 0) || seg.guardBroken) && av.audioUrls?.ot_shield_break && now - lastBreakSfxAt >= 50) {
+          lastBreakSfxAt = now;
+          av.playSound?.('ot_shield_break', finisher ? 0.42 : 0.56, 1, { track: 'result', category: 'G', pan });
+        }
+        const mKey = MAGIC_HIT_AUDIO[element];
+        if (mKey && av.audioUrls?.[mKey] && now - lastMagicHitAt >= 55) {
+          lastMagicHitAt = now;
+          av.playSound?.(mKey, 0.42, 1, { track: 'result', category: 'G', pan });
+        }
+      }
       if (finisher) playKillImpact(seg, pan);
       scheduleImpactWave(waveIndex, seg);
       if (!healed && !seg.barrierHitId) {
@@ -794,7 +944,7 @@ export function createActionDirector(deps) {
       if (e.reason === 'burn-heal-suppressed') revealRule(e, 'heal-suppressed');
       if (e.immune) revealRule(e, 'immunity');
       if (e.kind === 'blocked') revealRule(e, 'barrier-blocked');
-      if (e.kind === 'heal' && !quiet) playHealPulse(e.targetId);
+      if (e.kind === 'heal' && !quiet) playHealPulse(e.targetId, { major: !!(e.crit || (e.value || 0) >= 40) });
       return onEffectReveal ? onEffectReveal(e, { result }) : null;
     }
     // 本次创建的区域（浓雾）：常驻层在条目爆发拍点才出现
@@ -877,6 +1027,10 @@ export function createActionDirector(deps) {
     if (lunges.size && !entry.perShotLunge && !(await playLunge(lunges.keys().next().value))) return false;
     guardEvents.forEach(ev => revealGuard(ev));
     if (!entry.finisherShotCue) launchKillShot();
+    if (casterUnit?.side === 'hero' && boostLeadStart) {
+      const rest = Math.max(0, 110 - (fxDateNow() - boostLeadStart));
+      if (rest > 8 && (!(await wait(rest)) || !isCurrent())) return false;
+    }
     const ok = await entry.play(ctx);
     if (atmos) atmos.end();
     if (cine && isCurrent() && ok !== false) await cine.end();
@@ -1037,13 +1191,15 @@ export function createActionDirector(deps) {
     return serialMoment(() => untilScope(av.playExecutionAnimation(hero, kills.map(portraitOf).filter(Boolean), skill.damageType || '近战')));
   }
 
-  // ---------- 起手（蓄力/延迟开始：preparing 提交结果，未结算槽位）：注册表 kind:'prepare' 分发，无条目播通用蓄力音 ----------
+  // ---------- 起手（蓄力/延迟开始：preparing 提交结果，未结算槽位）：注册表 kind:'prepare' 分发，无条目按元素先兆音 ----------
   async function playPrepare(result) {
     if (!result || !result.ok || !result.preparing) return false;
     const entry = registry.resolve(prepareInput(result));
     if (!entry) {
-      await prepareAudio(['herocharge']);
-      av.playSound('herocharge', 0.62, 1, { track: 'skill', category: 'K' });
+      const omen = PREPARE_OMEN_AUDIO[skillElement(result.skill)] || 'herocharge';
+      await prepareAudio([omen, 'herocharge']);
+      if (av.audioUrls?.[omen]) av.playSound?.(omen, 0.56, 1, { track: 'skill', category: 'K' });
+      else av.playSound?.('herocharge', 0.62, 1, { track: 'skill', category: 'K' });
       return true;
     }
     avHost.syncRoster();
@@ -1364,15 +1520,17 @@ export function createActionDirector(deps) {
     try { if (run.gen && typeof run.gen.return === 'function') run.gen.return(); } catch (_) { /* 旧链作废即可 */ }
   }
 
-  // ---------- 治疗反馈（通用回复/恢复视觉）：绿色光粒上升 + 周身光环 + 真实 hpHeal 脉冲音 ----------
+  // ---------- 治疗反馈（通用回复/恢复视觉）：绿色光粒上升 + 周身光环 + 回复脉冲音 ----------
   let lastHealPulseSfxAt = 0;
-  function playHealPulse(unitId) {
+  function playHealPulse(unitId, { major = false } = {}) {
     const c = centerOf(unitId);
     if (!c) return;
     const now = performance.now();
     if (now - lastHealPulseSfxAt >= 60) {
       lastHealPulseSfxAt = now;
-      av.playSound('hpHeal', 0.52, 1, { track: 'aux', category: 'K' });
+      const otKey = major ? 'ot_heal_major' : 'ot_heal_light';
+      if (av.audioUrls?.[otKey]) av.playSound?.(otKey, major ? 0.58 : 0.50, 1, { track: 'aux', category: 'K' });
+      else av.playSound('hpHeal', 0.52, 1, { track: 'aux', category: 'K' });
     }
     const x = c.x * 50, y = c.y * 50, n = 10;
     const dots = Array.from({ length: n }, (_, i) => {

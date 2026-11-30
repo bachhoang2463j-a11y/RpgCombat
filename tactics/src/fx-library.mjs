@@ -176,6 +176,15 @@ export const EXTRA_AUDIO = {
   jump_land_light_1: 'jump_land_light_1.mp3', jump_land_light_2: 'jump_land_light_2.mp3', jump_land_light_3: 'jump_land_light_3.mp3',
   jump_land_normal_1: 'jump_land_normal_1.mp3', jump_land_normal_2: 'jump_land_normal_2.mp3', jump_land_normal_3: 'jump_land_normal_3.mp3',
   jump_land_heavy_1: 'jump_land_heavy_1.mp3', jump_land_heavy_2: 'jump_land_heavy_2.mp3', jump_land_heavy_3: 'jump_land_heavy_3.mp3',
+  ot_boost_countup: 'ot_boost_countup.mp3', ot_boost_countfull: 'ot_boost_countfull.mp3',
+  ot_boost_gauge: 'ot_boost_gauge.mp3', ot_boost_max_burst: 'ot_boost_max_burst.mp3', ot_boost_kill_refund: 'ot_boost_kill_refund.mp3',
+  ot_holy_omen: 'ot_holy_omen.mp3', ot_holy_chant_loop: 'ot_holy_chant_loop.ogg', ot_holy_converge: 'ot_holy_converge.mp3', ot_holy_burst: 'ot_holy_burst.mp3',
+  ot_thunder_omen: 'ot_thunder_omen.mp3', ot_thunder_spark: 'ot_thunder_spark.mp3', ot_thunder_build: 'ot_thunder_build.mp3', ot_thunder_strike: 'ot_thunder_strike.mp3',
+  ot_fire_omen: 'ot_fire_omen.mp3', ot_ice_omen: 'ot_ice_omen.mp3', ot_dark_omen: 'ot_dark_omen.mp3',
+  ot_focus_kobu: 'ot_focus_kobu.mp3', ot_enemy_omen: 'ot_enemy_omen.mp3',
+  ot_break: 'ot_break.mp3', ot_shield_break: 'ot_shield_break.mp3', ot_shield_down: 'ot_shield_down.mp3', ot_crit_sweetener: 'ot_crit_sweetener.mp3',
+  ot_heal_light: 'ot_heal_light.mp3', ot_heal_major: 'ot_heal_major.mp3', ot_counter_trigger: 'ot_counter_trigger.mp3',
+  ot_dmg_light: 'ot_dmg_light.mp3', ot_dmg_thunder: 'ot_dmg_thunder.mp3', ot_dmg_fire: 'ot_dmg_fire.mp3', ot_dmg_ice: 'ot_dmg_ice.mp3', ot_dmg_dark: 'ot_dmg_dark.mp3',
 };
 
 // 二次贝塞尔：SVG 光轨与粒子飞行共用同一控制点（防轨道分离）
@@ -467,17 +476,22 @@ function animateJets(root, ms, d0, d1) {
 const kf5 = (s, r, o) => s.map((v, i) => ({ transform: 'scale(' + v + ') rotate(' + r[i] + 'deg)', opacity: o[i] }));
 // 原版重击低频冲击（playMeleeHeavySubBass / playRangedHeavySubBass）：振荡器 f0→f1 指数滑落 + 增益衰减，经混音器技能总线输出
 function subBass(ctx, { type = 'sine', f0, f1, gain, ms }) {
-  const M = ctx.av.CombatAudioMixer, ac = M.skillContext();
-  if (!ac) return;
+  const M = ctx?.av?.CombatAudioMixer;
+  const ac = M?.skillContext?.();
+  const dest = ac && M.output?.('skill', ctx.audioContext?.category);
+  if (!ac || !dest) return;
   const now = ac.currentTime, osc = ac.createOscillator(), g = ac.createGain();
   osc.type = type;
   osc.frequency.setValueAtTime(f0, now); osc.frequency.exponentialRampToValueAtTime(f1, now + ms / 1000);
   g.gain.setValueAtTime(gain, now); g.gain.exponentialRampToValueAtTime(0.01, now + ms / 1000);
-  osc.connect(g); g.connect(M.output('skill', ctx.audioContext?.category));
+  osc.connect(g); g.connect(dest);
   osc.start(now); osc.stop(now + ms / 1000);
 }
 const MELEE_SUB_BASS = { type: 'triangle', f0: 160, f1: 36, gain: 0.75, ms: 300 };
 const RANGED_SUB_BASS = { type: 'sine', f0: 140, f1: 32, gain: 0.8, ms: 350 };
+const HOLY_SUB_BASS = { type: 'sine', f0: 120, f1: 30, gain: 0.72, ms: 420 };
+const THUNDER_SUB_BASS = { type: 'triangle', f0: 150, f1: 36, gain: 0.68, ms: 320 };
+const VOID_SUB_BASS = { type: 'sine', f0: 110, f1: 28, gain: 0.72, ms: 380 };
 export function playRangedKillBass(ctx) { subBass(ctx, RANGED_SUB_BASS); }
 // 近战重击·盾击推撞（原版 createMeleeHeavyHtml，原尺寸 240px）：双圈冲击环 + 沿冲撞方向的推撞新月波 + 碎裂线 + 8 向火星 + 金色爆核 + 眩晕星环
 function meleeHeavyBurst(fx, p, ang, { D = 2.6 * PX, stun = true } = {}) {
@@ -850,12 +864,12 @@ const fireBlast = {
 const selfBoost = {
   id: 'self-boost', grade: 'L2', fxTags: ['再动加速'],
   timeline: { totalMs: 950 },
-  cues: [{ key: 'herocharge', vol: 0.45 }, { key: 'link_chime', vol: 0.55 }],
+  cues: [{ key: 'ot_focus_kobu', vol: 0.56 }, { key: 'link_chime', vol: 0.55 }],
   prepareKeys() { return [...this.cues.map(c => c.key), ...SUPPORT_KEYS]; },
   async play(ctx) {
     const { fx, input } = ctx;
     const c = worldPx(ctx.centerOf(ctx.casterId)), uid = fx.uid(), R = 1.2 * PX;
-    fx.sfx('herocharge', 0.45);
+    fx.sfx?.('ot_focus_kobu', 0.56);
     const rune = fx.ground(runeHtml(uid, c.x, c.y, R, '#818cf8', '#e0e7ff', ''), 950);
     rune.firstChild.animate([{ transform: 'translate(-50%,-50%) scale(0.5)', opacity: 0 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 1, offset: 0.25 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 1, offset: 0.75 }, { transform: 'translate(-50%,-50%) scale(1.08)', opacity: 0 }], { duration: 950, fill: 'forwards' });
     rune.querySelector('[data-fx=spin]').animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(-150deg)' }], { duration: 950, easing: 'cubic-bezier(0.3,0,0.2,1)', fill: 'forwards' });
@@ -992,7 +1006,13 @@ async function playSupportEffects(ctx, accept = () => true) {
     if (canceled) return false;
     const gap = i > 0 && effect.targetId !== steps[i - 1].effect.targetId ? 200 / 1.5 : 1;
     if (i > 0 && (!(await ctx.wait(gap)) || canceled)) return cancelAll();
-    playOne(feedback, effect.targetId, () => { ctx.revealEffect(effect, true); buffFlourish(ctx.fx, buffKindOf(effect), ctx.centerOf(effect.targetId)); });
+    playOne(feedback, effect.targetId, () => {
+      ctx.revealEffect(effect, true);
+      buffFlourish(ctx.fx, buffKindOf(effect), ctx.centerOf(effect.targetId));
+      if (effect.kind === 'heal' && ctx.av?.audioUrls?.ot_heal_light && ctx.fx?.sfx) {
+        ctx.fx.sfx((effect.crit || (effect.value || 0) >= 40) ? 'ot_heal_major' : 'ot_heal_light', 0.42, { track: 'aux', category: 'K' });
+      }
+    });
     if (effect.kind === 'heal' && effect.overheal > 0) {
       if (!(await ctx.wait(1)) || canceled) return cancelAll();
       playOne(SUPPORT_EFFECT.shield, effect.targetId);
@@ -1454,13 +1474,16 @@ const PASSIVE_FX = {
   taunt: { icon: '💢', name: '嘲讽', color: '#fca5a5', glow: '#7f1d1d', ring: ['rgba(254,202,202,0.85)', 'rgba(220,38,38,0.55)'], dots: ['#f87171', '#fca5a5', '#ef4444'] },
   stealth: { sfx: 'hide', icon: '🌫️', name: '隐匿', color: '#e0e7ff', glow: '#312e81', ring: ['rgba(199,210,254,0.6)', 'rgba(67,56,202,0.4)'], dots: ['rgba(165,180,252,0.55)', 'rgba(100,116,139,0.55)'] },
   haste: { sfx: 'link_chime', icon: '⚡', name: '加速', color: '#a5f3fc', glow: '#155e75', ring: ['rgba(165,243,252,0.85)', 'rgba(8,145,178,0.5)'], dots: ['#67e8f9', '#e0f2fe', '#22d3ee'] },
+  boost: { sfx: 'ot_boost_kill_refund', icon: '✦', name: 'Boost MAX 返点', color: '#fef08a', glow: '#b45309', ring: ['rgba(254,240,138,0.9)', 'rgba(245,158,11,0.6)'], dots: ['#fde047', '#fef9c3', '#f59e0b'] },
 };
 export const PASSIVE_AUDIO = Object.values(PASSIVE_FX).map(p => p.sfx).filter(Boolean);
 export function passiveGainLabel(ev) {
   const P = PASSIVE_FX[ev.kind];
   if (!P) return '';
-  const extra = ev.kind === 'haste' ? (ev.tp ? ' · TP+' + ev.tp : '') : ev.kind === 'stealth' ? (ev.rush ? ' · 急袭' : ev.extraTurn ? ' · 再动' : '') : '';
-  return P.icon + ' ' + P.name + ' +' + ev.value + extra;
+  const extra = ev.kind === 'haste' ? (ev.tp ? ' · TP+' + ev.tp : '')
+    : ev.kind === 'stealth' ? (ev.rush ? ' · 急袭' : ev.extraTurn ? ' · 再动' : '')
+    : ev.kind === 'boost' ? (ev.universal ? ' 万能+' + ev.universal : '') : '';
+  return P.icon + ' ' + P.name + (ev.kind === 'boost' ? '' : ' +' + ev.value) + extra;
 }
 export function playPassiveGain(fx, ev, at, sprite) {
   const P = PASSIVE_FX[ev.kind];
@@ -1478,6 +1501,11 @@ export function playPassiveGain(fx, ev, at, sprite) {
     // 隐匿：暗影雾丝向身体收拢，头像一瞬虚化
     particles(fx, Array.from({ length: 14 }, () => { const a = rnd(0, TAU), d = rnd(0.9, 1.4) * PX; return { x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d, dx: -Math.cos(a) * d, dy: -Math.sin(a) * d, size: rnd(22, 36), color: pick(P.dots), core: 'rgba(199,210,254,0.5)', o0: 0.8, s0: 1, s1: 0.3, dur: rnd(420, 560), delay: rnd(0, 120) }; }), 700);
     sprite?.animate([{ opacity: 1, filter: 'none' }, { opacity: 0.35, filter: 'blur(1.5px) grayscale(.6)', offset: 0.45 }, { opacity: 1, filter: 'none' }], { duration: 560, easing: 'ease-in-out' });
+  } else if (ev.kind === 'boost') {
+    // Boost MAX 返点：金星扩散光环 + 上浮金色粒子
+    [0, 90].forEach(d => fx.top(ringHtml(p.x, p.y, 1.9 * PX, P.ring[0], P.ring[1]), 620 + d).firstChild
+      .animate([{ transform: 'scale(0.25)', opacity: 1 }, { transform: 'scale(1.25)', opacity: 0 }], { duration: 540, delay: d, easing: 'cubic-bezier(0.1,0.8,0.3,1)', fill: 'both' }));
+    particles(fx, Array.from({ length: 12 }, () => ({ x: p.x + rnd(-16, 16), y: p.y + rnd(-4, 10), dx: rnd(-10, 10), dy: rnd(-64, -36), size: rnd(6, 10), color: pick(P.dots), core: '#ffffff', s0: 1, s1: 0.3, dur: rnd(400, 580), delay: rnd(0, 120) })), 720);
   } else {
     // 加速：脚下时针环疾转 + 光点上扬
     const hands = '<path d="M0,-22 L0,0 L15,9" fill="none" stroke="#e0f2fe" stroke-width="3" stroke-linecap="round"/><circle r="3" fill="#fff"/>';
@@ -1599,18 +1627,21 @@ export function playEnemyAlarm(fx, ev, centerOf) {
 const holyVow = {
   id: 'holy-vow', kind: 'prepare', grade: 'L2', fxTags: ['圣光01'],
   timeline: { totalMs: 1000 },
-  cues: [{ key: 'light_charge', vol: 0.55 }],
+  cues: [{ key: 'ot_holy_omen', vol: 0.62 }, { key: 'ot_holy_chant_loop', vol: 0.42 }, { key: 'ot_boost_gauge', vol: 0.46 }],
   prepareKeys() { return this.cues.map(c => c.key); },
   async play(pctx) {
     const { fx } = pctx;
     const c = worldPx(pctx.centerOf(pctx.casterId)), head = { x: c.x, y: c.y - 36 };
-    fx.sfx('light_charge', 0.55);
+    fx.sfx('ot_holy_omen', 0.62);
+    fx.loop?.('ot_holy_chant_loop', 0.36, { durationMs: 840, fadeInMs: 140, fadeOutMs: 180, lpStart: 700, lpEnd: 2400 });
+    fx.riser?.({ f0: 260, f1: 780, ms: 840, gain: 0.055, noiseGain: 0.025 });
     const halo = fx.top(runeHtml(fx.uid(), head.x, head.y, 0.7 * PX, '#fbbf24', '#fffbeb', '✦✧✦✧✦✧'), 1000);
     grow(halo.firstChild, { ms: 1000, s0: 0.3, s1: 1, hold: 0.78 });
     spin(halo.querySelector('[data-fx=spin]'), 180, 1000);
     fx.ground(orbHtml(c.x, c.y + 6, 120, 'rgba(251,191,36,0.32)', 'rgba(254,243,199,0.45)'), 1000).firstChild.animate([{ transform: 'scale(0.4)', opacity: 0 }, { transform: 'scale(1)', opacity: 1, offset: 0.4 }, { transform: 'scale(1.1)', opacity: 0 }], { duration: 1000, fill: 'forwards' });
     particles(fx, Array.from({ length: 16 }, () => { const a = rnd(0, TAU), d = rnd(1.2, 1.8) * PX; return { x: head.x + Math.cos(a) * d, y: head.y + Math.sin(a) * d * 0.7, dx: -Math.cos(a) * d, dy: -Math.sin(a) * d * 0.7, size: rnd(7, 12), color: pick(['#fde68a', '#fbbf24', '#fef3c7']), core: '#ffffff', s0: 1, s1: 0.3, dur: rnd(520, 700), delay: rnd(0, 240) }; }), 1000);
     pctx.after(720, () => {
+      fx.sfx('ot_boost_gauge', 0.46, { rate: 1.08 });
       fx.top(orbHtml(head.x, head.y, 54, '#fde68a', '#ffffff'), 260).firstChild.animate([{ transform: 'scale(0.3)', opacity: 1 }, { transform: 'scale(1.4)', opacity: 0 }], { duration: 240, fill: 'forwards' });
       floatText(fx, c.x, c.y - 66, '咏唱 · ' + pctx.skill.name, '#fef3c7', '#b45309', { ms: 760, size: 14 });
     });
@@ -1621,12 +1652,17 @@ const holyVow = {
 const stormGather = {
   id: 'storm-gather', kind: 'prepare', grade: 'L2', fxTags: ['雷击01'],
   timeline: { totalMs: 1000 },
-  cues: [{ key: 'thunder_charge', vol: 0.55 }],
+  cues: [{ key: 'ot_thunder_omen', vol: 0.60 }, { key: 'ot_thunder_spark', vol: 0.48 }, { key: 'ot_boost_gauge', vol: 0.46 }],
   prepareKeys() { return this.cues.map(c => c.key); },
   async play(pctx) {
     const { fx } = pctx;
     const c = worldPx(pctx.centerOf(pctx.casterId)), cloud = { x: c.x, y: c.y - 44 };
-    fx.sfx('thunder_charge', 0.55);
+    fx.sfx('ot_thunder_omen', 0.60);
+    pctx.after(220, () => {
+      fx.sfx('ot_thunder_spark', 0.48, { maxDurSec: 0.32 });
+      fx.riser?.({ f0: 220, f1: 860, ms: 620, gain: 0.055, type: 'sawtooth', noiseGain: 0.025 });
+    });
+    pctx.after(520, () => fx.sfx('ot_thunder_spark', 0.44, { rate: 1.15, maxDurSec: 0.28 }));
     const rune = fx.ground(runeHtml(fx.uid(), c.x, c.y + 4, 0.9 * PX, '#a78bfa', '#f5f3ff', 'ᛏᚺᚢᚱ'), 1000);
     grow(rune.firstChild, { ms: 1000, s0: 0.4, s1: 1, hold: 0.78 });
     spin(rune.querySelector('[data-fx=spin]'), -120, 1000);
@@ -1636,6 +1672,7 @@ const stormGather = {
       fx.top(orbHtml(x, y, rnd(14, 24), '#c4b5fd', '#ffffff'), 160).firstChild.animate([{ opacity: 0, transform: 'scale(0.4)' }, { opacity: 1, transform: 'scale(1)', offset: 0.3 }, { opacity: 0, transform: 'scale(0.6)' }], { duration: 150, fill: 'forwards' });
     });
     pctx.after(760, () => {
+      fx.sfx('ot_boost_gauge', 0.46, { rate: 1.12 });
       fx.top(orbHtml(cloud.x, cloud.y, 60, '#a78bfa', '#ffffff'), 260).firstChild.animate([{ transform: 'scale(0.3)', opacity: 1 }, { transform: 'scale(1.4)', opacity: 0 }], { duration: 240, fill: 'forwards' });
       floatText(fx, c.x, c.y - 72, '引雷 · ' + pctx.skill.name, '#ede9fe', '#6d28d9', { ms: 760, size: 14 });
     });
@@ -1649,15 +1686,20 @@ const stormGather = {
 const holyJudgment = {
   id: 'holy-judgment', grade: 'L4', fxTags: ['圣光01'], cine: false,
   timeline: { chargeMs: 1300, totalMs: 3300, fullscreen: true, darken: true },   // 1300 蓄势 + 450 爆发 + 1550 余韵
-  cues: [{ key: 'light_charge', vol: 0.55 }, { key: 'light01', vol: 0.72 }, { key: 'light_impact', vol: 0.60 }],
+  cues: [{ key: 'ot_holy_omen', vol: 0.56 }, { key: 'ot_holy_chant_loop', vol: 0.46 }, { key: 'ot_holy_converge', vol: 0.68 },
+    { key: 'ot_holy_burst', vol: 0.74 }, { key: 'light01', vol: 0.64 }, { key: 'light_impact', vol: 0.58 }, { key: 'ot_shield_down', vol: 0.48 }],
   prepareKeys() { return this.cues.map(c => c.key); },
   async play(ctx) {
     const { fx, hits, result } = ctx;
     const h = hits[0] || null;
     const t = worldPx(h ? ctx.centerOf(h.targetId) : result.aim), c = worldPx(ctx.centerOf(ctx.casterId));
     const sky = { x: t.x, y: t.y - 3.4 * PX };
-    // ① 蓄势
-    fx.sfx('light_charge', 0.55);
+    // ① 蓄势（1300ms 全段充盈 → 60ms 真空蓄收）
+    fx.sfx('ot_holy_omen', 0.56);
+    const chantLoop = fx.loop?.('ot_holy_chant_loop', 0.44, { durationMs: 1200, fadeInMs: 160, fadeOutMs: 140, lpStart: 500, lpEnd: 3800, rate: 0.96, rateEnd: 1.08 });
+    fx.riser?.({ f0: 180, f1: 980, ms: 1200, gain: 0.09, noiseGain: 0.03, noiseF0: 420, noiseF1: 3200 });
+    ctx.after(760, () => fx.sfx('ot_holy_converge', 0.68));
+    ctx.after(1240, () => chantLoop?.stop?.(60));
     worldDarken(fx, t, { holeR: 72, inMs: 500, holdMs: 2100, outMs: 700, peak: 0.86 });
     tint(fx, 'radial-gradient(circle,rgba(0,0,0,0) 45%,rgba(120,72,8,.55))', { inMs: 800, holdMs: 1700, outMs: 800, peak: 0.55 });
     const beaconCtrl = { x: (c.x + sky.x) / 2, y: Math.min(c.y, sky.y) - 2.2 * PX };
@@ -1678,7 +1720,10 @@ const holyJudgment = {
     for (const at of [380, 760, 1080]) ctx.after(at, () => fx.shake('light'));
     if (!(await ctx.wait(1300))) return false;
     // ② 爆发（音画震同帧）
-    fx.sfx('light01', 0.72); fx.sfx('light_impact', 0.60); fx.shake('quake');
+    chantLoop?.stop?.(0);
+    fx.sfx('ot_holy_burst', 0.74); fx.sfx('light01', 0.64); subBass(ctx, HOLY_SUB_BASS);
+    ctx.after(45, () => fx.sfx('light_impact', 0.58));
+    fx.shake('quake');
     ctx.atmos?.burst();   // 屏幕主演出爆发与本条目冲击同拍（替代原通用径向闪屏）
     const H = 16 * PX;
     const beam = (width, alpha, ms) => fx.top('<i style="position:absolute;left:' + t.x + 'px;top:' + (t.y - H + 14) + 'px;width:' + width + 'px;height:' + H + 'px;margin-left:' + (-width / 2) + 'px;transform-origin:50% 100%;' +
@@ -1698,6 +1743,7 @@ const holyJudgment = {
     particles(fx, Array.from({ length: 32 }, () => ({ x: t.x + rnd(-2.4, 2.4) * PX, y: t.y - rnd(1.2, 3.4) * PX, dx: rnd(-16, 16), dy: rnd(60, 120), size: rnd(6, 11), color: pick(['#fef3c7', '#fde68a', '#ffffff']), core: '#ffffff', s0: 1, s1: 0.5, dur: rnd(900, 1300), delay: rnd(0, 520), ease: 'cubic-bezier(0.3,0.2,0.6,1)' })), 1550);
     const def = (result.effects || []).find(e => e.kind === 'buff' && e.tag === '降防' && h && e.targetId === h.targetId);
     if (def) ctx.after(220, () => {
+      fx.sfx('ot_shield_down', 0.48);
       floatText(fx, t.x, t.y - 46, '护甲 ' + def.value, '#fde68a', '#92400e', { ms: 1000, size: 15 });
       particles(fx, Array.from({ length: 10 }, () => ({ x: t.x + rnd(-14, 14), y: t.y - 20 + rnd(-8, 8), dx: rnd(-34, 34), dy: rnd(20, 50), size: rnd(6, 10), color: pick(['#a8a29e', '#fbbf24']), core: '#fef3c7', s0: 1, s1: 0.4, dur: rnd(560, 760) })), 900);
     });
@@ -1714,7 +1760,8 @@ const THUNDER_PUSH = 1.35, THUNDER_PULL = 0.66;   // 设计倍数（实际偏移
 const thunderStorm = {
   id: 'thunder-storm', grade: 'L3', fxTags: ['雷击01'], cine: false,
   timeline: { chargeMs: 900, totalMs: 2400, fullscreen: true },   // 800 汇聚 + 100 收 + 500 落雷 + 1000 余韵
-  cues: [{ key: 'thunder_charge', vol: 0.50 }, { key: 'thunder01', vol: 0.72 }, { key: 'thunder_aoe_hit', vol: 0.60 }],
+  cues: [{ key: 'ot_thunder_omen', vol: 0.56 }, { key: 'ot_thunder_build', vol: 0.66 }, { key: 'ot_thunder_strike', vol: 0.74 },
+    { key: 'thunder01', vol: 0.64 }, { key: 'thunder_aoe_hit', vol: 0.58 }, { key: 'ot_thunder_spark', vol: 0.44 }],
   prepareKeys() { return this.cues.map(c => c.key); },
   async play(ctx) {
     const { fx, hits, result, sandbox: sb } = ctx;
@@ -1725,8 +1772,14 @@ const thunderStorm = {
     const home = sb.getPose(), cm = ctx.centerOf(ctx.casterId);
     const mid = { x: (cm.x + center.x) / 2, y: (cm.y + center.y) / 2 };
     sb.cameraTo(sb.poseAt(mid.x, mid.y, zoomAt(home.scale, home.scale * THUNDER_PUSH)), 900);
-    // ① 汇聚
-    fx.sfx('thunder_charge', 0.50);
+    // ① 汇聚（900ms 全段电涌铺满 → 50ms 收束落雷）
+    fx.sfx('ot_thunder_omen', 0.56);
+    ctx.after(160, () => fx.sfx('ot_thunder_spark', 0.40, { rate: 0.96, maxDurSec: 0.25 }));
+    ctx.after(240, () => {
+      fx.sfx('ot_thunder_build', 0.66);
+      fx.riser?.({ f0: 150, f1: 920, ms: 610, gain: 0.075, type: 'sawtooth', noiseGain: 0.025 });
+    });
+    ctx.after(520, () => fx.sfx('ot_thunder_spark', 0.42, { rate: 1.16, maxDurSec: 0.25 }));
     tint(fx, 'radial-gradient(circle,rgba(46,16,101,.28),rgba(8,4,26,.9))', { inMs: 600, holdMs: 1300, outMs: 500, peak: 0.46 });
     const rune = fx.ground(runeHtml(fx.uid(), b.x, b.y, R, '#a78bfa', '#f5f3ff', 'ᛏᚺᚢᚱᛁᛋᚨᛉ'), 1500);
     grow(rune.firstChild, { ms: 1500, s0: 0.3, s1: 1, hold: 0.7, o: 0.9 });
@@ -1744,9 +1797,9 @@ const thunderStorm = {
     ctx.after(400, () => fx.shake('light')); ctx.after(700, () => fx.shake('light'));
     if (!(await ctx.wait(900))) return false;   // 末 100ms 为收（雷核压缩到最小）
     // ② 落雷
-    fx.sfx('thunder01', 0.72); fx.shake('heavy');
+    fx.sfx('ot_thunder_strike', 0.74); fx.sfx('thunder01', 0.64); subBass(ctx, THUNDER_SUB_BASS); fx.shake('heavy');
     sb.cameraTo(sb.poseAt(center.x, center.y, zoomAt(home.scale, home.scale * THUNDER_PULL)), 90);
-    ctx.after(40, () => fx.sfx('thunder_aoe_hit', 0.60));
+    ctx.after(40, () => fx.sfx('thunder_aoe_hit', 0.58));
     ctx.atmos?.burst();   // 屏幕主演出爆发与本条目冲击同拍（替代原通用径向闪屏）
     const strikeH = b.y - cloud.y + 20;
     fx.top('<i style="position:absolute;left:' + b.x + 'px;top:' + cloud.y + 'px;width:56px;height:' + strikeH + 'px;margin-left:-28px;background:linear-gradient(90deg,transparent,rgba(167,139,250,.6) 25%,#f5f3ff 50%,rgba(167,139,250,.6) 75%,transparent);mix-blend-mode:screen;"></i>', 280)
@@ -1758,6 +1811,7 @@ const thunderStorm = {
     order.forEach((o, k) => {
       const delay = Math.min(360, 40 + k * 90);
       ctx.after(delay, () => {
+        if (k >= 1 && k <= 3) fx.sfx('ot_thunder_spark', 0.36, { rate: 1.05 + k * 0.07, maxDurSec: 0.26 });
         webm(ctx, '450.webm', o.p.x, o.p.y - 40, 2.4 * PX, { ms: 1300, opacity: 0.95 });
         fx.top(orbHtml(o.p.x, o.p.y - 6, 80, '#c4b5fd', '#ffffff'), 220).firstChild.animate([{ transform: 'scale(0.3)', opacity: 1 }, { transform: 'scale(1.3)', opacity: 0 }], { duration: 200, fill: 'forwards' });
         ctx.reveal(o.hh.targetId);
@@ -1767,6 +1821,7 @@ const thunderStorm = {
     if (!(await ctx.wait(500))) return false;
     // ③ 余韵：麻痹（规则 effects 真值）目标周身电弧闪烁 + 焦痕
     const numbed = [...new Set((result.effects || []).filter(e => e.tag === '麻痹').map(e => e.targetId))];
+    if (numbed.length) fx.sfx('ot_thunder_spark', 0.30, { maxDurSec: 0.22, rate: 1.25 });
     for (const id of numbed) {
       const p = worldPx(ctx.centerOf(id));
       floatText(fx, p.x, p.y - 34, '⚡ 麻痹', '#ede9fe', '#7c3aed', { ms: 820, size: 13, delay: 80 });
@@ -1785,8 +1840,8 @@ const thunderStorm = {
 const aoeHeal = {
   id: 'aoe-heal', grade: 'L2', fxTags: ['群体回复'],
   timeline: { totalMs: 1100, fullscreen: false, darken: false },
-  cues: SUPPORT_CUES,
-  prepareKeys: () => SUPPORT_KEYS,
+  cues: [...SUPPORT_CUES, { key: 'ot_heal_light', vol: 0.48 }, { key: 'ot_heal_major', vol: 0.52 }],
+  prepareKeys: () => [...SUPPORT_KEYS, 'ot_heal_light', 'ot_heal_major'],
   play: ctx => playSupportEffects(ctx),
 };
 
@@ -1893,14 +1948,16 @@ function iceEncase(fx, p) {
 const polarBlizzard = {
   id: 'frost-blast', grade: 'L3', fxTags: ['极地暴风雪', '冰霜爆炸'],
   timeline: { chargeMs: 950, totalMs: 2950, fullscreen: true, darken: false },   // 950 蓄势 + 450 冰锥坠落 + 1550 风雪余韵
-  cues: [{ key: 'aoe_wind_spin_fs772867', vol: 0.55 }, { key: 'freeze01', vol: 0.62 }, { key: 'frost_crystal_impact_fs550267', vol: 0.70 }],
+  cues: [{ key: 'ot_ice_omen', vol: 0.56 }, { key: 'aoe_wind_spin_fs772867', vol: 0.54 }, { key: 'freeze01', vol: 0.62 }, { key: 'frost_crystal_impact_fs550267', vol: 0.70 }],
   prepareKeys() { return this.cues.map(c => c.key); },
   async play(ctx) {
     const { fx, hits, result } = ctx, shape = result.query.shape || {}, center = shape.center || result.aim;
     const b = worldPx(center), R = (shape.radius || 5) * PX;
     const SNOW = ['#ffffff', '#e0f2fe', '#bae6fd'];
     // ① 蓄势
-    fx.sfx('aoe_wind_spin_fs772867', 0.55);
+    fx.sfx('ot_ice_omen', 0.56);
+    fx.loop?.('aoe_wind_spin_fs772867', 0.46, { durationMs: 900, fadeInMs: 100, fadeOutMs: 120, lpStart: 900, lpEnd: 3800 });
+    fx.riser?.({ f0: 210, f1: 720, ms: 880, gain: 0.055, noiseGain: 0.03, noiseF0: 500, noiseF1: 3400 });
     tint(fx, 'radial-gradient(circle,rgba(186,230,253,.06),rgba(8,47,73,.9))', { inMs: 600, holdMs: 1800, outMs: 600, peak: 0.44 });
     const rune = fx.ground(runeHtml(fx.uid(), b.x, b.y, R, '#7dd3fc', '#f0f9ff', 'ᛁᛋᚺᚨᚷᛚ'), 1500);
     grow(rune.firstChild, { ms: 1500, s0: 0.35, s1: 1, hold: 0.68, o: 0.85 });
@@ -1916,7 +1973,7 @@ const polarBlizzard = {
     ctx.after(420, () => fx.shake('light')); ctx.after(760, () => fx.shake('light'));
     if (!(await ctx.wait(950))) return false;
     // ② 爆发
-    fx.sfx('freeze01', 0.62); fx.sfx('frost_crystal_impact_fs550267', 0.70); fx.shake('heavy');
+    fx.sfx('freeze01', 0.62); fx.sfx('frost_crystal_impact_fs550267', 0.70); subBass(ctx, { type: 'sine', f0: 145, f1: 38, gain: 0.65, ms: 340 }); fx.shake('heavy');
     ctx.atmos?.burst();   // 屏幕主演出爆发与本条目冲击同拍（替代原通用径向闪屏）
     tele.remove();
     for (const [dir, n, ms, op] of [[1, 46, 1500, [0.45, 0.95]], [-1, 28, 1300, [0.25, 0.6]]]) {
@@ -1951,13 +2008,15 @@ function chromaRing(fx, p, d, ms, delay) {
 const temporalQuake = {
   id: 'void-quake', grade: 'L3', fxTags: ['时空扭曲震荡', '虚空震荡'],
   timeline: { chargeMs: 900, totalMs: 2550, fullscreen: true, darken: false },   // 900 蓄势 + 100 内爆 + 450 冲击 + 1100 余韵
-  cues: [{ key: 'mx_vacuum', vol: 0.52 }, { key: 'mx_deep_impact', vol: 0.72 }, { key: 'enemyMagicGroup', vol: 0.55 }],
+  cues: [{ key: 'ot_dark_omen', vol: 0.54 }, { key: 'mx_vacuum', vol: 0.52 }, { key: 'mx_deep_impact', vol: 0.72 }, { key: 'enemyMagicGroup', vol: 0.55 }],
   prepareKeys() { return this.cues.map(c => c.key); },
   async play(ctx) {
     const { fx, hits, result } = ctx, shape = result.query.shape || {}, center = shape.center || result.aim;
     const b = worldPx(center), R = (shape.radius || 4) * PX, uid = fx.uid();
     // ① 蓄势
+    fx.sfx('ot_dark_omen', 0.54);
     fx.sfx('mx_vacuum', 0.52);
+    fx.riser?.({ f0: 210, f1: 58, ms: 920, gain: 0.08, noiseGain: 0.025, noiseF0: 1400, noiseF1: 280 });
     tint(fx, 'radial-gradient(circle,rgba(88,28,135,.1),rgba(10,4,24,.92))', { inMs: 500, holdMs: 1500, outMs: 600, peak: 0.46 });
     const rune = fx.ground(runeHtml(uid, b.x, b.y, R * 0.95, '#a855f7', '#f5d0fe', 'ᛃᛟᚷᛋᛟᚦ'), 1300);
     grow(rune.firstChild, { ms: 1300, s0: 0.3, s1: 1, hold: 0.72, o: 0.9 });
@@ -1975,7 +2034,7 @@ const temporalQuake = {
     ctx.after(380, () => fx.shake('light')); ctx.after(700, () => fx.shake('medium'));
     if (!(await ctx.wait(1000))) return false;   // 末 100ms 奇点内爆
     // ② 爆发
-    fx.sfx('mx_deep_impact', 0.72); fx.sfx('enemyMagicGroup', 0.55); fx.shake('quake');
+    fx.sfx('mx_deep_impact', 0.72); fx.sfx('enemyMagicGroup', 0.55); subBass(ctx, VOID_SUB_BASS); fx.shake('quake');
     ctx.atmos?.burst();   // 屏幕主演出爆发与本条目冲击同拍（替代原通用径向闪屏）
     [0, 110, 230].forEach((dl, i) => chromaRing(fx, b, R * (2.5 - i * 0.35), 620, dl));
     fx.top(orbHtml(b.x, b.y - 10, R * 1.4, 'rgba(216,180,254,0.85)', '#ffffff'), 300).firstChild
@@ -2005,7 +2064,7 @@ const temporalQuake = {
 const dimensionRift = {
   id: 'line-rift', grade: 'L3', fxTags: ['维度撕裂', '直线裂隙'],
   timeline: { chargeMs: 850, totalMs: 2450, fullscreen: true, darken: false },   // 850 裂缝描出 + 300 撕开推进 + 500 持续 + 250 闭合 + 550 余烬
-  cues: [{ key: 'mx_rift_charge', vol: 0.55 }, { key: 'mx_rift_tear', vol: 0.72 }, { key: 'magicKill', vol: 0.55 }],
+  cues: [{ key: 'ot_dark_omen', vol: 0.54 }, { key: 'mx_rift_charge', vol: 0.55 }, { key: 'mx_rift_tear', vol: 0.72 }, { key: 'magicKill', vol: 0.55 }],
   prepareKeys() { return this.cues.map(c => c.key); },
   async play(ctx) {
     const { fx, hits, result } = ctx, shape = result.query.shape || {};
@@ -2016,7 +2075,9 @@ const dimensionRift = {
     let seam = 'M0,0';
     for (let i = 1; i <= 24; i++) seam += ' L' + (L * i / 24).toFixed(1) + ',' + (i === 24 ? 0 : rnd(-0.22, 0.22) * Wd).toFixed(1);
     // ① 蓄势：射界带 + 锯齿裂缝描出频闪 + 沿途紫青火花
+    fx.sfx('ot_dark_omen', 0.54);
     fx.sfx('mx_rift_charge', 0.55);
+    fx.riser?.({ f0: 140, f1: 760, ms: 800, gain: 0.06, type: 'sawtooth', noiseGain: 0.02 });
     tint(fx, 'radial-gradient(circle,rgba(76,29,149,.08),rgba(8,4,20,.9))', { inMs: 500, holdMs: 1500, outMs: 500, peak: 0.42 });
     const lane = band('<i style="position:absolute;left:0;top:' + (-Wd / 2) + 'px;width:' + L + 'px;height:' + Wd + 'px;background:linear-gradient(90deg,rgba(168,85,247,.28),rgba(34,211,238,.18) 80%,transparent);border-radius:' + (Wd / 2) + 'px;"></i>');
     lane.firstChild.animate([{ opacity: 0 }, { opacity: 1, offset: 0.4 }, { opacity: 0.6 }], { duration: 850, fill: 'forwards' });
@@ -2031,7 +2092,7 @@ const dimensionRift = {
     ctx.after(500, () => fx.shake('light'));
     if (!(await ctx.wait(850))) return false;
     // ② 撕开：虚空裂隙自施法者向远端推进
-    fx.sfx('mx_rift_tear', 0.72); fx.sfx('magicKill', 0.55); fx.shake('heavy');
+    fx.sfx('mx_rift_tear', 0.72); fx.sfx('magicKill', 0.55); subBass(ctx, VOID_SUB_BASS); fx.shake('heavy');
     ctx.atmos?.burst();   // 屏幕主演出爆发与本条目冲击同拍（替代原通用径向闪屏）
     const stars = Array.from({ length: 26 }, () => '<i style="position:absolute;left:' + rnd(0, L).toFixed(0) + 'px;top:' + rnd(-Wd * 0.3, Wd * 0.3).toFixed(0) + 'px;width:3px;height:3px;border-radius:50%;background:#fff;box-shadow:0 0 4px #a5f3fc;opacity:' + rnd(0.4, 1).toFixed(2) + ';"></i>').join('');
     const rift = band('<div style="position:absolute;left:0;top:' + (-Wd * 0.45) + 'px;width:' + L + 'px;height:' + (Wd * 0.9) + 'px;transform-origin:0 50%;border-radius:' + Wd + 'px;' +
@@ -2067,11 +2128,12 @@ const dimensionRift = {
 const frostGather = {
   id: 'frost-gather', kind: 'prepare', grade: 'L2', fxTags: ['极地暴风雪', '冰霜爆炸'],
   timeline: { totalMs: 1000 },
-  cues: [{ key: 'aoe_wind_spin_fs772867', vol: 0.52 }],
+  cues: [{ key: 'ot_ice_omen', vol: 0.56 }, { key: 'aoe_wind_spin_fs772867', vol: 0.46 }],
   prepareKeys() { return this.cues.map(c => c.key); },
   async play(pctx) {
     const { fx } = pctx, c = worldPx(pctx.centerOf(pctx.casterId));
-    fx.sfx('aoe_wind_spin_fs772867', 0.52);
+    fx.sfx('ot_ice_omen', 0.56);
+    fx.sfx('aoe_wind_spin_fs772867', 0.46);
     const rune = fx.ground(runeHtml(fx.uid(), c.x, c.y + 6, 1.3 * PX, '#7dd3fc', '#f0f9ff', 'ᛁᛋᚺᚨ'), 1000);
     grow(rune.firstChild, { ms: 1000, s0: 0.4, s1: 1, hold: 0.78 });
     spin(rune.querySelector('[data-fx=spin]'), -140, 1000);
@@ -2090,11 +2152,12 @@ const frostGather = {
 const riftGather = {
   id: 'rift-gather', kind: 'prepare', grade: 'L2', fxTags: ['维度撕裂', '直线裂隙'],
   timeline: { totalMs: 1000 },
-  cues: [{ key: 'mx_rift_charge', vol: 0.55 }],
+  cues: [{ key: 'ot_dark_omen', vol: 0.58 }, { key: 'mx_rift_charge', vol: 0.48 }],
   prepareKeys() { return this.cues.map(c => c.key); },
   async play(pctx) {
     const { fx } = pctx, c = worldPx(pctx.centerOf(pctx.casterId));
-    fx.sfx('mx_rift_charge', 0.55);
+    fx.sfx('ot_dark_omen', 0.58);
+    fx.sfx('mx_rift_charge', 0.48);
     for (let t = 60; t < 860; t += 110) pctx.after(t, () => {
       const a = rnd(0, TAU), r0 = rnd(0.7, 1.1) * PX, r1 = r0 + rnd(0.5, 0.9) * PX;
       let d = 'M' + (Math.cos(a) * r0).toFixed(1) + ',' + (Math.sin(a) * r0).toFixed(1);
@@ -2941,11 +3004,12 @@ const kruppSnipe = {
 const kruppAim = {
   id: 'krupp-aim', kind: 'prepare', grade: 'L2', fxTags: ['克虏伯重狙'],
   timeline: { totalMs: 900, fullscreen: false, darken: false },
-  cues: [{ key: 'herocharge', vol: 0.52 }],
-  prepareKeys() { return ['herocharge']; },
+  cues: [{ key: 'ot_focus_kobu', vol: 0.54 }, { key: 'herocharge', vol: 0.44 }],
+  prepareKeys() { return ['ot_focus_kobu', 'herocharge']; },
   async play(ctx) {
     const c = worldPx(ctx.centerOf(ctx.casterId));
-    ctx.fx.sfx('herocharge', 0.52);
+    ctx.fx.sfx('ot_focus_kobu', 0.54);
+    ctx.fx.sfx('herocharge', 0.44);
     floatText(ctx.fx, c.x, c.y - 38, '🎯 架枪瞄准', '#fca5a5', '#7f1d1d', { ms: 850, size: 13 });
     return ctx.wait(860);
   },
@@ -3000,15 +3064,17 @@ const shatterEcho = {
 const sekhmetWrath = {
   id: 'sekhmet-wrath', grade: 'L4', fxTags: ['塞赫美特之愠'], cine: 'lock',
   timeline: { chargeMs: 1220, totalMs: 3200, fullscreen: true, darken: true },
-  cues: [{ key: 'fire01', vol: 0.70 }, { key: 'explosion_aoe_blast', vol: 0.65 }],
-  prepareKeys() { return ['fire01', 'explosion_aoe_blast']; },
+  cues: [{ key: 'ot_fire_omen', vol: 0.58 }, { key: 'fire01', vol: 0.70 }, { key: 'explosion_aoe_blast', vol: 0.65 }],
+  prepareKeys() { return ['ot_fire_omen', 'fire01', 'explosion_aoe_blast']; },
   async play(ctx) {
     const { fx, hits, result } = ctx, t = worldPx(hits[0] ? ctx.centerOf(hits[0].targetId) : result.aim);
+    fx.sfx('ot_fire_omen', 0.58);
+    fx.riser?.({ f0: 130, f1: 720, ms: 1140, gain: 0.075, type: 'sawtooth', noiseGain: 0.03, noiseF0: 380, noiseF1: 2800 });
     worldDarken(fx, t, { holeR: 70, inMs: 420, holdMs: 1950, outMs: 650, peak: 0.86 });
     const rune = fx.ground(runeHtml(fx.uid(), t.x, t.y, 3.2 * PX, '#f97316', '#fde047', 'ᛊᛖᚲᚺ'), 2200);
     grow(rune.firstChild, { ms: 2200, s0: 0.25, s1: 1.05, hold: 0.8, s2: 1.2 });
     if (!(await ctx.wait(1220))) return false;
-    fx.sfx('fire01', 0.70); fx.sfx('explosion_aoe_blast', 0.65); fx.shake('quake');
+    fx.sfx('fire01', 0.70); fx.sfx('explosion_aoe_blast', 0.65); subBass(ctx, RANGED_SUB_BASS); fx.shake('quake');
     ctx.atmos?.burst();   // 屏幕主演出爆发与本条目冲击同拍（替代原通用径向闪屏）
     webm(ctx, 'vfx_sekhmet_pillar.webm', t.x, t.y - 40, 4.5 * PX, { ms: 1500 });
     particles(fx, Array.from({ length: 30 }, () => { const a = rnd(0, TAU), d = rnd(1, 2.5) * PX; return { x: t.x, y: t.y, dx: Math.cos(a) * d, dy: Math.sin(a) * d - 20, size: rnd(10, 18), color: '#fb923c', core: '#fff7ed', s0: 1, s1: 0.25, dur: 740 }; }), 850);
@@ -3020,11 +3086,13 @@ const sekhmetWrath = {
 const sekhmetVow = {
   id: 'sekhmet-vow', kind: 'prepare', grade: 'L2', fxTags: ['塞赫美特之愠'],
   timeline: { totalMs: 920, fullscreen: false, darken: false },
-  cues: [{ key: 'explosion_aoe_charge', vol: 0.54 }],
-  prepareKeys() { return ['explosion_aoe_charge']; },
+  cues: [{ key: 'ot_fire_omen', vol: 0.58 }, { key: 'explosion_aoe_charge', vol: 0.46 }],
+  prepareKeys() { return ['ot_fire_omen', 'explosion_aoe_charge']; },
   async play(ctx) {
     const c = worldPx(ctx.centerOf(ctx.casterId));
-    ctx.fx.sfx('explosion_aoe_charge', 0.54);
+    ctx.fx.sfx('ot_fire_omen', 0.58);
+    ctx.fx.sfx('explosion_aoe_charge', 0.46);
+    ctx.fx.riser?.({ f0: 160, f1: 660, ms: 840, gain: 0.055, noiseGain: 0.025 });
     floatText(ctx.fx, c.x, c.y - 38, '🦁 太阳神火蓄势', '#fed7aa', '#9a3412', { ms: 860, size: 13 });
     return ctx.wait(880);
   },
@@ -3246,16 +3314,19 @@ const vitalFlow = {
 const sanctumVeil = {
   id: 'sanctum-veil', grade: 'L4', fxTags: ['圣域帷幕'],
   timeline: { chargeMs: 1220, totalMs: 3200, fullscreen: true, darken: true },
-  cues: [{ key: 'weimu', vol: 0.70 }, { key: 'light_charge', vol: 0.52 }],
-  prepareKeys() { return ['weimu', 'light_charge']; },
+  cues: [{ key: 'weimu', vol: 0.70 }, { key: 'ot_holy_omen', vol: 0.56 }, { key: 'ot_holy_chant_loop', vol: 0.44 }],
+  prepareKeys() { return ['weimu', 'ot_holy_omen', 'ot_holy_chant_loop']; },
   async play(ctx) {
     const { fx, result } = ctx, c = worldPx(ctx.centerOf(ctx.casterId)), R = (result.query?.shape?.radius || 5) * PX;
-    fx.sfx('light_charge', 0.52);
+    fx.sfx('ot_holy_omen', 0.56);
+    const chantLoop = fx.loop?.('ot_holy_chant_loop', 0.42, { durationMs: 1140, fadeInMs: 160, fadeOutMs: 140, lpStart: 500, lpEnd: 3200 });
+    fx.riser?.({ f0: 200, f1: 880, ms: 1140, gain: 0.08, noiseGain: 0.025 });
     worldDarken(fx, c, { holeR: 80, inMs: 420, holdMs: 2000, outMs: 650, peak: 0.85 });
     const rune = fx.ground(runeHtml(fx.uid(), c.x, c.y, 3.6 * PX, '#38bdf8', '#fef9c3', 'ᛊᚨᚾᚲᛏᚢᛗ'), 2200);
     grow(rune.firstChild, { ms: 2200, s0: 0.25, s1: 1.05, hold: 0.8, s2: 1.15 });
     if (!(await ctx.wait(1220))) return false;
-    fx.sfx('weimu', 0.70); fx.shake('heavy');
+    chantLoop?.stop?.(0);
+    fx.sfx('weimu', 0.70); subBass(ctx, HOLY_SUB_BASS); fx.shake('heavy');
     ctx.atmos?.burst();   // 屏幕主演出爆发与本条目冲击同拍（替代原通用径向闪屏）
     revealBarriers(ctx);
     webm(ctx, 'weimu.webm', c.x, c.y, R * 2, { cover: R * 2, fullLength: true });

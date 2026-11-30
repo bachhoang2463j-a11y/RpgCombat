@@ -293,7 +293,10 @@ export function buildShell(root) {
       card.classList.remove('t-tp-burst'); void card.offsetWidth; card.classList.add('t-tp-burst');
       clearTimeout(card._burstT); card._burstT = setTimeout(() => card.classList.remove('t-tp-burst'), 1300);
       uiSound('tpFull');
+    } else if (card._tp != null && tp > card._tp && bars.hp > 0) {
+      uiSound('tpUp');
     }
+    card._tp = tp;
     card._tpFull = full;
     card.querySelector('.t-hero-hpnum').innerHTML = '<b>' + Math.max(0, Math.round(bars.hp)) + '</b><small>/' + bars.maxHp + '</small>' + (shield > 0 ? '<em class="t-hero-shnum">+' + Math.round(shield) + '</em>' : '');
     card.classList.toggle('t-shielded', shield > 0);

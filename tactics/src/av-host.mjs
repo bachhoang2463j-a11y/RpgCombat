@@ -44,8 +44,51 @@ const BOOST_AUDIO_FILES_ALL = Object.fromEntries(
     .map(key => [key, key + '.ogg'])
 );
 
+export const OCTOPATH_AUDIO_FILES = {
+  ot_boost_countup: 'ot_boost_countup.mp3',
+  ot_boost_countfull: 'ot_boost_countfull.mp3',
+  ot_boost_gauge: 'ot_boost_gauge.mp3',
+  ot_boost_max_burst: 'ot_boost_max_burst.mp3',
+  ot_boost_kill_refund: 'ot_boost_kill_refund.mp3',
+  ot_holy_omen: 'ot_holy_omen.mp3',
+  ot_holy_chant_loop: 'ot_holy_chant_loop.ogg',
+  ot_holy_converge: 'ot_holy_converge.mp3',
+  ot_holy_burst: 'ot_holy_burst.mp3',
+  ot_thunder_omen: 'ot_thunder_omen.mp3',
+  ot_thunder_spark: 'ot_thunder_spark.mp3',
+  ot_thunder_build: 'ot_thunder_build.mp3',
+  ot_thunder_strike: 'ot_thunder_strike.mp3',
+  ot_fire_omen: 'ot_fire_omen.mp3',
+  ot_ice_omen: 'ot_ice_omen.mp3',
+  ot_dark_omen: 'ot_dark_omen.mp3',
+  ot_focus_kobu: 'ot_focus_kobu.mp3',
+  ot_enemy_omen: 'ot_enemy_omen.mp3',
+  ot_break: 'ot_break.mp3',
+  ot_shield_break: 'ot_shield_break.mp3',
+  ot_shield_down: 'ot_shield_down.mp3',
+  ot_crit_sweetener: 'ot_crit_sweetener.mp3',
+  ot_heal_light: 'ot_heal_light.mp3',
+  ot_heal_major: 'ot_heal_major.mp3',
+  ot_counter_trigger: 'ot_counter_trigger.mp3',
+  ot_dmg_light: 'ot_dmg_light.mp3',
+  ot_dmg_thunder: 'ot_dmg_thunder.mp3',
+  ot_dmg_fire: 'ot_dmg_fire.mp3',
+  ot_dmg_ice: 'ot_dmg_ice.mp3',
+  ot_dmg_dark: 'ot_dmg_dark.mp3',
+  light01: 'light01.mp3',
+  thunder01: 'thunder01.mp3',
+};
+
+export const HERO_BOOST_VOICE_LINES = {
+  '索恩': ['索恩/索恩_增幅1.mp3', '索恩/索恩_增幅2.mp3', '索恩/索恩_增幅3.mp3'],
+  '埃利奥特': ['埃利奥特/埃利奥特_增幅1.mp3', '埃利奥特/埃利奥特_增幅2.mp3', '埃利奥特/埃利奥特_增幅3.mp3'],
+  '玛德琳': ['玛德琳/玛德琳_增幅1.mp3', '玛德琳/玛德琳_增幅2.mp3', '玛德琳/玛德琳_增幅3.mp3'],
+  '弗兰克': ['弗兰克/弗兰克_增幅1.mp3', '弗兰克/弗兰克_增幅2.mp3', '弗兰克/弗兰克_增幅3.mp3'],
+};
+
 export const MOVE_AUDIO_KEYS = Object.keys(MOVE_AUDIO_FILES);
 export const JUMP_AUDIO_KEYS = Object.keys(JUMP_AUDIO_FILES);
+const OCTOPATH_AUDIO_KEYS = Object.keys(OCTOPATH_AUDIO_FILES);
 
 // 本 Demo 实际用到的回合制底座采样（按复用演出逐项核对；不预载整个素材库）
 export const DEMO_AUDIO_KEYS = [
@@ -61,7 +104,7 @@ export const DEMO_AUDIO_KEYS = [
   'parry_1', 'parry_2', 'parry_3',                                            // 格挡与破盾
   'avatarClick', 'kill', 'combatKill', 'magicKill', 'herochargedone', 'defDown', // 轮次/界面/收束
   'atkUp', 'defUp', 'hitUp', 'hitDown', 'hpHeal', 'mpHeal', 'shieldUp', 'taunt', // 通用辅助与兜底
-  'atk1', 'atk2', 'light_impact', 'kanpo', 'parry_perfect', 'avoid_dash_perfect', 'sheshen_armor_step',
+  'atk1', 'atk2', 'light_charge', 'light_impact', 'thunder_aoe_hit', 'kanpo', 'parry_perfect', 'avoid_dash_perfect', 'sheshen_armor_step',
   'creature_slime_01', 'thunder_charge', 'fog',                               // 异常状态发作
   'revive_gather', 'revive_bloom', 'molt_crack', 'molt_snap', 'molt_empower', // 变体转折与被动反馈
   'rage_exit', 'leech_flow', 'regen_hum', 'thorn_parry',
@@ -142,6 +185,9 @@ export function createAvHost({ getUnitView, getUnits, getEffectiveUnit = () => n
   for (const [k, file] of Object.entries(BOOST_AUDIO_FILES_ALL)) {
     av.audioUrls[k] = typeof __TACTICS_BOOST_AUDIO_URLS__ === 'object' && __TACTICS_BOOST_AUDIO_URLS__
       ? __TACTICS_BOOST_AUDIO_URLS__[k] : av.ASSET_BASE + '/' + file;
+  }
+  for (const [k, file] of Object.entries(OCTOPATH_AUDIO_FILES)) {
+    if (!av.audioUrls[k]) av.audioUrls[k] = av.ASSET_BASE + '/' + file;
   }
 
   // 粒子层定帧只由战棋局部顿帧（particleStop）抬高；底座自带的受击 60ms / 强力反击 80ms 抬高被忽略，引擎逐帧递减照常生效
@@ -229,12 +275,35 @@ export function createAvHost({ getUnitView, getUnits, getEffectiveUnit = () => n
   // ---------- 声音：首次真实交互解锁 + 显式预载 + 加载报告 ----------
   let unlocked = false;
   let queuedVoice = null;          // 解锁前取得的自然行动语音：首次真实交互后补播（同一次行动只播一次）
+  let activeVoiceCue = null;       // 语音互斥控制：任何角色语音（回合/充能）开播前先停前一条
+  function stopVoice() {
+    if (!activeVoiceCue) return;
+    try { activeVoiceCue(); } catch (_) {}
+    activeVoiceCue = null;
+  }
+  function playVoiceFile(file, vol = 2, { allowQueue = true } = {}) {
+    if (!file) return null;
+    const url = voiceUrl(file);
+    if (!unlocked) {
+      if (allowQueue) queuedVoice = { url, vol };
+      return allowQueue ? file : null;
+    }
+    queuedVoice = null;
+    stopVoice();
+    activeVoiceCue = av.playCustomAudio(url, vol, 1, { category: 'N' }) || null;
+    return file;
+  }
   function unlockAudio() {
     const ctx = av.CombatAudioMixer.skillContext();
     if (!ctx) return false;
     unlocked = true;               // 真实交互内 resume；之后页面具备粘性激活，重建上下文无需再次手势
     preload();
-    if (queuedVoice) { const url = queuedVoice; queuedVoice = null; av.playCustomAudio(url, 2, 1, { category: 'N' }); }
+    if (queuedVoice) {
+      const q = queuedVoice;
+      queuedVoice = null;
+      stopVoice();
+      activeVoiceCue = av.playCustomAudio(q.url, q.vol, 1, { category: 'N' }) || null;
+    }
     return true;
   }
   const docUnlock = () => { unlockAudio(); };
@@ -247,6 +316,11 @@ export function createAvHost({ getUnitView, getUnits, getEffectiveUnit = () => n
     for (const cfg of Object.values(av.HERO_VOICE_LINES)) { files.push(cfg.first, ...cfg.turn, ...cfg.low); }
     return files;
   }
+  function boostVoiceFiles() {
+    const files = [];
+    for (const list of Object.values(HERO_BOOST_VOICE_LINES)) files.push(...list);
+    return files;
+  }
   function voiceUrl(file) { return av.itemFxAssetUrl(file); }
   function trackLoad(key, url, kind) {
     if (reports.audio.has(url)) return;
@@ -257,8 +331,8 @@ export function createAvHost({ getUnitView, getUnits, getEffectiveUnit = () => n
   let preloaded = false;
   function preload() {
     if (preloaded) return; preloaded = true;
-    const decodeSet = new Set([...MOVE_AUDIO_KEYS, ...JUMP_AUDIO_KEYS, ...Object.keys(BOOST_AUDIO_FILES_ALL)]);
-    for (const key of [...DEMO_AUDIO_KEYS, ...MOVE_AUDIO_KEYS, ...JUMP_AUDIO_KEYS, ...Object.keys(BOOST_AUDIO_FILES_ALL)]) {
+    const decodeSet = new Set([...MOVE_AUDIO_KEYS, ...JUMP_AUDIO_KEYS, ...Object.keys(BOOST_AUDIO_FILES_ALL), ...OCTOPATH_AUDIO_KEYS]);
+    for (const key of [...DEMO_AUDIO_KEYS, ...MOVE_AUDIO_KEYS, ...JUMP_AUDIO_KEYS, ...Object.keys(BOOST_AUDIO_FILES_ALL), ...OCTOPATH_AUDIO_KEYS]) {
       const url = av.audioUrls[key];
       if (!url) { reports.missing.push({ kind: 'audio-key', detail: key }); continue; }
       trackLoad(key, url, 'sfx');
@@ -266,6 +340,11 @@ export function createAvHost({ getUnitView, getUnits, getEffectiveUnit = () => n
       else av.warmIdentitySample(key);
     }
     for (const f of voiceFiles()) trackLoad(f, voiceUrl(f), 'voice');
+    for (const f of boostVoiceFiles()) {
+      const u = voiceUrl(f);
+      trackLoad(f, u, 'voice');
+      av.CombatAudioMixer.prepare(u);
+    }
   }
 
   // ---------- 角色语音（每名角色自己的自然行动；查看/悬停/预览/额外主行动不触发） ----------
@@ -282,9 +361,14 @@ export function createAvHost({ getUnitView, getUnits, getEffectiveUnit = () => n
     else file = av.pickHeroVoice(cfg.turn, st.last);
     st.spoken = true; st.last = file;
     voiceState.set(unit.id, st);
-    if (!unlocked) queuedVoice = voiceUrl(file);
-    else { queuedVoice = null; av.playCustomAudio(voiceUrl(file), 2, 1, { category: 'N' }); }
-    return file;
+    return playVoiceFile(file, 2);
+  }
+  function playBoostVoice(unit, tier) {
+    if (!unit || !(tier >= 1 && tier <= 3)) return null;
+    const list = HERO_BOOST_VOICE_LINES[unit.name];
+    const file = list && list[tier - 1];
+    if (!file) return null;
+    return playVoiceFile(file, 1.9, { allowQueue: false });
   }
 
   const consumedMainPointEvents = new Set();
@@ -307,6 +391,7 @@ export function createAvHost({ getUnitView, getUnits, getEffectiveUnit = () => n
   // ---------- 换代与清场 ----------
   function setToken(token) { av.setToken(token); }
   function clear({ resetVoices = false } = {}) {
+    stopVoice();
     consumedEvents.clear();
     av.clearArcaneFx();             // 原清场：演出层/粒子/定时/采样/混音器上下文一并关闭
     if (resetVoices) { voiceState.clear(); queuedVoice = null; }
@@ -350,6 +435,6 @@ export function createAvHost({ getUnitView, getUnits, getEffectiveUnit = () => n
   function setBusVolume(name, v) { av.CombatAudioMixer.setBusVolume(name, v); }
   function setPanHint(p) { av.CombatAudioMixer.setPanHint(p); }
 
-  return { av, host, attachStage, entity, syncRoster, consumeVisualEvents, syncVisualState, unlockAudio, playTurnVoice, playMainPointReceived, sfx, setToken, clear, trackImage, resourceReport, destroy, voiceUrl, setAtmoTheme, setAtmoSound,
+  return { av, host, attachStage, entity, syncRoster, consumeVisualEvents, syncVisualState, unlockAudio, playTurnVoice, playBoostVoice, stopVoice, playMainPointReceived, sfx, setToken, clear, trackImage, resourceReport, destroy, voiceUrl, setAtmoTheme, setAtmoSound,
     setBusVolume, setPanHint, particleStop };
 }
