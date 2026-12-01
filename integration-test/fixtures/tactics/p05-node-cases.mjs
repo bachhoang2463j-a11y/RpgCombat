@@ -283,6 +283,31 @@ async function p05Stitch(m) {
     generation.verifyTwoByTwoConnectivity(implicitFloor, rooms).ok && walkable(implicitFloor) &&
     !generation.verifyTwoByTwoConnectivity(implicitFloor, offGridRooms).ok));
 
+  const shortHallRooms = [
+    mkRoom('hall-a', 10, 10, [{ id: 's', side: 'S', offset: 3, tier: 'indoor' }]),
+    mkRoom('hall-b', 10, 10, [{ id: 'n', side: 'N', offset: 3, tier: 'indoor' }]),
+  ];
+  shortHallRooms[0].objects = [{ id: 'inner-pillar', kind: 'pillar', bounds: { col: 4, row: 8, width: 1, height: 1 } }];
+  shortHallRooms[1].objects = [];
+  const hallResults = [];
+  for (const seamGap of [2, 3]) for (const seed of [1, 2, 3, 4]) {
+    const options = { roomsLibrary: shortHallRooms, rooms: ['hall-a', 'hall-b'], seed, seamGap };
+    const result = generation.stitchConstantRooms(options);
+    const repeated = generation.stitchConstantRooms(options);
+    const walker = unit('walker', 'hero', { width: 2, height: 2 });
+    const start = result.placedRooms[0].spawnZones[0];
+    const opened = { ...result.scene, objects: result.scene.objects.map(o => o.kind === 'door' ? { ...o, open: true } : o) };
+    const reachable = movement.findReachable({ compiled: sceneModule.compileScene(opened), units: [walker],
+      placementsById: { walker: { col: start.col, row: start.row } }, footprintsById: { walker: walker.footprint },
+    }, 'walker');
+    const target = result.placedRooms[1].spawnZones[0];
+    hallResults.push({ seamGap, seed, ok: result.connectivity.ok && result.connectivity.evacReachable &&
+      JSON.stringify(result.scene) === JSON.stringify(repeated.scene) && reachable.cells.some(c =>
+        c.col >= target.col && c.col + 2 <= target.col + target.width && c.row >= target.row && c.row + 2 <= target.row + target.height) });
+  }
+  cases.push(ok('T05-STITCH-09 短廊2/3格允许绕过门内侧柱子，真实2×2步行与BFS可达且旋转后同种子复现',
+    hallResults.every(r => r.ok), JSON.stringify(hallResults)));
+
   return { cases };
 }
 

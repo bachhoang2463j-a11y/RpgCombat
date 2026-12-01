@@ -249,11 +249,15 @@ function killAndSummonCases() {
     /document\.body\.appendChild\(screenEl\)/.test(hostSrc) && /position:fixed; inset:0; z-index:2147483000; pointer-events:none/.test(hostSrc) && /screenEl\.setAttribute\('data-rpg-av-scope', ''\)/.test(hostSrc)));
   const libSrc = readFileSync(new URL('../../../tactics/src/fx-library.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const fsIds = [...libSrc.matchAll(/id: '([\w-]+)', grade: 'L[34]'[^\n]*\n\s*timeline: \{[^}]*fullscreen: true/g)].map(m => m[1]);
-  // 火焰/中毒领域两条目共用 playDomainBurst 的同一处爆发拍点：17 条目对应 16 处调用（伊西丝/音叉三件/高阶召唤/蝎眼钥匙/奇异海螺为原版 identity 直调；时空扭曲震荡/维度撕裂升为 L3；幻梦行军兽冲撞/咆哮为精英口径 L3）
-  out.push(ok('TP7AV-L 每个全屏 L3/L4 条目都有独立屏幕主演出，并在真实冲击拍点 ctx.atmos.burst()', fsIds.length === 17 && fsIds.every(id => SHOWPIECES[id])
-    && (libSrc.match(/ctx\.atmos\?\.burst\(\);/g) || []).length === 16 && !/fx\.screen\('<i style="position:absolute;inset:0;background:radial-gradient/.test(libSrc), fsIds));
+  // 共生愈合雾沿用通用边带和条目内绿色色罩；其余17条使用独立主演出。火/毒领域共用一次爆发调用。
+  const showpieceIds = fsIds.filter(id => id !== 'symbiotic-healing-mist');
+  const mistSrc = libSrc.slice(libSrc.indexOf('const symbioticHealingMist ='), libSrc.indexOf('const soundOfTruth ='));
+  out.push(ok('TP7AV-L 全屏条目使用独立主演出或共生雾既定色罩，均有真实爆发拍点', fsIds.length === 18 &&
+    fsIds.includes('symbiotic-healing-mist') && showpieceIds.every(id => SHOWPIECES[id]) &&
+    /tint\(fx, 'radial-gradient/.test(mistSrc) && /ctx\.atmos\?\.burst\(\);/.test(mistSrc) &&
+    (libSrc.match(/ctx\.atmos\?\.burst\(\);/g) || []).length === 17 && !/fx\.screen\('<i style="position:absolute;inset:0;background:radial-gradient/.test(libSrc), fsIds));
   let seed = 3; const rr = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const built = fsIds.map(id => SHOWPIECES[id].build(9, rr));
+  const built = showpieceIds.map(id => SHOWPIECES[id].build(9, rr));
   out.push(ok('TP7AV-L 主演出构图互不相同、渐变辉光滤镜带 uid、无 NaN/undefined', new Set(built).size === 17 && built.every(h => /<filter id="g9"/.test(h) && !/NaN|undefined/.test(h))));
   const holyBuilt = SHOWPIECES['holy-judgment'].build(9, rr, { x: 800, y: 450 });
   out.push(ok('TP7AV-L 圣光01 屏幕层无中心光柱/十字/中央光束（真实光柱只在目标处）', !/data-k="pillar"|data-k="cross"/.test(holyBuilt) && (holyBuilt.match(/data-k="ray"/g) || []).length === 8));

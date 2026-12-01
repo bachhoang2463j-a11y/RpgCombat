@@ -68,9 +68,9 @@ function ringHtml(x, y, d, inner, outer) {
 const FX_WEBM_KEY_MAX = 960;
 export { FX_WEBM_KEY_MAX, webm as playWebmFx, playSupportEffects };
 // audio>0：按原版 audioUrl:'none' 口径开启视频原声，经混音器以该增益播放（原版 applyAudioVolume(vw, 2.5)）
-function webm(ctx, file, x, y, width, { ms = 1600, rate = 1, opacity = 1, cover = 0, audio = 0, fullLength = false } = {}) {
+function webm(ctx, file, x, y, width, { ms = 1600, rate = 1, opacity = 1, cover = 0, audio = 0, fullLength = false, angleDeg = 0, scaleY = 1, where = 'top' } = {}) {
   const scope = fullLength ? ctx.sandbox.getScope() : null;
-  const layer = ctx.fx.top('', fullLength ? undefined : ms);
+  const layer = ctx.fx[where]('', fullLength ? undefined : ms);
   const v = document.createElement('video');
   v.muted = !audio; v.playsInline = true; v.preload = 'auto'; v.crossOrigin = 'anonymous'; v.loop = false;
   v.style.display = 'none';
@@ -78,6 +78,7 @@ function webm(ctx, file, x, y, width, { ms = 1600, rate = 1, opacity = 1, cover 
   cv.setAttribute('data-fx', 'webm');
   cv.setAttribute('data-webm', file);
   cv.style.cssText = 'position:absolute;left:' + x + 'px;top:' + y + 'px;width:' + (cover || width) + 'px;transform:translate(-50%,-50%);opacity:' + opacity + ';pointer-events:none;';
+  if (angleDeg || scaleY !== 1) cv.style.transform = 'translate(-50%,-50%) rotate(' + angleDeg + 'deg) scaleY(' + scaleY + ')';
   const g = cv.getContext('2d', { willReadFrequently: true });
   let screenMode = false, raf = 0;
   // 播完句柄（导演 awaitHandle）：元数据到达后按真实时长更新 doneAt，释放时通知
@@ -156,6 +157,19 @@ function screenCoverPx(ctx, fraction, aspect) {
 
 // 本库新增条目用到、回合制视听底座未登记键名的真实采样（文件已在既有资源服务中，键名对齐回合制 WEBM_FX_REGISTRY 音轨）
 export const EXTRA_AUDIO = {
+  itakua_omen_enemy: 'itakua_omen_enemy.wav',
+  itakua_omen_ice: 'itakua_omen_ice.wav',
+  itakua_whoosh_thrust: 'itakua_whoosh_thrust.wav',
+  itakua_charge_blow: 'itakua_charge_blow.wav',
+  itakua_dmg_blow: 'itakua_dmg_blow.wav',
+  itakua_wind_slash: 'itakua_wind_slash.wav',
+  itakua_sweep: 'itakua_sweep.wav',
+  itakua_claw_tear: 'itakua_claw_tear.wav',
+  itakua_dmg_ice2: 'itakua_dmg_ice2.wav',
+  itakua_ice_burst3: 'itakua_ice_burst3.wav',
+  itakua_ice_burst4: 'itakua_ice_burst4.wav',
+  itakua_pierce_spike: 'itakua_pierce_spike.wav',
+  itakua_dmg_ice1: 'itakua_dmg_ice1.wav',
   light01: 'light01.mp3', thunder01: 'thunder01.mp3',
   weimu: 'weimu.wav', sheshen_armor_step: 'sheshen_armor_step.mp3',
   parry_heavy: 'parry_Weapon_GuardBreak.wav',
@@ -3515,7 +3529,308 @@ const soundOfTruth = {
   },
 };
 
-export const DEFAULT_FX_ENTRIES = [arsenicShot, holyJudgment, thunderStorm, fireBlast, lingFengShu, nakTithBarrier, isisEmbrace, sandArmor, meleeHeavy, rangedHeavy, slugShot, gunshotPierce, strafeBurst, kruppSnipe, harmonyWard, silenceField, shatterEcho, sekhmetWrath, bastetOpal, strangeConch, highSummon, scorpionKey, xenonBlightFog, incendiaryBottle, vitalFlow, sanctumVeil, symbioticHealingMist, soundOfTruth, rescueLift, healMend, fogBurst, rlyehSediment, fireDomain, poisonDomain, selfBoost, aoeHeal, allyBuff, pureDebuff, chargeDash, roarWave, polarBlizzard, temporalQuake, dimensionRift, marcherCharge, marcherRoar, waterBolt, curseBeam, ...basicAttacks, enemyGroupAttack, neutralImpact, zheYing, mirrorCounter, wizardShield, reactionKanpo, SONIC_JAM, reactionSheshen, reactionGuard, evadeGlide, holyVow, stormGather, frostGather, riftGather, kruppAim, sekhmetVow];
+// ---------- 眷族三技能：工作台定稿接入真实结果与统一视听宿主 ----------
+const ITAKUA_ICE = { white: '#ffffff', mist: '#e0f2fe', cyan: '#7dd3fc', blue: '#38bdf8', deep: '#0284c7', abyss: '#082f49' };
+
+// 冰晶碎裂与霜痕辅助原语
+function frostClawMarks(fx, p, angleDeg, ms = 620) {
+  const uid = fx.uid();
+  const html = '<svg viewBox="-60 -60 120 120" width="120" height="120" style="position:absolute;left:' + p.x + 'px;top:' + p.y + 'px;' +
+    'transform:translate(-50%,-50%) rotate(' + angleDeg.toFixed(1) + 'deg);overflow:visible;filter:drop-shadow(0 0 6px #38bdf8);">' +
+    '<defs><linearGradient id="clw' + uid + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffffff"/><stop offset="55%" stop-color="#7dd3fc"/><stop offset="100%" stop-color="#0284c7" stop-opacity="0"/></linearGradient></defs>' +
+    '<g stroke="url(#clw' + uid + ')" stroke-linecap="round" fill="none">' +
+    '<path d="M-38,-22 Q0,-6 42,14" stroke-width="5"/>' +
+    '<path d="M-44,0 Q0,2 44,4" stroke-width="6.5"/>' +
+    '<path d="M-38,22 Q0,10 42,-8" stroke-width="5"/>' +
+    '</g></svg>';
+  const l = fx.top(html, ms);
+  l.firstChild.animate([
+    { transform: 'translate(-50%,-50%) rotate(' + angleDeg.toFixed(1) + 'deg) scale(0.45)', opacity: 0 },
+    { transform: 'translate(-50%,-50%) rotate(' + angleDeg.toFixed(1) + 'deg) scale(1.08)', opacity: 1, offset: 0.22 },
+    { transform: 'translate(-50%,-50%) rotate(' + angleDeg.toFixed(1) + 'deg) scale(1.18)', opacity: 0 },
+  ], { duration: ms, easing: 'cubic-bezier(0.15,0.85,0.3,1)', fill: 'forwards' });
+}
+
+function iceSpikeCluster(fx, p, R, ms = 780) {
+  const spikes = Array.from({ length: 8 }, (_, i) => {
+    const a = i / 8 * 360 + rnd(-10, 10);
+    const h = rnd(0.55, 0.92) * R;
+    const w = rnd(14, 22);
+    return '<i style="position:absolute;left:' + p.x + 'px;top:' + p.y + 'px;width:' + w.toFixed(0) + 'px;height:' + h.toFixed(0) + 'px;' +
+      'margin:' + (-h).toFixed(0) + 'px 0 0 ' + (-w / 2).toFixed(0) + 'px;transform-origin:50% 100%;--rot:' + a.toFixed(1) + 'deg;' +
+      'clip-path:polygon(50% 0%,100% 78%,50% 100%,0% 78%);' +
+      'background:linear-gradient(180deg,#ffffff 0%,#bae6fd 35%,#38bdf8 75%,#0369a1 100%);filter:drop-shadow(0 0 8px #7dd3fc);"></i>';
+  }).join('');
+  const l = fx.top(spikes, ms);
+  [...l.children].forEach((el, idx) => {
+    const r = el.style.getPropertyValue('--rot');
+    const tilt = (idx % 2 ? 18 : -18);
+    el.animate([
+      { transform: 'rotate(' + r + ') translateY(28px) scaleY(0.1)', opacity: 0 },
+      { transform: 'rotate(' + (parseFloat(r) + tilt * 0.35).toFixed(1) + 'deg) translateY(-6px) scaleY(1.08)', opacity: 1, offset: 0.26 },
+      { transform: 'rotate(' + (parseFloat(r) + tilt * 0.6).toFixed(1) + 'deg) translateY(0px) scaleY(0.96)', opacity: 0.92, offset: 0.65 },
+      { transform: 'rotate(' + (parseFloat(r) + tilt).toFixed(1) + 'deg) translateY(10px) scaleY(0.4)', opacity: 0 },
+    ], { duration: ms, delay: (idx % 4) * 28, easing: 'cubic-bezier(0.18,0.85,0.3,1)', fill: 'both' });
+  });
+}
+
+const itakuaEntries = [
+  // 1. 凛风破阵冲 L2（冲撞 · 直线 6m×2m 自身冲锋 + 沿冲锋向击退 2m）
+  {
+    id: 'itakua-gale-charge', grade: 'L2', fxTags: ['凛风破阵冲'],
+    timeline: { chargeMs: 320, totalMs: 1180, fullscreen: false, darken: false },
+    cues: [{ key: 'itakua_omen_enemy', vol: 0.52 }, { key: 'itakua_omen_ice', vol: 0.58 }, { key: 'itakua_whoosh_thrust', vol: 0.68 }, { key: 'itakua_charge_blow', vol: 0.72 }, { key: 'itakua_dmg_blow', vol: 0.68 }],
+    prepareKeys() { return this.cues.map(c => c.key); },
+    async play(ctx) {
+      const { fx, charge } = ctx;
+      const view = ctx.sandbox.getUnitView();
+      const fp = charge.footprint, K = Math.max(fp.width, fp.height);
+      const from = unitCenter(charge.from, fp), end = unitCenter(charge.path.at(-1), fp);
+      const aim = ctx.result.aim;
+      const dir = Math.atan2(aim.y - from.y, aim.x - from.x);
+      const ux = Math.cos(dir), uy = Math.sin(dir);
+      const a = worldPx(from), b = worldPx(end);
+      const laneW = 2 * PX, laneL = Math.hypot(b.x - a.x, b.y - a.y) + K * PX * 0.45;
+
+      // ① 起手蓄势（0–320ms）
+      fx.sfx('itakua_omen_enemy', 0.52, { rate: 1.05 });
+      fx.sfx('itakua_omen_ice', 0.58, { rate: 1.0 });
+      if (view) view.setDisplayFacing(ctx.casterId, (deg(dir) + 90 + 360) % 360);
+      const rune = fx.ground(runeHtml(fx.uid(), a.x, a.y + K * PX * 0.18, K * PX * 0.72, ITAKUA_ICE.cyan, ITAKUA_ICE.mist, 'ᚹᛁᚾᛞ'), 680);
+      grow(rune.firstChild, { ms: 660, s0: 0.4, s1: 1, hold: 0.5, o: 0.85 });
+      spin(rune.querySelector('[data-fx=spin]'), -140, 660);
+
+      const laneWrap = fx.ground('<div style="position:absolute;left:' + a.x + 'px;top:' + a.y + 'px;width:0;height:0;transform:rotate(' + deg(dir).toFixed(2) + 'deg);">' +
+        '<i style="position:absolute;left:0;top:' + (-laneW / 2) + 'px;width:' + laneL.toFixed(0) + 'px;height:' + laneW + 'px;border-radius:' + (laneW / 2) + 'px;' +
+        'background:linear-gradient(90deg,rgba(56,189,248,0.42),rgba(186,230,253,0.28) 70%,transparent);box-shadow:0 0 18px rgba(56,189,248,0.35);"></i></div>', 960);
+      const laneBar = laneWrap.firstChild.firstChild;
+      laneBar.style.transformOrigin = '0 50%';
+      laneBar.animate([{ opacity: 0, transform: 'scaleX(0.15)' }, { opacity: 1, transform: 'scaleX(1)', offset: 0.65 }, { opacity: 0.75, transform: 'scaleX(1)' }], { duration: 320, fill: 'forwards' });
+      particles(fx, Array.from({ length: 18 }, () => {
+        const t = rnd(0, TAU), d = rnd(0.8, 1.5) * K * PX;
+        return { x: a.x + Math.cos(t) * d, y: a.y + Math.sin(t) * d * 0.65, dx: -Math.cos(t) * d * 0.9, dy: -Math.sin(t) * d * 0.58,
+          size: rnd(4, 8), color: pick([ITAKUA_ICE.cyan, ITAKUA_ICE.mist]), core: ITAKUA_ICE.white, s0: 1, s1: 0.25, dur: rnd(240, 310) };
+      }), 340);
+
+      if (!(await ctx.wait(320))) return false;
+
+      // ② 高速冲撞突进（320–680ms）
+      fx.sfx('itakua_whoosh_thrust', 0.68, { rate: 1.05 });
+      fx.shake('medium');
+      const dashMs = 340;
+      const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
+      webm(ctx, 'itakua_078.webm', midX, midY, Math.max(240, laneL * 0.92), { ms: 460, rate: 1.05, opacity: 0.95, angleDeg: deg(dir), where: 'top' });
+      webm(ctx, 'itakua_146.webm', a.x + ux * laneL * 0.45, a.y + uy * laneL * 0.45, Math.max(180, laneL * 0.65), { ms: 380, rate: 1.1, opacity: 0.9, angleDeg: deg(dir), where: 'top' });
+
+      // 残影与寒霜地面轨迹
+      for (let step = 0; step <= 8; step++) {
+        const k = step / 8;
+        ctx.after(Math.round(k * dashMs), () => {
+          const px = a.x + (b.x - a.x) * k, py = a.y + (b.y - a.y) * k;
+          if (step % 2 === 0) {
+            fx.top(ringHtml(px, py, K * PX * 0.95, 'rgba(224,242,254,0.55)', 'rgba(56,189,248,0.25)'), 340).firstChild
+              .animate([{ transform: 'scale(0.85)', opacity: 0.7 }, { transform: 'scale(1.15)', opacity: 0 }], { duration: 320, fill: 'forwards' });
+          }
+          // 速度线
+          fx.top('<i style="position:absolute;left:' + (px - ux * 24).toFixed(1) + 'px;top:' + (py + rnd(-34, 34)).toFixed(1) + 'px;width:90px;height:2.5px;' +
+            'transform-origin:0 50%;transform:rotate(' + deg(dir + Math.PI).toFixed(1) + 'deg);background:linear-gradient(90deg,#ffffff,rgba(125,211,252,0.5),transparent);mix-blend-mode:screen;"></i>', 240)
+            .firstChild.animate([{ opacity: 0.9 }, { opacity: 0 }], { duration: 220, fill: 'forwards' });
+        });
+      }
+
+      const triggerImpact = pWorld => {
+        fx.sfx('itakua_charge_blow', 0.72, { rate: 1.0 });
+        fx.sfx('itakua_dmg_blow', 0.68, { rate: 1.0 });
+        fx.shake('heavy');
+        webm(ctx, 'itakua_131.webm', pWorld.x, pWorld.y, 170, { ms: 620, rate: 1.15, opacity: 0.95, where: 'top' });
+        fx.top(orbHtml(pWorld.x, pWorld.y, 92, 'rgba(186,230,253,0.8)', '#ffffff'), 280).firstChild
+          .animate([{ transform: 'scale(0.35)', opacity: 1 }, { transform: 'scale(1.3)', opacity: 0 }], { duration: 260, fill: 'forwards' });
+        particles(fx, Array.from({ length: 14 }, () => {
+          const ang = dir + rnd(-0.95, 0.95), dist = rnd(30, 85);
+          return { x: pWorld.x, y: pWorld.y, dx: Math.cos(ang) * dist, dy: Math.sin(ang) * dist,
+            size: rnd(4, 9), color: pick([ITAKUA_ICE.mist, ITAKUA_ICE.cyan, ITAKUA_ICE.blue]), core: ITAKUA_ICE.white, s0: 1, s1: 0.2, dur: rnd(320, 480) };
+        }), 520);
+      };
+
+      const charged = await ctx.playCharge(step => {
+        const c = charge.path[step];
+        triggerImpact(worldPx(unitCenter(c, fp)));
+      });
+      if (!charged) return false;
+
+      // ③ 刹停余韵（680–1180ms）
+      laneBar.animate([{ opacity: 0.75 }, { opacity: 0 }], { duration: 360, fill: 'forwards' });
+      fx.ground(ringHtml(b.x, b.y, K * PX * 1.4, 'rgba(224,242,254,0.65)', 'rgba(56,189,248,0.2)'), 480).firstChild
+        .animate([{ transform: 'scale(0.3)', opacity: 0.9 }, { transform: 'scale(1.1)', opacity: 0 }], { duration: 460, fill: 'forwards' });
+      particles(fx, Array.from({ length: 16 }, () => {
+        const ang = dir + rnd(-0.7, 0.7), dist = rnd(24, 72);
+        return { x: b.x + ux * 20, y: b.y + uy * 20, dx: Math.cos(ang) * dist, dy: Math.sin(ang) * dist,
+          size: rnd(12, 24), color: 'rgba(224,242,254,0.4)', core: 'rgba(255,255,255,0.55)', s0: 0.6, s1: 1.4, dur: rnd(380, 500) };
+      }), 500, 'ground');
+      return ctx.wait(500);
+    },
+  },
+
+  // 2. 霜爪裂风斩 L2（扇形横扫 · 120° / 半径 4m）
+  {
+    id: 'itakua-frost-cleave', grade: 'L2', fxTags: ['霜爪裂风斩'],
+    timeline: { chargeMs: 300, totalMs: 1150, fullscreen: false, darken: false },
+    cues: [{ key: 'itakua_wind_slash', vol: 0.56 }, { key: 'itakua_sweep', vol: 0.70 }, { key: 'itakua_claw_tear', vol: 0.66 }, { key: 'itakua_dmg_ice2', vol: 0.62 }],
+    prepareKeys() { return this.cues.map(c => c.key); },
+    async play(ctx) {
+      const { fx, hits } = ctx;
+      const view = ctx.sandbox?.getUnitView?.();
+      const origin = ctx.centerOf(ctx.casterId);
+      const shape = ctx.result.query.shape;
+      const t0 = ctx.result.aim;
+      const o = worldPx(origin), R = shape.radius * PX;
+      const dir = Math.atan2(t0.y - origin.y, t0.x - origin.x);
+      if (view) view.setDisplayFacing(ctx.casterId, (deg(dir) + 90 + 360) % 360);
+
+      // ① 扇形预警与寒芒起手（0–300ms）
+      fx.sfx('itakua_wind_slash', 0.56, { rate: 1.08 });
+      const half = shape.angle * Math.PI / 360;
+      const a1 = dir - half, a2 = dir + half;
+      const x1 = Math.cos(a1) * R, y1 = Math.sin(a1) * R;
+      const x2 = Math.cos(a2) * R, y2 = Math.sin(a2) * R;
+      const uid = fx.uid();
+      const fanSvg = '<svg viewBox="' + (-R - 20) + ' ' + (-R - 20) + ' ' + (R * 2 + 40) + ' ' + (R * 2 + 40) + '" width="' + (R * 2 + 40) + '" height="' + (R * 2 + 40) + '" ' +
+        'style="position:absolute;left:' + o.x + 'px;top:' + o.y + 'px;transform:translate(-50%,-50%);overflow:visible;pointer-events:none;">' +
+        '<defs><radialGradient id="fan' + uid + '" cx="50%" cy="50%" r="50%"><stop offset="10%" stop-color="#e0f2fe" stop-opacity="0.06"/><stop offset="75%" stop-color="#38bdf8" stop-opacity="0.34"/><stop offset="100%" stop-color="#bae6fd" stop-opacity="0.72"/></radialGradient></defs>' +
+        '<path d="M0,0 L' + x1.toFixed(1) + ',' + y1.toFixed(1) + ' A' + R + ',' + R + ' 0 0 1 ' + x2.toFixed(1) + ',' + y2.toFixed(1) + ' Z" ' +
+        'fill="url(#fan' + uid + ')" stroke="rgba(186,230,253,0.75)" stroke-width="2"/></svg>';
+      const fanLayer = fx.ground(fanSvg, 780);
+      fanLayer.firstChild.animate([{ transform: 'translate(-50%,-50%) scale(0.45)', opacity: 0 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 1, offset: 0.35 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 0.75 }], { duration: 300, fill: 'forwards' });
+      particles(fx, Array.from({ length: 12 }, (_, i) => {
+        const a = a1 + (i / 11) * (half * 2), d = R * 0.25;
+        return { x: o.x + Math.cos(a) * d, y: o.y + Math.sin(a) * d, dx: -Math.cos(a) * 18, dy: -Math.sin(a) * 18,
+          size: rnd(5, 9), color: ITAKUA_ICE.mist, core: ITAKUA_ICE.white, s0: 1.1, s1: 0.2, dur: 270 };
+      }), 300);
+
+      if (!(await ctx.wait(300))) return false;
+
+      // ② 三爪冰弧横扫（300–650ms）
+      fx.sfx('itakua_sweep', 0.70, { rate: 1.0 });
+      fx.sfx('itakua_claw_tear', 0.66, { rate: 0.96 });
+      fx.shake('medium');
+      const arcCenter = { x: o.x + Math.cos(dir) * R * 0.56, y: o.y + Math.sin(dir) * R * 0.56 };
+      webm(ctx, 'itakua_385.webm', arcCenter.x, arcCenter.y, R * 2.15, { ms: 520, rate: 1.0, opacity: 0.98, angleDeg: deg(dir) - 90, where: 'top' });
+      ctx.after(75, () => {
+        webm(ctx, 'itakua_017.webm', arcCenter.x, arcCenter.y, R * 1.9, { ms: 460, rate: 1.05, opacity: 0.88, angleDeg: deg(dir) - 65, where: 'top' });
+      });
+
+      // SVG 三道错层巨爪光弧
+      [0.72, 0.88, 1.02].forEach((rk, i) => {
+        const rr = R * rk, sx = Math.cos(a1) * rr, sy = Math.sin(a1) * rr, ex = Math.cos(a2) * rr, ey = Math.sin(a2) * rr;
+        const slash = fx.top('<svg viewBox="' + (-R - 30) + ' ' + (-R - 30) + ' ' + (R * 2 + 60) + ' ' + (R * 2 + 60) + '" width="' + (R * 2 + 60) + '" height="' + (R * 2 + 60) + '" ' +
+          'style="position:absolute;left:' + o.x + 'px;top:' + o.y + 'px;transform:translate(-50%,-50%);overflow:visible;filter:drop-shadow(0 0 7px #7dd3fc);">' +
+          '<path d="M' + sx.toFixed(1) + ',' + sy.toFixed(1) + ' A' + rr.toFixed(1) + ',' + rr.toFixed(1) + ' 0 0 1 ' + ex.toFixed(1) + ',' + ey.toFixed(1) + '" ' +
+          'fill="none" stroke="' + (i === 1 ? '#ffffff' : '#7dd3fc') + '" stroke-width="' + (i === 1 ? 7 : 4.5) + '" stroke-linecap="round" pathLength="100" stroke-dasharray="60 140"/></svg>', 420);
+        slash.querySelector('path').animate([
+          { strokeDashoffset: 60, opacity: 0.95 },
+          { strokeDashoffset: -45, opacity: 1, offset: 0.6 },
+          { strokeDashoffset: -110, opacity: 0 },
+        ], { duration: 310, delay: i * 45, easing: 'cubic-bezier(0.2,0.85,0.35,1)', fill: 'both' });
+      });
+
+      // 目标按扇面角度错拍揭示
+      const sortedHits = hits.map(h => {
+        const p = ctx.centerOf(h.targetId);
+        const rel = Math.atan2(Math.sin(Math.atan2(p.y - origin.y, p.x - origin.x) - a1), Math.cos(Math.atan2(p.y - origin.y, p.x - origin.x) - a1));
+        return { h, p: worldPx(p), rel };
+      }).sort((u, v) => u.rel - v.rel);
+
+      sortedHits.forEach((item, k) => {
+        ctx.after(70 + k * 75, () => {
+          fx.sfx('itakua_dmg_ice2', 0.62, { rate: 0.98 + k * 0.05 });
+          webm(ctx, k % 2 ? 'itakua_262.webm' : 'itakua_025.webm', item.p.x, item.p.y, 130, { ms: 440, rate: 1.05, opacity: 0.95, angleDeg: deg(dir), where: 'top' });
+          frostClawMarks(fx, item.p, deg(dir) - 20 + k * 14, 560);
+          particles(fx, Array.from({ length: 10 }, () => {
+            const ang = dir + rnd(-0.8, 0.8), d = rnd(22, 65);
+            return { x: item.p.x, y: item.p.y, dx: Math.cos(ang) * d, dy: Math.sin(ang) * d,
+              size: rnd(4, 8), color: pick([ITAKUA_ICE.mist, ITAKUA_ICE.cyan]), core: ITAKUA_ICE.white, s0: 1, s1: 0.2, dur: 380 };
+          }), 420);
+          ctx.reveal(item.h.targetId);
+        });
+      });
+
+      if (!(await ctx.wait(350))) return false;
+
+      // ③ 霜痕残雪余韵（650–1150ms）
+      fanLayer.firstChild.animate([{ opacity: 0.75 }, { opacity: 0 }], { duration: 380, fill: 'forwards' });
+      particles(fx, Array.from({ length: 24 }, () => {
+        const a = rnd(a1, a2), d = rnd(0.25, 1.0) * R;
+        return { x: o.x + Math.cos(a) * d, y: o.y + Math.sin(a) * d, dx: Math.cos(a + 0.5) * 35, dy: Math.sin(a + 0.5) * 35 + 12,
+          size: rnd(3, 6), color: pick([ITAKUA_ICE.white, ITAKUA_ICE.mist]), core: ITAKUA_ICE.white, s0: 1, s1: 0.35, dur: rnd(360, 480) };
+      }), 500);
+      return ctx.wait(500);
+    },
+  },
+
+  // 3. 寒渊冰棘刺 L2（指定爆炸 · 射程 12 / 半径 3m · 破土冰棘合拢 + 缓速）
+  {
+    id: 'itakua-abyss-spikes', grade: 'L2', fxTags: ['寒渊冰棘刺'],
+    timeline: { chargeMs: 340, totalMs: 1200, fullscreen: false, darken: false },
+    cues: [{ key: 'itakua_omen_ice', vol: 0.58 }, { key: 'itakua_ice_burst3', vol: 0.72 }, { key: 'itakua_pierce_spike', vol: 0.68 }, { key: 'itakua_dmg_ice1', vol: 0.62 }, { key: 'itakua_ice_burst4', vol: 0.56 }],
+    prepareKeys() { return this.cues.map(c => c.key); },
+    async play(ctx) {
+      const { fx, hits, result } = ctx;
+      const shape = result.query?.shape || {};
+      const center = shape.center || result.aim || ctx.centerOf(hits[0]?.targetId || ctx.casterId);
+      const b = worldPx(center), R = (shape.radius || 3) * PX;
+
+      // ① 地表冰裂前兆（0–340ms）
+      fx.sfx('itakua_omen_ice', 0.58, { rate: 0.96 });
+      webm(ctx, 'itakua_151.webm', b.x, b.y, R * 2.35, { ms: 1100, rate: 1.15, opacity: 0.92, scaleY: 0.72, where: 'ground' });
+      const tele = fx.ground(ringHtml(b.x, b.y, R * 2, 'rgba(224,242,254,0.55)', 'rgba(2,132,199,0.42)'), 400);
+      tele.firstChild.animate([{ transform: 'scale(1.25)', opacity: 0 }, { transform: 'scale(0.95)', opacity: 0.9 }], { duration: 330, fill: 'forwards' });
+      particles(fx, Array.from({ length: 14 }, () => {
+        const a = rnd(0, TAU), d = rnd(0.2, 0.95) * R;
+        return { x: b.x + Math.cos(a) * d, y: b.y + Math.sin(a) * d * 0.68, dx: rnd(-12, 12), dy: rnd(-28, -10),
+          size: rnd(5, 10), color: pick([ITAKUA_ICE.mist, ITAKUA_ICE.cyan]), core: ITAKUA_ICE.white, s0: 0.8, s1: 0.3, dur: 320 };
+      }), 340);
+
+      if (!(await ctx.wait(340))) return false;
+
+      // ② 巨型冰棘破土合拢（340–760ms）
+      fx.sfx('itakua_ice_burst3', 0.72, { rate: 1.0 });
+      fx.sfx('itakua_pierce_spike', 0.68, { rate: 0.95 });
+      fx.shake('heavy');
+      webm(ctx, 'itakua_048.webm', b.x, b.y - 26, R * 2.2, { ms: 820, rate: 1.35, opacity: 0.98, where: 'top' });
+      iceSpikeCluster(fx, b, R * 0.9, 760);
+      fx.ground(ringHtml(b.x, b.y, R * 2.2, 'rgba(240,249,255,0.88)', 'rgba(56,189,248,0.4)'), 540).firstChild
+        .animate([{ transform: 'scale(0.2)', opacity: 1 }, { transform: 'scale(1.06)', opacity: 0 }], { duration: 520, easing: 'cubic-bezier(0.1,0.8,0.3,1)', fill: 'forwards' });
+
+      // 目标脚下错拍破土小冰刺 + 揭示伤害
+      const order = hits.map(h => {
+        const p = ctx.centerOf(h.targetId);
+        return { h, p: worldPx(p), d: Math.hypot(p.x - center.x, p.y - center.y) };
+      }).sort((u, v) => u.d - v.d);
+
+      order.forEach((o, k) => {
+        ctx.after(45 + k * 75, () => {
+          fx.sfx('itakua_dmg_ice1', 0.62, { rate: 1.0 + k * 0.04 });
+          webm(ctx, 'itakua_200.webm', o.p.x, o.p.y - 12, 120, { ms: 540, rate: 1.1, opacity: 0.96, where: 'top' });
+          ctx.reveal(o.h.targetId);
+        });
+      });
+
+      if (!(await ctx.wait(420))) return false;
+
+      // ③ 冰棘崩解与碎晶余韵（760–1200ms）
+      fx.sfx('itakua_ice_burst4', 0.56, { rate: 1.1 });
+      webm(ctx, 'itakua_145.webm', b.x, b.y - 12, R * 1.9, { ms: 420, rate: 1.0, opacity: 0.9, where: 'top' });
+      particles(fx, Array.from({ length: 28 }, () => {
+        const a = rnd(0, TAU), d = rnd(0.35, 1.2) * R;
+        return { x: b.x, y: b.y - 16, dx: Math.cos(a) * d, dy: Math.sin(a) * d * 0.68 - rnd(10, 28),
+          size: rnd(4, 9), color: pick([ITAKUA_ICE.white, ITAKUA_ICE.mist, ITAKUA_ICE.cyan]), core: ITAKUA_ICE.white, s0: 1.1, s1: 0.25, dur: rnd(320, 440) };
+      }), 440);
+      return ctx.wait(440);
+    },
+  },
+];
+
+export const DEFAULT_FX_ENTRIES = [...itakuaEntries, arsenicShot, holyJudgment, thunderStorm, fireBlast, lingFengShu, nakTithBarrier, isisEmbrace, sandArmor, meleeHeavy, rangedHeavy, slugShot, gunshotPierce, strafeBurst, kruppSnipe, harmonyWard, silenceField, shatterEcho, sekhmetWrath, bastetOpal, strangeConch, highSummon, scorpionKey, xenonBlightFog, incendiaryBottle, vitalFlow, sanctumVeil, symbioticHealingMist, soundOfTruth, rescueLift, healMend, fogBurst, rlyehSediment, fireDomain, poisonDomain, selfBoost, aoeHeal, allyBuff, pureDebuff, chargeDash, roarWave, polarBlizzard, temporalQuake, dimensionRift, marcherCharge, marcherRoar, waterBolt, curseBeam, ...basicAttacks, enemyGroupAttack, neutralImpact, zheYing, mirrorCounter, wizardShield, reactionKanpo, SONIC_JAM, reactionSheshen, reactionGuard, evadeGlide, holyVow, stormGather, frostGather, riftGather, kruppAim, sekhmetVow];
 export function getFxTagOptions() {
   return [...new Set(DEFAULT_FX_ENTRIES.flatMap(entry => entry.fxTags || []))].map(name => ({ name, label: name }));
 }

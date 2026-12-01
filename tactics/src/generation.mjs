@@ -769,23 +769,24 @@ export function stitchConstantRooms({
   const seams = [];
   const portConnectivity = new Map();
 
-  // 模板内部不挪陈设；门框居中的两格必须能接上出生区，否则尝试其余端口。
-  function portReachable(roomId, portId, doorMode) {
-    const key = roomId + ':' + portId + ':' + (doorMode !== 'none');
+  // 按候选两房与真实连接缝验证，允许短廊横移，也保留门框及两侧陈设阻挡。
+  function portReachable(prev, nextRoom, box, seam, key) {
     if (portConnectivity.has(key)) return portConnectivity.get(key);
-    const room = byId.get(roomId);
-    const port = room.ports.find(p => p.id === portId);
-    const hasDoor = port.tier === 'indoor' && doorMode !== 'none';
-    const offset = port.offset + (hasDoor ? 1 : 0);
-    const width = hasDoor ? 2 : PORT_WIDTHS[port.tier];
-    const vertical = port.side === 'N' || port.side === 'S';
-    const portZone = vertical
-      ? { col: offset, row: port.side === 'N' ? 0 : room.size.height - 2, width, height: 2 }
-      : { col: port.side === 'W' ? 0 : room.size.width - 2, row: offset, width: 2, height: width };
+    const minCol = Math.min(prev.box.col, box.col), minRow = Math.min(prev.box.row, box.row);
+    const maxCol = Math.max(prev.box.col + prev.box.width, box.col + box.width);
+    const maxRow = Math.max(prev.box.row + prev.box.height, box.row + box.height);
+    const shift = (r, origin = { col: 0, row: 0 }) => ({ ...r, col: r.col + origin.col - minCol, row: r.row + origin.row - minRow });
+    const shiftObject = (o, origin) => ({ ...o,
+      ...(o.bounds ? { bounds: shift(o.bounds, origin) } : {}),
+      ...(o.at ? { at: shift(o.at, origin) } : {}),
+      ...(o.cells ? { cells: o.cells.map(c => shift(c, origin)) } : {}),
+    });
+    const pair = [{ room: prev.room, origin: prev.box }, { room: nextRoom, origin: box }];
     const result = verifyTwoByTwoConnectivity({
-      grid: { columns: room.size.width, rows: room.size.height, metersPerCell: 1 },
-      floor: room.floor, objects: room.objects, evacuationZone: portZone,
-    }, [{ instanceId: roomId, spawnZones: room.spawnZones }]).ok;
+      grid: { columns: maxCol - minCol, rows: maxRow - minRow, metersPerCell: 1 },
+      floor: [...pair.flatMap(p => p.room.floor.map(r => shift(r, p.origin))), ...(seam.floorRect ? [shift(seam.floorRect)] : [])],
+      objects: [...pair.flatMap(p => p.room.objects.map(o => shiftObject(o, p.origin))), ...seam.objects.map(o => shiftObject(o))],
+    }, pair.map((p, i) => ({ instanceId: String(i), spawnZones: p.room.spawnZones.map(r => shift(r, p.origin)) }))).ok;
     portConnectivity.set(key, result);
     return result;
   }
@@ -823,7 +824,6 @@ export function stitchConstantRooms({
         );
         for (const nextPort of matchingNextPorts) {
           const doorMode = resolveSeamDoorMode(prevPort, nextPort);
-          if (!portReachable(prev.roomId, prevPort.id, doorMode) || !portReachable(tpl.roomId, nextPort.id, doorMode)) continue;
           const effectiveGap = (seamGap === 0 && prevPort.tier === 'indoor' && doorMode !== 'none') ? 1 : seamGap;
           const origin = computeAlignedRoomOrigin(prev.box, prevPort, rot, nextPort, effectiveGap);
           const box = { col: origin.col, row: origin.row, width: rot.size.width, height: rot.size.height };
@@ -838,6 +838,8 @@ export function stitchConstantRooms({
             }
           }
           if (collision) continue;
+          const portKey = [prev.roomId, prev.turns, prevPort.id, tpl.roomId, turns, nextPort.id, doorMode, effectiveGap].join(':');
+          if (!portReachable(prev, rot, box, seamGeom, portKey)) continue;
 
           prev.usedPortIds.add(prevPort.id);
           placed.push({
