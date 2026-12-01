@@ -125,7 +125,9 @@ function run() {
     && !statusBadges(b.getEffectiveUnit('n')).some(x => x.key === 'taunt')
     && /嘲讽 \+100/.test(html) && /隐匿 50/.test(html) && !/永久|临时|回合|t-st-exp/.test(html), html));
   const main = readFileSync(new URL('../../../tactics/src/main.mjs', import.meta.url), 'utf8');
-  cases.push(ok('TA-UI2 地图与英雄卡复用同一份状态列表', /view\.setStatus\(u\.id, compactStatusHtml\(list\)\)/.test(main)
+  cases.push(ok('TA-UI2 地图与英雄卡复用状态来源，英雄地图徽章省略中性状态',
+    /const mapBadges = hasCard \? list\.filter\(b => !b\.neutral\) : list;/.test(main)
+    && /view\.setStatus\(u\.id, compactStatusHtml\(mapBadges\)\)/.test(main)
     && /shell\.setHeroStatus\(u\.id, iconStatusHtml\(list\.filter\(b => b\.key !== 'shield'\)\)\)/.test(main)));
   return { cases };
 }

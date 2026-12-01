@@ -41,10 +41,10 @@ export function runCases() {
     stealth: passiveLayers.find(layer => layer.html.includes('rgba(199,210,254,0.5)')),
     haste: passiveLayers.find(layer => layer.html.includes('data-fx="rune"')),
   };
-  cases.push(ok('FB-AV09 真实被动到账三类型分别有头顶文本、差异动效与采样',
+  cases.push(ok('FB-AV09 真实被动到账三类型有头顶文本和差异动效；嘲讽静音，隐匿与加速保留采样',
     texts.some(html => html.includes('嘲讽 +2')) && texts.some(html => html.includes('隐匿 +2')) && texts.some(html => html.includes('加速 +2'))
-    && passiveSounds.map(s => s.key).join(',') === 'taunt,hide,link_chime'
-    && PASSIVE_AUDIO.includes('taunt') && PASSIVE_AUDIO.includes('hide') && PASSIVE_AUDIO.includes('link_chime')
+    && passiveSounds.map(s => s.key).join(',') === 'hide,link_chime'
+    && !PASSIVE_AUDIO.includes('taunt') && PASSIVE_AUDIO.includes('hide') && PASSIVE_AUDIO.includes('link_chime')
     && spriteAnimations.length === 2
     && byKind.taunt?.children.some(el => el.opts?.duration === 520)
     && byKind.stealth?.children.length >= 14
@@ -52,8 +52,11 @@ export function runCases() {
     && new Set(Object.values(byKind)).size === 3));
   const beforeMissing = passiveLayers.length + passiveSounds.length;
   playPassiveGain(host, { kind: 'taunt', value: 1 }, null, null);
-  cases.push(ok('FB-AV10 被动到账缺坐标仍播放对应采样且不创建地图演出',
-    passiveSounds.length === 4 && passiveSounds[3].key === 'taunt' && passiveLayers.length + passiveSounds.length === beforeMissing + 1));
+  const tauntSilent = passiveLayers.length + passiveSounds.length === beforeMissing;
+  playPassiveGain(host, { kind: 'stealth', value: 1 }, null, null);
+  cases.push(ok('FB-AV10 缺坐标时嘲讽仍静音、隐匿保留采样，两者均不创建地图演出',
+    tauntSilent && passiveSounds.length === 3 && passiveSounds[2].key === 'hide' &&
+    passiveLayers.length + passiveSounds.length === beforeMissing + 1));
   const av = read('vendor/rpg-av/rpg-av.mjs');
   const fx = read('fx-library.mjs');
   const main = read('main.mjs');

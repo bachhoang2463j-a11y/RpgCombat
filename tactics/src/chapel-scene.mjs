@@ -450,7 +450,7 @@ export const CAVE_ROOMS = [
       { id: 'p-w', side: 'W', offset: 5, tier: 'indoor', door: 'none' },
     ],
     spawnZones: [R(4, 1, 6, 2), R(4, 11, 6, 2)],
-    evacSlots: [R(11, 6, 2, 2)],
+    evacSlots: [R(11, 5, 2, 2)],
   },
   {
     roomId: 'cave-hex-wide', theme: 'cave', name: '六边形晶洞',

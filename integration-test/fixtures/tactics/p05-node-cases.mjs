@@ -138,6 +138,7 @@ async function p05(m) {
 
 async function p05Stitch(m) {
   const { generation, scene: sceneModule } = m;
+  const movement = await import('../../../tactics/src/movement.mjs');
   const cases = [];
 
   const mkRoom = (roomId, w, h, ports, extraObjects = []) => ({
@@ -215,6 +216,72 @@ async function p05Stitch(m) {
     outRes.scene.stitchMeta.enemyRoomIds.length === 1 &&
     outRes.scene.stitchMeta.enemyRoomIds[0] !== outRes.scene.stitchMeta.playerSpawnRoomId,
     JSON.stringify({ meta: outRes.scene.stitchMeta, seam: outRes.scene.seams[0] })));
+
+  // 两格宽的唯一通路：用真实 2×2 步行寻路对照结构 BFS，避免装饰/障碍另立规则。
+  const corridor = (objects = []) => ({
+    sceneId: 'stitch-semantics', grid: { columns: 10, rows: 6, metersPerCell: 1 },
+    floor: [{ col: 1, row: 2, width: 8, height: 2 }],
+    evacuationZone: { col: 7, row: 2, width: 2, height: 2 }, objects,
+  });
+  const rooms = [
+    { instanceId: 'start', spawnZones: [{ col: 1, row: 2, width: 2, height: 2 }] },
+    { instanceId: 'end', spawnZones: [{ col: 7, row: 2, width: 2, height: 2 }] },
+  ];
+  const walkable = scene => {
+    const walker = unit('walker', 'hero', { width: 2, height: 2 });
+    return movement.findReachable({
+      compiled: sceneModule.compileScene(scene), units: [walker],
+      placementsById: { walker: { col: 1, row: 2 } }, footprintsById: { walker: walker.footprint },
+    }, 'walker').byKey.has('7,2');
+  };
+  const barrierBounds = { col: 4, row: 2, width: 1, height: 2 };
+  const waterScene = corridor([{ id: 'water', kind: 'water', bounds: barrierBounds }]);
+  const waterCompiled = sceneModule.compileScene(waterScene);
+  const waterConnectivity = generation.verifyTwoByTwoConnectivity(waterScene, rooms);
+  cases.push(ok('T05-STITCH-05 装饰 water 横跨唯一通路时规则格、真实 2×2 步行与结构连通一致放行',
+    !sceneModule.cellAt(waterCompiled, 4, 2).blocksMovement && walkable(waterScene) &&
+    waterConnectivity.ok && waterConnectivity.evacReachable && waterConnectivity.reachableRooms.length === 2,
+    JSON.stringify(waterConnectivity)));
+
+  const blockingObjects = ['wall', 'pillar', 'statue', 'lowCounter', 'pew', 'altar', 'tomb', 'pulpit',
+    'lectern', 'candelabra', 'font', 'confessional', 'cabinet', 'tree', 'boulder', 'crystal', 'table', 'shelf']
+    .map(kind => ({ id: kind, kind, bounds: barrierBounds }));
+  blockingObjects.push({ id: 'cell-wall', kind: 'wall', cells: [{ col: 4, row: 2 }, { col: 4, row: 3 }] });
+  const blockerResults = blockingObjects.map(obj => {
+    const scene = corridor([obj]);
+    const connectivity = generation.verifyTwoByTwoConnectivity(scene, rooms);
+    return { id: obj.id, blocked: !walkable(scene) && !connectivity.ok && !connectivity.evacReachable &&
+      connectivity.unreachableRooms.includes('end') };
+  });
+  cases.push(ok('T05-STITCH-06 实墙、低障碍、主题实物与 cells 形状均阻断普通 2×2 通行',
+    blockerResults.every(r => r.blocked), JSON.stringify(blockerResults)));
+
+  const gate = corridor([{ id: 'gate', kind: 'door', bounds: barrierBounds, open: false }]);
+  gate.floor = [{ col: 1, row: 1, width: 8, height: 4 }];
+  gate.objects.push(
+    { id: 'jamb-n', kind: 'wall', bounds: { col: 4, row: 1, width: 1, height: 1 } },
+    { id: 'jamb-s', kind: 'wall', bounds: { col: 4, row: 4, width: 1, height: 1 } },
+  );
+  const gateBefore = JSON.stringify(gate);
+  const gateConnectivity = generation.verifyTwoByTwoConnectivity(gate, rooms);
+  const openedGate = structuredClone(gate);
+  openedGate.objects[0].open = true;
+  const narrowGate = structuredClone(openedGate);
+  narrowGate.objects[1].bounds.height = 2;
+  cases.push(ok('T05-STITCH-07 校验期仅视门为开启且不改输入；运行时关门挡路，门框保留两格宽度要求',
+    gateConnectivity.ok && JSON.stringify(gate) === gateBefore && !walkable(gate) && walkable(openedGate) &&
+    !generation.verifyTwoByTwoConnectivity(narrowGate, rooms).ok && !walkable(narrowGate),
+    JSON.stringify({ gateConnectivity, inputUnchanged: JSON.stringify(gate) === gateBefore })));
+
+  const voidGap = corridor([{ id: 'water', kind: 'water', bounds: barrierBounds }]);
+  voidGap.floor = [{ col: 1, row: 2, width: 3, height: 2 }, { col: 5, row: 2, width: 4, height: 2 }];
+  const implicitFloor = corridor();
+  delete implicitFloor.floor;
+  const offGridRooms = [...rooms, { instanceId: 'off-grid', spawnZones: [{ col: 9, row: 5, width: 2, height: 2 }] }];
+  cases.push(ok('T05-STITCH-08 装饰不打通 void，完整 2×2 不越界，无 floor 时沿用编译器默认地面',
+    !generation.verifyTwoByTwoConnectivity(voidGap, rooms).ok && !walkable(voidGap) &&
+    generation.verifyTwoByTwoConnectivity(implicitFloor, rooms).ok && walkable(implicitFloor) &&
+    !generation.verifyTwoByTwoConnectivity(implicitFloor, offGridRooms).ok));
 
   return { cases };
 }
@@ -347,7 +414,7 @@ async function p05M3(m) {
 }
 
 async function p05M4(m) {
-  const { generation } = m;
+  const { generation, scene: sceneModule } = m;
   const mapArt = await import('../../../tactics/src/map-art.mjs');
   const cases = [];
 
@@ -357,27 +424,63 @@ async function p05M4(m) {
     unit('e3', 'enemy'), unit('e4', 'enemy'), unit('e5', 'enemy'), unit('e6', 'enemy'),
   ];
 
-  for (const [theme, expectedRooms] of [['tavern', 5], ['street', 5], ['cave', 5], ['wilderness', 5], ['manor', 5]]) {
+  for (const [theme, expectedRooms] of [['chapel', 4], ['tavern', 5], ['street', 5], ['cave', 5], ['wilderness', 5], ['manor', 5]]) {
     const cfg = generation.CONSTANT_THEMES[theme];
     let okAll = Boolean(cfg && cfg.rooms.length === expectedRooms);
     const topos = new Set();
     let sampleSvg = '';
+    let failure = null;
     for (let s = 1; s <= 20 && okAll; s++) {
       const rc = (s % 3) + 2; // 2, 3, 4
-      const res = generation.generateStitchedEncounter({ theme, seed: theme + '-' + (s * 43), roomCount: rc, units: roster });
+      const options = { theme, seed: theme + '-' + (s * 43), roomCount: rc, units: roster };
+      const res = generation.generateStitchedEncounter(options);
+      const repeated = generation.generateStitchedEncounter(options);
       const meta = res.scene.stitchMeta;
-      if (!res.ok || !res.connectivity.ok || meta.playerSpawnRoomId === meta.evacRoomId || Object.keys(res.placementsById).length !== roster.length) {
+      if (!res.ok || !res.connectivity.ok || !res.connectivity.evacReachable ||
+          res.connectivity.reachableRooms.length !== rc || res.connectivity.unreachableRooms.length ||
+          meta.playerSpawnRoomId === meta.evacRoomId || Object.keys(res.placementsById).length !== roster.length ||
+          JSON.stringify(res.scene) !== JSON.stringify(repeated.scene) ||
+          JSON.stringify(res.placementsById) !== JSON.stringify(repeated.placementsById) ||
+          JSON.stringify(res.connectivity) !== JSON.stringify(repeated.connectivity)) {
         okAll = false;
+        failure = { seed: options.seed, connectivity: res.connectivity };
         break;
       }
       if (new Set(meta.roomIds).size !== rc) { okAll = false; break; }
       topos.add(meta.roomIds.join('/') + ':' + meta.turns.join(','));
       if (s === 1) sampleSvg = mapArt.renderSceneArt(res.compiled.artJson, res.compiled);
     }
-    cases.push(ok('T05-M4-' + theme + ' 5间恒定房间 20 组随机种子（2~4房+2×2大怪全阵容）全通过连通、去重、布阵与底图渲染',
+    cases.push(ok('T05-M4-' + theme + ' ' + expectedRooms + '间恒定房间 20 组种子（2~4房+2×2大怪全阵容）全房间与有效撤离点可达、同种子复现、去重、布阵与底图渲染',
       okAll && topos.size >= 12 && sampleSvg.includes('<svg'),
-      JSON.stringify({ theme, roomCount: cfg?.rooms?.length, okAll, distinctTopologies: topos.size })));
+      JSON.stringify({ theme, roomCount: cfg?.rooms?.length, okAll, distinctTopologies: topos.size, failure })));
   }
+
+  const invalidEvacs = [];
+  for (const cfg of Object.values(generation.CONSTANT_THEMES)) {
+    for (const room of cfg.rooms) {
+      const scene = {
+        grid: { columns: room.size.width, rows: room.size.height, metersPerCell: 1 },
+        floor: room.floor, objects: room.objects,
+      };
+      const compiled = sceneModule.compileScene(scene);
+      for (const slot of room.evacSlots) {
+        const reachable = generation.verifyTwoByTwoConnectivity({ ...scene, evacuationZone: slot },
+          [{ instanceId: room.roomId, spawnZones: room.spawnZones }]);
+        const free = [...Array(slot.height).keys()].every(dy => [...Array(slot.width).keys()].every(dx =>
+          !sceneModule.cellAt(compiled, slot.col + dx, slot.row + dy)?.blocksMovement));
+        if (!free || !reachable.ok) invalidEvacs.push({ roomId: room.roomId, slot, reachable });
+      }
+    }
+  }
+  cases.push(ok('T05-M4-EVAC 全主题每个声明撤离槽都是可从出生区到达的 2×2 空地（含 cave-square 水晶回归）',
+    invalidEvacs.length === 0, JSON.stringify(invalidEvacs)));
+
+  const manor = generation.generateStitchedEncounter({ theme: 'manor', seed: 'manor-43', roomCount: 3 });
+  const studyId = manor.scene.regions.find(r => r.roomId === 'manor-study')?.id;
+  cases.push(ok('T05-M4-PORT manor-43 按固定顺序绕过书房被墙阻断的 p-s 端口，不挪动陈设',
+    !!studyId && manor.connectivity.ok && manor.scene.seams.every(s =>
+      !(s.roomA === studyId && s.portA === 'p-s') && !(s.roomB === studyId && s.portB === 'p-s')),
+    JSON.stringify(manor.scene.seams)));
 
   return { cases };
 }

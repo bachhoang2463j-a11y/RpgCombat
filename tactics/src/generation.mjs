@@ -504,7 +504,6 @@ export function generateEncounter({ theme = 'stone', size, seed, sceneId = 'gene
 export const PORT_WIDTHS = Object.freeze({ indoor: 4, outdoor: 6 });
 const CARDINAL_SIDES = ['N', 'E', 'S', 'W'];
 const OPPOSITE_SIDE = { N: 'S', S: 'N', E: 'W', W: 'E' };
-const NON_BLOCKING_STITCH_KINDS = new Set(['carpet', 'light', 'dais', 'apse', 'chapelDoor', 'banner', 'rubble', 'campfire', 'door']);
 
 function hashStitchSeed(seed) {
   if (typeof seed === 'number' && Number.isFinite(seed)) return seed >>> 0;
@@ -663,23 +662,12 @@ function buildSeamGeometry(prevBox, prevPort, effectiveGap, doorMode, seamIndex)
 // 连续 2×2 BFS 连通校验（将所有门视为开启态以验证结构通路）
 export function verifyTwoByTwoConnectivity(scene, placedRooms) {
   const { columns, rows } = scene.grid;
-  const blocked = new Uint8Array(columns * rows);
-  blocked.fill(1);
-  for (const f of scene.floor || []) {
-    for (let dy = 0; dy < f.height; dy++) {
-      for (let dx = 0; dx < f.width; dx++) {
-        blocked[(f.row + dy) * columns + (f.col + dx)] = 0;
-      }
-    }
-  }
-  for (const o of scene.objects || []) {
-    if (!o.bounds || NON_BLOCKING_STITCH_KINDS.has(o.kind)) continue;
-    for (let dy = 0; dy < o.bounds.height; dy++) {
-      for (let dx = 0; dx < o.bounds.width; dx++) {
-        blocked[(o.bounds.row + dy) * columns + (o.bounds.col + dx)] = 1;
-      }
-    }
-  }
+  // 与普通步行同源：仅在校验副本中开门，装饰、门框、低障碍和 void 均由编译器判定。
+  const compiled = compileScene({
+    ...scene,
+    objects: scene.objects.map(o => o.kind === 'door' ? { ...o, open: true } : o),
+  });
+  const blocked = compiled.cells.map(cell => cell.blocksMovement);
   const canStand2x2 = (c, r) =>
     c >= 0 && r >= 0 && c + 1 < columns && r + 1 < rows &&
     !blocked[r * columns + c] && !blocked[r * columns + c + 1] &&
@@ -779,6 +767,28 @@ export function stitchConstantRooms({
 
   const placed = [];
   const seams = [];
+  const portConnectivity = new Map();
+
+  // 模板内部不挪陈设；门框居中的两格必须能接上出生区，否则尝试其余端口。
+  function portReachable(roomId, portId, doorMode) {
+    const key = roomId + ':' + portId + ':' + (doorMode !== 'none');
+    if (portConnectivity.has(key)) return portConnectivity.get(key);
+    const room = byId.get(roomId);
+    const port = room.ports.find(p => p.id === portId);
+    const hasDoor = port.tier === 'indoor' && doorMode !== 'none';
+    const offset = port.offset + (hasDoor ? 1 : 0);
+    const width = hasDoor ? 2 : PORT_WIDTHS[port.tier];
+    const vertical = port.side === 'N' || port.side === 'S';
+    const portZone = vertical
+      ? { col: offset, row: port.side === 'N' ? 0 : room.size.height - 2, width, height: 2 }
+      : { col: port.side === 'W' ? 0 : room.size.width - 2, row: offset, width: 2, height: width };
+    const result = verifyTwoByTwoConnectivity({
+      grid: { columns: room.size.width, rows: room.size.height, metersPerCell: 1 },
+      floor: room.floor, objects: room.objects, evacuationZone: portZone,
+    }, [{ instanceId: roomId, spawnZones: room.spawnZones }]).ok;
+    portConnectivity.set(key, result);
+    return result;
+  }
 
   function backtrack(step) {
     if (step === sequence.length) return true;
@@ -813,6 +823,7 @@ export function stitchConstantRooms({
         );
         for (const nextPort of matchingNextPorts) {
           const doorMode = resolveSeamDoorMode(prevPort, nextPort);
+          if (!portReachable(prev.roomId, prevPort.id, doorMode) || !portReachable(tpl.roomId, nextPort.id, doorMode)) continue;
           const effectiveGap = (seamGap === 0 && prevPort.tier === 'indoor' && doorMode !== 'none') ? 1 : seamGap;
           const origin = computeAlignedRoomOrigin(prev.box, prevPort, rot, nextPort, effectiveGap);
           const box = { col: origin.col, row: origin.row, width: rot.size.width, height: rot.size.height };
