@@ -46,6 +46,7 @@ export function buildShell(root) {
       '<button id="btn-editor" class="t-topbtn" title="设置"><svg class="t-topico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1.01 1.44 1.06H21a2 2 0 1 1 0 4h-.09c-.65.05-1.18.46-1.51 1z"/></svg><span class="t-toplabel">设置</span></button>' +
       '<button id="btn-speed" class="t-topbtn" type="button" title="演出倍速（点击切换）"><svg class="t-topico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/></svg><span class="t-toplabel" id="btn-speed-label">1.0×</span></button>' +
       '<button id="btn-music" class="t-topbtn" type="button" title="音乐" aria-label="音乐"><svg class="t-topico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span class="t-toplabel">音乐</span></button>' +
+      '<button id="btn-map" class="t-topbtn" type="button" title="地图主题与随机拼接" aria-label="地图"><svg class="t-topico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg><span class="t-toplabel">地图</span></button>' +
       '<button id="btn-reset" class="t-topbtn" title="重置"><svg class="t-topico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span class="t-toplabel">重置</span></button>' +
     '</div>',
     '<div id="tactics-allies" role="group" aria-label="召唤物与临时盟友" hidden></div>',
@@ -1021,6 +1022,7 @@ export function buildShell(root) {
   $('btn-worldbook').addEventListener('click', showWorldbook);
   $('btn-fullscreen').addEventListener('click', toggleFullScreen);
   $('btn-music').addEventListener('click', () => { uiSound('select'); state.onMusic?.(); });
+  $('btn-map').addEventListener('click', () => { uiSound('select'); state.onMap?.(); });
   $('btn-speed').addEventListener('click', () => { uiSound('select'); state.onSpeed?.(); });
   $('btn-reset').addEventListener('click', () => { uiSound('select'); if (state.onReset) state.onReset(); });
   $('panel-close').addEventListener('click', closePanel);
@@ -1066,6 +1068,7 @@ export function buildShell(root) {
     set onBoostReset(fn) { state.onBoostReset = fn; },
     set onReset(fn) { state.onReset = fn; },
     set onMusic(fn) { state.onMusic = fn; },
+    set onMap(fn) { state.onMap = fn; },
     set onSpeed(fn) { state.onSpeed = fn; },
     set onUiSound(fn) { state.onUiSound = fn; },
     set settings(provider) { state.settings = provider; },

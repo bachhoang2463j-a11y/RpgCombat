@@ -1089,6 +1089,26 @@ export function parseYamlCombatBlock(parsed) {
   return parseTypicalBlock(parsed);
 }
 
+function parseStitchConfig(meta, root) {
+  const src = meta && typeof meta === 'object' ? meta : {};
+  const fallback = root && typeof root === 'object' ? root : {};
+  const rawTheme = src.theme ?? src['地图主题'] ?? fallback.theme ?? fallback['地图主题'];
+  const rawSeed = src.seed ?? src['随机种子'] ?? fallback.seed ?? fallback['随机种子'];
+  const rawRoomCount = src.roomCount ?? src['房间数'] ?? fallback.roomCount ?? fallback['房间数'];
+  const rawRooms = src.rooms ?? src['房间列表'] ?? fallback.rooms ?? fallback['房间列表'];
+  const rawSpread = src.enemySpread ?? src['布阵模式'] ?? fallback.enemySpread ?? fallback['布阵模式'];
+
+  const theme = rawTheme != null && String(rawTheme).trim() ? String(rawTheme).trim() : null;
+  const seed = rawSeed != null && String(rawSeed).trim() !== '' ? rawSeed : null;
+  const parsedCount = rawRoomCount != null ? parseInt(rawRoomCount, 10) : null;
+  const roomCount = Number.isInteger(parsedCount) ? parsedCount : null;
+  const rooms = Array.isArray(rawRooms) ? rawRooms.map(r => String(r).trim()).filter(Boolean) : null;
+  const enemySpread = rawSpread != null && String(rawSpread).trim() ? String(rawSpread).trim() : null;
+
+  if (!theme && seed == null && roomCount == null && !rooms && !enemySpread) return null;
+  return { theme, seed, roomCount, rooms, enemySpread };
+}
+
 function parseLegacyBlock(block) {
   const hasVersion = Object.prototype.hasOwnProperty.call(block, '协议版本');
   const protocolVersion = hasVersion ? +block['协议版本'] : null;
@@ -1096,6 +1116,7 @@ function parseLegacyBlock(block) {
   const result = {
     protocolVersion: Number.isFinite(protocolVersion) ? protocolVersion : null,
     sceneId: block['场景ID'] != null ? String(block['场景ID']).trim() || null : null,
+    stitchConfig: parseStitchConfig(null, block),
     battleId: block['战斗ID'] != null ? String(block['战斗ID']).trim() || null : null,
     field: null,
     heroes: [],
@@ -1134,6 +1155,7 @@ function parseTypicalBlock(root) {
   const result = {
     protocolVersion: meta && meta['协议版本'] != null && Number.isFinite(+meta['协议版本']) ? +meta['协议版本'] : null,
     sceneId: meta && meta['场景'] != null ? String(meta['场景']).trim() || null : null,
+    stitchConfig: parseStitchConfig(meta, root),
     battleId: root['战斗ID'] != null ? String(root['战斗ID']).trim() || null : meta?.['战斗ID'] != null ? String(meta['战斗ID']).trim() || null : null,
     field: null,
     heroes: [],

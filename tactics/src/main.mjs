@@ -38,6 +38,7 @@ import { unitCenter, occupiedCells, cellKey } from './geometry.mjs';
 import { threatOf, threatHeat } from './threat.mjs';
 import { canSeeUnit } from './perception.mjs';
 import { createEncounterScenario, createScenarioData, createSeededRandom } from './scenario-data.mjs';
+import { CONSTANT_THEMES } from './generation.mjs';
 import { statusBadges, compactStatusHtml, iconStatusHtml, inspectorHtml, auraList } from './status-ui.mjs';
 import { passiveGainLabel, getFxTagOptions } from './fx-library.mjs';
 import { applyFxInference, unitElement, ELEMENT_COLORS, skillElement } from './fx-infer.mjs';
@@ -636,6 +637,7 @@ export function createApp(rootEl, opts = {}) {
   const shownEff = new Map(); // 显示态状态（有效属性视图快照；效果揭示拍点才更新该单位）
   let sprintArm = null;      // 冲刺移动待确认格 'col,row'
   let jumpArm = null;        // 右键跳跃待确认格 'col,row'
+  let doorArm = null;        // 关闭房门待确认开门 doorId
   let inspectHover = null;
   let inspectPin = null;     // 右侧收纳签固定查看的友方支援单位（悬停他人时临时让位）
   let unitStyles = {};       // 单位表现风格：我方职业 / 敌方分级（只影响画面与声音）
@@ -734,7 +736,61 @@ export function createApp(rootEl, opts = {}) {
     renderInspector();
   };
   shell.onAllyPin = (unitId) => { inspectPin = unitId; renderInspector(); };
+  let activeStitch = null;
   shell.onReset = () => restart();
+  shell.onMap = () => {
+    const curTheme = activeStitch ? activeStitch.theme : 'chapel-demo';
+    const curCount = activeStitch && activeStitch.roomCount ? activeStitch.roomCount : 3;
+    const curSpread = activeStitch && activeStitch.enemySpread ? activeStitch.enemySpread : 'opposite';
+    const curSeed = activeStitch && activeStitch.seed != null ? activeStitch.seed : 2026;
+    const themeOpts = [
+      `<option value="chapel-demo"${curTheme === 'chapel-demo' ? ' selected' : ''}>固定三层礼拜堂（默认 Demo）</option>`,
+      ...Object.values(CONSTANT_THEMES).map(t =>
+        `<option value="${t.theme}"${curTheme === t.theme ? ' selected' : ''}>${t.name || t.theme}（恒定房间拼接）</option>`),
+    ].join('');
+    const bodyHtml =
+      '<div style="display:flex;flex-direction:column;gap:12px;padding:6px 2px;color:#e5dcc5;font-size:13px">' +
+        '<label style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span>地图主题</span>' +
+          `<select id="stitch-theme" style="flex:1;max-width:240px;background:#14120e;color:#f3e7c9;border:1px solid #5c4b2e;padding:5px 8px;border-radius:3px">${themeOpts}</select></label>` +
+        '<label style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span>拼房数量</span>' +
+          `<select id="stitch-count" style="flex:1;max-width:240px;background:#14120e;color:#f3e7c9;border:1px solid #5c4b2e;padding:5px 8px;border-radius:3px">` +
+            [2, 3, 4].map(n => `<option value="${n}"${curCount === n ? ' selected' : ''}>${n} 间房</option>`).join('') +
+          '</select></label>' +
+        '<label style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span>敌方布阵</span>' +
+          `<select id="stitch-spread" style="flex:1;max-width:240px;background:#14120e;color:#f3e7c9;border:1px solid #5c4b2e;padding:5px 8px;border-radius:3px">` +
+            [['opposite', '两端对向（opposite）'], ['multi-room', '跨多房驻守（multi-room）'], ['same-room', '同房突袭（same-room）']]
+              .map(([v, l]) => `<option value="${v}"${curSpread === v ? ' selected' : ''}>${l}</option>`).join('') +
+          '</select></label>' +
+        '<label style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span>随机种子</span>' +
+          `<input id="stitch-seed" type="text" value="${String(curSeed)}" style="flex:1;max-width:240px;background:#14120e;color:#f3e7c9;border:1px solid #5c4b2e;padding:5px 8px;border-radius:3px"/></label>` +
+        '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:6px">' +
+          '<button id="stitch-random-btn" type="button" style="background:#3a2c16;color:#f6dfab;border:1px solid #c9a45c;padding:6px 14px;border-radius:3px;cursor:pointer;font-weight:700">🎲 随机换图</button>' +
+          '<button id="stitch-apply-btn" type="button" style="background:#5c4520;color:#fff5dc;border:1px solid #e6c67c;padding:6px 14px;border-radius:3px;cursor:pointer;font-weight:700">应用并开战</button>' +
+        '</div>' +
+      '</div>';
+    shell.openPanel('地图主题与随机拼接', bodyHtml);
+    const body = shell.els.panelBody;
+    const applyWith = (seedOverride) => {
+      const th = body.querySelector('#stitch-theme').value;
+      const rc = parseInt(body.querySelector('#stitch-count').value, 10) || 3;
+      const sp = body.querySelector('#stitch-spread').value || 'opposite';
+      const sd = seedOverride != null ? seedOverride : (body.querySelector('#stitch-seed').value.trim() || '1');
+      activeStitch = th === 'chapel-demo' ? null : { theme: th, roomCount: rc, enemySpread: sp, seed: sd };
+      shell.closePanel();
+      if (currentYamlText) loadYaml(currentYamlText, { forceReset: true });
+    };
+    body.querySelector('#stitch-apply-btn')?.addEventListener('click', () => applyWith(null));
+    body.querySelector('#stitch-random-btn')?.addEventListener('click', () => {
+      const thSel = body.querySelector('#stitch-theme');
+      if (thSel.value === 'chapel-demo') {
+        const firstTheme = Object.keys(CONSTANT_THEMES)[0];
+        if (firstTheme) thSel.value = firstTheme;
+      }
+      const nextSeed = Math.floor(Math.random() * 900000) + 100000;
+      body.querySelector('#stitch-seed').value = String(nextSeed);
+      applyWith(nextSeed);
+    });
+  };
   let battleSettings = normalizeBattleSettings();
   try { battleSettings = normalizeBattleSettings(JSON.parse(localStorage.getItem(BATTLE_SETTINGS_KEY))); } catch (_) {}
   const editor = createEditorPanel({
@@ -776,7 +832,7 @@ export function createApp(rootEl, opts = {}) {
       return { branch: 'resume', viewData: currentViewData };
     }
     const block = parseYamlText(text);
-    const encounter = createEncounterScenario(block, opts.encounter, positions);
+    const encounter = createEncounterScenario(block, opts.encounter, positions, activeStitch);
     if (encounter) block.sceneId = encounter.scene.sceneId;
     const scenario = encounter || (isTypicalBlock(block) ? createScenarioData(block) : null);
     const state = readTacticsState();
@@ -1592,6 +1648,39 @@ export function createApp(rootEl, opts = {}) {
       return true;
     }
     const ev = moveEval(hit);
+    const clickedCell = battle.ctx.compiled && hit ? battle.ctx.compiled.cells[hit.row * battle.ctx.compiled.grid.columns + hit.col] : null;
+    const closedDoor = clickedCell && (clickedCell.objectIds || [])
+      .map(id => battle.ctx.compiled.objectsIndex.get(id))
+      .find(o => o && o.kind === 'door' && !o.open);
+    if (closedDoor) {
+      sprintArm = null;
+      const dq = battle.previewOpenDoor(closedDoor.id);
+      if (!dq.ok) {
+        doorArm = null;
+        ui('deny');
+        shell.showLog('🚪 ' + dq.reason, 'warn');
+        sandbox.setHint({ x: hit.col + 0.5, y: hit.row + 0.5 }, dq.reason, 'bad');
+        return true;
+      }
+      if (doorArm !== closedDoor.id) {
+        doorArm = closedDoor.id;
+        ui('lock');
+        shell.showLog('🚪 关闭的房门：再次点击消耗 1 辅助行动点打开', 'act');
+        sandbox.setHint({ x: hit.col + 0.5, y: hit.row + 0.5 }, '🚪 <b>再点一次</b>：消耗 1 辅助行动点开门');
+        return true;
+      }
+      doorArm = null;
+      const opened = battle.openDoor(closedDoor.id);
+      if (!opened.ok) { ui('deny'); shell.showLog('🚪 ' + opened.reason, 'warn'); return true; }
+      ui('confirm');
+      currentViewData.scene = battle.ctx.scene;
+      sandbox.setHint(null);
+      refreshBattle();
+      idleOverlay();
+      shell.showLog('🚪 已消耗 1 辅助行动点打开房门', 'act');
+      return true;
+    }
+    doorArm = null;
     if (ev.ok) { sprintArm = null; doMove(hit.col, hit.row); return true; }
     if (ev.sprint) {
       if (!ev.armed) { sprintArm = ev.key; ui('lock'); sandbox.refreshHover(); return true; }
@@ -1853,7 +1942,7 @@ export function createApp(rootEl, opts = {}) {
       setTimeout(() => { if (performance.now() >= endArmedUntil && battle && isHeroTurn()) renderCommand(); }, 2300);
       return;
     }
-    endArmedUntil = 0; aim = null; pending = null; sprintArm = null; jumpArm = null;
+    endArmedUntil = 0; aim = null; pending = null; sprintArm = null; jumpArm = null; doorArm = null;
     sandbox.getUnitView()?.clearPredict();
     ui('endTurn');
     sandbox.setPreview(null); sandbox.setHint(null);
@@ -1997,7 +2086,7 @@ export function createApp(rootEl, opts = {}) {
     afterHeroAction();
   }
   function afterHeroAction() {
-    sprintArm = null; jumpArm = null;
+    sprintArm = null; jumpArm = null; doorArm = null;
     syncShown();
     setBusy(false);
     const snap = battle.snapshot();

@@ -30,6 +30,7 @@ const KIND_RULES = {
   chapelDoor: { blocksMovement: false, blocksProjectile: false, blocksVision: false, decor: true },
   banner:     { blocksMovement: false, blocksProjectile: false, blocksVision: false, lowObstacle: false, decor: true },
   rubble:     { blocksMovement: false, blocksProjectile: false, blocksVision: false, lowObstacle: false, decor: true },
+  water:      { blocksMovement: false, blocksProjectile: false, blocksVision: false, lowObstacle: false, decor: true },
   tree:       { blocksMovement: true,  blocksProjectile: true,  blocksVision: true,  lowObstacle: false, artOnly: true },
   boulder:    { blocksMovement: true,  blocksProjectile: true,  blocksVision: true,  lowObstacle: false, artOnly: true },
   crystal:    { blocksMovement: true,  blocksProjectile: true,  blocksVision: true,  lowObstacle: false, artOnly: true },
@@ -168,7 +169,10 @@ export function compileScene(scene) {
   }
   return { grid: { columns, rows, metersPerCell }, cells, artJson, objectsIndex, style: scene.style || null,
     evacuationZone: scene.evacuationZone ? { ...scene.evacuationZone } : null,
-    floor: hasFloor ? scene.floor.map(f => ({ ...f })) : null };
+    floor: hasFloor ? scene.floor.map(f => ({ ...f })) : null,
+    regions: Array.isArray(scene.regions) ? scene.regions.map(r => ({ ...r, bounds: r.bounds ? { ...r.bounds } : null })) : null,
+    seams: Array.isArray(scene.seams) ? scene.seams.map(s => ({ ...s })) : null,
+    stitchMeta: scene.stitchMeta ? { ...scene.stitchMeta } : null };
 }
 
 export function isLowObstacleKind(kind) { return !!KIND_RULES[kind]?.lowObstacle; }

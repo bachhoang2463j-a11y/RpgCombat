@@ -136,4 +136,256 @@ async function p05(m) {
   return { cases };
 }
 
-export const groups = { 'T05-01': { run: deps => p05(deps.modules) } };
+async function p05Stitch(m) {
+  const { generation, scene: sceneModule } = m;
+  const cases = [];
+
+  const mkRoom = (roomId, w, h, ports, extraObjects = []) => ({
+    roomId, theme: 'tavern', name: roomId,
+    size: { width: w, height: h },
+    floor: [{ col: 0, row: 0, width: w, height: h }],
+    objects: [
+      { id: 'tbl', kind: 'lowCounter', bounds: { col: Math.floor(w / 2) - 1, row: Math.floor(h / 2) - 1, width: 2, height: 1 }, side: 'w', facing: 90 },
+      { id: 'lamp', kind: 'light', at: { col: 2.5, row: 2.5 } },
+      ...extraObjects,
+    ],
+    ports,
+    spawnZones: [{ col: 1, row: 1, width: 4, height: 3 }],
+    evacSlots: [{ col: w - 3, row: h - 3, width: 2, height: 2 }],
+  });
+
+  const sample = mkRoom('rot-test', 12, 10, [
+    { id: 'p-n', side: 'N', offset: 4, tier: 'indoor' },
+    { id: 'p-e', side: 'E', offset: 3, tier: 'indoor' },
+  ]);
+  const r1 = generation.rotateRoomTemplate(sample, 1);
+  const r4 = generation.rotateRoomTemplate(sample, 4);
+  cases.push(ok('T05-STITCH-01 四向 90° 旋转同步变换尺寸/端口/物件朝向且 4 次还原',
+    r1.size.width === 10 && r1.size.height === 12 &&
+    r1.ports[0].side === 'E' && r1.ports[1].side === 'S' &&
+    r1.objects[0].side === 'n' && r1.objects[0].facing === 180 &&
+    JSON.stringify(r4) === JSON.stringify(sample),
+    JSON.stringify({ r1Size: r1.size, r1Ports: r1.ports })));
+
+  const indoorLib = [
+    mkRoom('r-a', 14, 12, [{ id: 'n', side: 'N', offset: 5, tier: 'indoor' }, { id: 's', side: 'S', offset: 5, tier: 'indoor' }, { id: 'e', side: 'E', offset: 4, tier: 'indoor' }]),
+    mkRoom('r-b', 12, 12, [{ id: 'n', side: 'N', offset: 4, tier: 'indoor' }, { id: 'e', side: 'E', offset: 4, tier: 'indoor' }, { id: 'w', side: 'W', offset: 4, tier: 'indoor' }]),
+    mkRoom('r-c', 16, 12, [{ id: 'w', side: 'W', offset: 4, tier: 'indoor' }, { id: 'e', side: 'E', offset: 4, tier: 'indoor' }, { id: 's', side: 'S', offset: 6, tier: 'indoor' }]),
+  ];
+
+  const a = generation.stitchConstantRooms({ theme: 'tavern', roomsLibrary: indoorLib, seed: 2026, roomCount: 3, seamGap: 0, enemySpread: 'multi-room' });
+  const b = generation.stitchConstantRooms({ theme: 'tavern', roomsLibrary: indoorLib, seed: 2026, roomCount: 3, seamGap: 0, enemySpread: 'multi-room' });
+  const recompiled = sceneModule.compileScene(a.scene);
+  cases.push(ok('T05-STITCH-02 同种子 100% 复现、室内默认关门与门后暗雾标记、2×2 连通与出生撤离互斥',
+    JSON.stringify(a.scene) === JSON.stringify(b.scene) &&
+    a.connectivity.ok && recompiled.cells.length === a.scene.grid.columns * a.scene.grid.rows &&
+    a.scene.stitchMeta.playerSpawnRoomId !== a.scene.stitchMeta.evacRoomId &&
+    a.scene.seams.length === 2 &&
+    a.scene.seams.every(s => s.doorState === 'closed' && s.fogBehindClosedDoor === true && s.doorObjectId),
+    JSON.stringify({ meta: a.scene.stitchMeta, seams: a.scene.seams })));
+
+  const topologies = new Set();
+  let allValid = true;
+  for (let s = 1; s <= 24; s++) {
+    const rc = (s % 3) + 2;
+    const res = generation.stitchConstantRooms({
+      theme: 'tavern', roomsLibrary: indoorLib, seed: 'seed-' + s, roomCount: rc,
+      seamGap: s % 2 === 0 ? 2 : 0, enemySpread: s % 3 === 0 ? 'opposite' : 'multi-room',
+    });
+    const meta = res.scene.stitchMeta;
+    if (!res.connectivity.ok || meta.playerSpawnRoomId === meta.evacRoomId) allValid = false;
+    if (rc <= indoorLib.length && new Set(meta.roomIds).size !== rc) allValid = false;
+    topologies.add(res.scene.grid.columns + 'x' + res.scene.grid.rows + ':' + meta.roomIds.join('/') + ':' + meta.turns.join(','));
+  }
+  cases.push(ok('T05-STITCH-03 24 组多尺寸种子全通过 2×2 连通、去重优先/超库复用、L/Z 回退与多样性',
+    allValid && topologies.size >= 10,
+    JSON.stringify({ allValid, distinctTopologies: topologies.size })));
+
+  const outdoorLib = [
+    mkRoom('st-1', 16, 14, [{ id: 'n', side: 'N', offset: 5, tier: 'outdoor' }, { id: 's', side: 'S', offset: 5, tier: 'outdoor' }, { id: 'e', side: 'E', offset: 4, tier: 'outdoor' }]),
+    mkRoom('st-2', 16, 16, [{ id: 'n', side: 'N', offset: 5, tier: 'outdoor' }, { id: 's', side: 'S', offset: 5, tier: 'outdoor' }, { id: 'w', side: 'W', offset: 5, tier: 'outdoor' }]),
+  ];
+  const outRes = generation.stitchConstantRooms({
+    theme: 'street', roomsLibrary: outdoorLib, seed: 88, rooms: ['st-1', 'st-2'], seamGap: 0, groundMaterial: 'street', enemySpread: 'opposite',
+  });
+  cases.push(ok('T05-STITCH-04 室外 6 格口无缝直连无门无暗雾、显式 rooms 顺序生效且 opposite 选最远房',
+    outRes.connectivity.ok &&
+    outRes.scene.stitchMeta.roomIds[0] === 'st-1' && outRes.scene.stitchMeta.roomIds[1] === 'st-2' &&
+    outRes.scene.seams[0].doorObjectId === null && outRes.scene.seams[0].fogBehindClosedDoor === false &&
+    outRes.scene.stitchMeta.enemyRoomIds.length === 1 &&
+    outRes.scene.stitchMeta.enemyRoomIds[0] !== outRes.scene.stitchMeta.playerSpawnRoomId,
+    JSON.stringify({ meta: outRes.scene.stitchMeta, seam: outRes.scene.seams[0] })));
+
+  return { cases };
+}
+
+async function p05M2(m) {
+  const { generation, parser } = m;
+  const cases = [];
+
+  const demo = generation.generateStitchedEncounter({ theme: 'chapel-demo' });
+  cases.push(ok('T05-M2-01 chapel-demo 预设保留固定三层礼拜堂 24×44 零改动',
+    demo.ok && demo.preset === 'chapel-demo' && demo.scene.sceneId === 'sc-chapel' &&
+    demo.scene.grid.columns === 24 && demo.scene.grid.rows === 44,
+    JSON.stringify({ preset: demo.preset, grid: demo.scene.grid })));
+
+  const roster = [
+    unit('h1', 'hero'), unit('h2', 'hero'), unit('h3', 'hero'), unit('h4', 'hero'),
+    unit('e1', 'enemy', { width: 2, height: 2 }), unit('e2', 'enemy', { width: 2, height: 2 }),
+    unit('e3', 'enemy'), unit('e4', 'enemy'), unit('e5', 'enemy'), unit('e6', 'enemy'),
+  ];
+  let allPassed = true;
+  const topologies = new Set();
+  for (let s = 1; s <= 20; s++) {
+    const rc = (s % 3) + 2;
+    const res = generation.generateStitchedEncounter({
+      theme: 'chapel', seed: 1000 + s * 31, roomCount: rc, units: roster, enemySpread: s % 2 === 0 ? 'multi-room' : 'opposite',
+    });
+    const meta = res.scene.stitchMeta;
+    const placedCount = Object.keys(res.placementsById || {}).length;
+    if (!res.ok || !res.connectivity.ok || meta.playerSpawnRoomId === meta.evacRoomId || placedCount !== roster.length) {
+      allPassed = false;
+      break;
+    }
+    topologies.add(meta.roomIds.join('/') + ':' + meta.turns.join(','));
+  }
+  cases.push(ok('T05-M2-02 礼拜堂主题 20 组随机种子（含 2×2 大怪全阵容）全通过拼接、2×2 连通与合法布阵',
+    allPassed && topologies.size >= 10,
+    JSON.stringify({ allPassed, distinctTopologies: topologies.size })));
+
+  const multi = generation.generateStitchedEncounter({ theme: 'chapel', seed: 555, roomCount: 3, units: roster, enemySpread: 'multi-room' });
+  const same = generation.generateStitchedEncounter({ theme: 'chapel', seed: 555, roomCount: 3, units: roster, enemySpread: 'same-room' });
+  const roomOf = (scene, pos) => scene.regions.find(r =>
+    pos.col >= r.bounds.col && pos.col < r.bounds.col + r.bounds.width &&
+    pos.row >= r.bounds.row && pos.row < r.bounds.row + r.bounds.height)?.id;
+  const multiEnemyRooms = new Set(roster.filter(u => u.side === 'enemy').map(u => roomOf(multi.scene, multi.placementsById[u.id])));
+  const sameEnemyRooms = new Set(roster.filter(u => u.side === 'enemy').map(u => roomOf(same.scene, same.placementsById[u.id])));
+  cases.push(ok('T05-M2-03 enemySpread 模式生效：multi-room 跨多房驻守，same-room 含我方同房突袭',
+    multi.ok && same.ok &&
+    multiEnemyRooms.size >= 2 && !multiEnemyRooms.has(multi.scene.stitchMeta.playerSpawnRoomId) &&
+    sameEnemyRooms.has(same.scene.stitchMeta.playerSpawnRoomId),
+    JSON.stringify({ multiEnemyRooms: [...multiEnemyRooms], sameEnemyRooms: [...sameEnemyRooms], playerRoom: same.scene.stitchMeta.playerSpawnRoomId })));
+
+  const yamlText = `
+meta:
+  场景: sc-tavern-01
+  theme: chapel
+  seed: 7788
+  roomCount: 3
+  rooms:
+    - chapel-entry
+    - chapel-nave
+    - chapel-hall
+  enemySpread: multi-room
+我方: []
+敌方: []
+`;
+  const parsed = parser.parseYamlCombatBlock(parser.parseYamlText(yamlText));
+  const sc = parsed && parsed.stitchConfig;
+  cases.push(ok('T05-M2-04 YAML 解析完整提取 S16 五个拼接入口字段',
+    !!sc && sc.theme === 'chapel' && Number(sc.seed) === 7788 && sc.roomCount === 3 &&
+    Array.isArray(sc.rooms) && sc.rooms.length === 3 && sc.rooms[1] === 'chapel-nave' && sc.enemySpread === 'multi-room',
+    JSON.stringify(sc)));
+
+  return { cases };
+}
+
+async function p05M3(m) {
+  const { generation, scene: sceneModule } = m;
+  const mapArt = await import('../../../tactics/src/map-art.mjs');
+  const chapelArt = await import('../../../tactics/src/chapel-art.mjs');
+  const cases = [];
+
+  const demo = generation.generateStitchedEncounter({ theme: 'chapel-demo' });
+  const demoSvg = mapArt.renderSceneArt(demo.compiled.artJson, demo.compiled);
+  const stitched = generation.generateStitchedEncounter({ theme: 'chapel', seed: 3030, roomCount: 3 });
+  const fogIdsBefore = chapelArt.computeFoggedRoomIds(stitched.compiled);
+  const stitchedSvg = mapArt.renderSceneArt(stitched.compiled.artJson, stitched.compiled);
+  cases.push(ok('T05-M3-01 chapel-demo 零暗雾零退化，拼接礼拜堂闭合门渲染暗雾遮罩与门扇',
+    demoSvg.includes('<svg') && !demoSvg.includes('stitch-room-fog') &&
+    fogIdsBefore.length === 2 && stitchedSvg.includes('stitch-room-fog') && stitchedSvg.includes('stitch-door-closed'),
+    JSON.stringify({ fogIdsBefore, hasDoorClosed: stitchedSvg.includes('stitch-door-closed') })));
+
+  // 打开与我方出生房相连的一扇门，对应房间暗雾立即解除
+  const playerRoom = stitched.scene.stitchMeta.playerSpawnRoomId;
+  const adjSeam = stitched.scene.seams.find(s => s.roomA === playerRoom || s.roomB === playerRoom);
+  const openedScene = structuredClone(stitched.scene);
+  const doorObj = openedScene.objects.find(o => o.id === adjSeam.doorObjectId);
+  doorObj.open = true;
+  const openedCompiled = sceneModule.compileScene(openedScene);
+  const fogIdsAfter = chapelArt.computeFoggedRoomIds(openedCompiled);
+  const openedSvg = mapArt.renderSceneArt(openedCompiled.artJson, openedCompiled);
+  cases.push(ok('T05-M3-02 推开室内连接门后，对应后方房间暗雾遮罩立即解除并渲染开门态',
+    fogIdsAfter.length === fogIdsBefore.length - 1 && openedSvg.includes('stitch-door-open'),
+    JSON.stringify({ fogIdsBefore, fogIdsAfter })));
+
+  const pluginThemes = ['chapel', 'tavern', 'street', 'cave'];
+  const rendered = pluginThemes.map(style => {
+    const mini = {
+      sceneId: 'sc-art-' + style, style,
+      grid: { columns: 10, rows: 10, metersPerCell: 1 },
+      ground: { material: 'stone' },
+      floor: [{ col: 1, row: 1, width: 8, height: 8 }],
+      objects: [
+        { id: 't1', kind: 'table', bounds: { col: 2, row: 2, width: 2, height: 1 } },
+        { id: 'c1', kind: 'lowCounter', bounds: { col: 5, row: 2, width: 2, height: 1 } },
+        { id: 'b1', kind: 'boulder', bounds: { col: 2, row: 5, width: 1, height: 1 } },
+        { id: 'cr1', kind: 'crystal', bounds: { col: 4, row: 5, width: 1, height: 1 } },
+        { id: 'cf1', kind: 'campfire', at: { col: 6.5, row: 6.5 } },
+      ],
+    };
+    const comp = sceneModule.compileScene(mini);
+    return { style, svg: mapArt.renderSceneArt(comp.artJson, comp) };
+  });
+  const distinctSvgs = new Set(rendered.map(r => r.svg)).size;
+  cases.push(ok('T05-M3-03 四大主题样式插件（chapel/tavern/street/cave）均输出独立有效底图与通用物件',
+    rendered.every(r => r.svg.includes('<svg') && r.svg.includes('table-prop') && r.svg.includes('crystal-prop') && r.svg.includes('campfire-prop')) &&
+    distinctSvgs === 4,
+    JSON.stringify({ distinctSvgs })));
+
+  return { cases };
+}
+
+async function p05M4(m) {
+  const { generation } = m;
+  const mapArt = await import('../../../tactics/src/map-art.mjs');
+  const cases = [];
+
+  const roster = [
+    unit('h1', 'hero'), unit('h2', 'hero'), unit('h3', 'hero'), unit('h4', 'hero'),
+    unit('e1', 'enemy', { width: 2, height: 2 }), unit('e2', 'enemy', { width: 2, height: 2 }),
+    unit('e3', 'enemy'), unit('e4', 'enemy'), unit('e5', 'enemy'), unit('e6', 'enemy'),
+  ];
+
+  for (const [theme, expectedRooms] of [['tavern', 5], ['street', 5], ['cave', 5], ['wilderness', 5], ['manor', 5]]) {
+    const cfg = generation.CONSTANT_THEMES[theme];
+    let okAll = Boolean(cfg && cfg.rooms.length === expectedRooms);
+    const topos = new Set();
+    let sampleSvg = '';
+    for (let s = 1; s <= 20 && okAll; s++) {
+      const rc = (s % 3) + 2; // 2, 3, 4
+      const res = generation.generateStitchedEncounter({ theme, seed: theme + '-' + (s * 43), roomCount: rc, units: roster });
+      const meta = res.scene.stitchMeta;
+      if (!res.ok || !res.connectivity.ok || meta.playerSpawnRoomId === meta.evacRoomId || Object.keys(res.placementsById).length !== roster.length) {
+        okAll = false;
+        break;
+      }
+      if (new Set(meta.roomIds).size !== rc) { okAll = false; break; }
+      topos.add(meta.roomIds.join('/') + ':' + meta.turns.join(','));
+      if (s === 1) sampleSvg = mapArt.renderSceneArt(res.compiled.artJson, res.compiled);
+    }
+    cases.push(ok('T05-M4-' + theme + ' 5间恒定房间 20 组随机种子（2~4房+2×2大怪全阵容）全通过连通、去重、布阵与底图渲染',
+      okAll && topos.size >= 12 && sampleSvg.includes('<svg'),
+      JSON.stringify({ theme, roomCount: cfg?.rooms?.length, okAll, distinctTopologies: topos.size })));
+  }
+
+  return { cases };
+}
+
+export const groups = {
+  'T05-01': { run: deps => p05(deps.modules) },
+  'T05-STITCH': { run: deps => p05Stitch(deps.modules) },
+  'T05-M2': { run: deps => p05M2(deps.modules) },
+  'T05-M3': { run: deps => p05M3(deps.modules) },
+  'T05-M4': { run: deps => p05M4(deps.modules) },
+};

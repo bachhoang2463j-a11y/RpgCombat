@@ -97,6 +97,26 @@ description: 网页技能特效（SVG/CSS/Canvas/Web Audio）制作规范：先�
 - **双轨运动同源同步**：
   - 当 SVG 贝塞尔光轨与 Canvas 粒子轨迹同场飞向目标时，必须使用共享控制点的贝塞尔求值函数（`flyBezier(a, ctrl, b)`），严禁一方自定义曲率、另一方按默认垂直挑高 `fly()` 计算造成轨道分离。
 
+### 本地素材库（WebM 特效与 Octopath 战斗音效）
+动手设计新特效前，先查本地现成资产再决定自绘范围，优先「WebM 主视觉 + SVG 战术范围原语 + 真音分拍」三层融合：
+
+| 素材类型 | 本地目录与索引 | 规模与特点 | 调用注意事项 |
+|---|---|---|---|
+| **WebM 透明视频特效** | 目录：`技能特效【PNG序列】/技能特效【PNG序列】/webm_outputs/`<br>索引：`webm_effects_index.md`（及 `.json`） | `001`–`500` 共 498 个实存 `.webm`（缺 `156`/`157`），VP9 Alpha 透明通道，**全量无音轨** | 1. 先查 `webm_effects_index.md` 按分类/色调/时长选号，避开或滤色处理标注黑底/裁边项<br>2. 用外层容器 `rotate(angleDeg) scaleY(scaleY)` + `mix-blend-mode:screen` 对齐战棋朝向与地面透视<br>3. `onended`/`onerror` 必须暂停并清空 `src` 释放节点 |
+| **Octopath 战斗实录音效** | 目录：`资源/octopath-battle-sfx/`<br>子目录：`Abilities/Abilities/`、`Attack_Sounds/ATK/`、`Boss/Boss/`、`Damage/Damage/`、`Enemy/Enemy/`、`Battle_Sound_Effects/generic/`、`Miscellaneous/` | 覆盖 Boss 专属技（如 `nagiharai` 横扫、`hukitobasu` 击飞、`windslash` 风斩）、元素前摇/爆发（`omen_ice`/`ice3`/`ice4`）与受击细分（`slash`/`tukisasu`/`blow`/`ice`） | 1. 文件名普遍含 `#`、`;`、空格，浏览器侧拼接相对路径**必须逐段 `encodeURIComponent(seg)`**，否则 `#` 会被截断为锚点报 404<br>2. 同音并发叠播用 `baseAudio.cloneNode()`，并同步遵守 L1 (`0.22–0.38`) / L2–L4 (`0.50–0.75`) 音量分级 |
+
+### 战棋线新特效制作与移植方法（WebM + 真音 + 原语融合流）
+1. **读盘对齐再出方案**：先读棋盘比例（`PX = 50px/m`、占格尺寸、单位 `ground`/`billboard` 结构）与目标角色已有技能（尤其是 Charge 大招量级），先出分拍表（量级、范围、WebM 编号、音效路径、SVG 兜底），经用户确认后再写代码。
+2. **工作台安全研发**：在 `tactics/vfx-workbench.mjs`（配套 `tactics/vfx-template.html`，双击 `tactics/启动工作台.bat` 启动 `8127` 本地静态服务以加载本地 WebM/WAV）或复制 `tactics/demo-skill-vfx-template.html` 编写 `CUSTOM_FX_ENTRIES` 与 `CARDS`，不改空白母版与正式工程。
+3. **三层分工画法**：
+   - **WebM 层**：负责高质感笔触、刀光、冰晶、气浪与爆裂核心；
+   - **SVG / 粒子原语层**（`runeHtml`、`ringHtml`、`orbHtml`、`particles`、自定义扇形/射界/爪痕）：负责精确传达战术范围（如直线 `6m×2m` 射界带、`120°/4m` 扇形预警、半径 `3m` 爆区）并作为视频加载慢/离线时的视觉兜底；
+   - **真音层**：按「前摇 → 爆发/挥击 → 逐目标受击 → 余韵」四拍精准错峰叠音。
+4. **冲撞 / 位移类演出防卡顿铁律**：
+   - 正式版冲撞技能必须走导演标准位移通路 `ctx.playCharge(onContact)`（由底层连续 rAF 路径插值驱动）；
+   - Demo 态模拟位移时也必须使用 `ctx.tween(ms, k => ...)` 做连续帧插值，**严禁用稀疏 `ctx.after()` 步进循环反复 `setDisplayPos` 造成肉眼跳格卡顿**。
+5. **预算校验与正式移植**：条目必须声明 `grade`、`timeline`、`cues`、`prepareKeys()` 并通过工作台 `checkBudget`；定稿后将本地相对路径切换为 `ASSET_BASE` 托管资产，把条目对象迁入 `tactics/src/fx-library.mjs` 的 `DEFAULT_FX_ENTRIES` 并在对局 YAML 绑定 `fxTag`。
+
 ### 项目技术参考（按需读取）
 先查当前特效原语，再按本轮任务读取对应参考；不一次性加载全部资料，也不每轮重新联网检索。
 

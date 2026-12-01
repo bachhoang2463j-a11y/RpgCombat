@@ -9,6 +9,7 @@
 
 import { compileScene } from './scene.mjs';
 import { renderSceneArt } from './map-art.mjs';
+import { hasThemeArtPlugin } from './chapel-art.mjs';
 import { screenToWorld, screenToGrid, zoomAtPose, focusPose, fitPose, createPose, createGesture } from './camera.mjs';
 import { buildOccupancyIndex, unitAt, unitCenter } from './geometry.mjs';
 import { createUnitView } from './unit-view.mjs';
@@ -324,7 +325,7 @@ export function createSandbox(rootEl, deps = {}) {
   // 底图：礼拜堂画法以 <img> 承载 SVG（一次栅格化，平移缩放只走合成，不重跑滤镜）
   function setArt() {
     const svg = renderSceneArt(compiled.artJson, compiled);
-    if (compiled.style === 'chapel') {
+    if (hasThemeArtPlugin(compiled.style)) {
       dom.art.innerHTML = '<img alt="" draggable="false" style="display:block;width:' + worldW + 'px;height:' + worldH + 'px;pointer-events:none;user-select:none" src="data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg) + '">';
     } else dom.art.innerHTML = svg;
   }

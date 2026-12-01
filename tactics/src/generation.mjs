@@ -3,6 +3,7 @@
 // ==========================================
 
 import { cellAt, compileScene } from './scene.mjs';
+import { CHAPEL_SCENE, CHAPEL_THEME_CONFIG, TAVERN_THEME_CONFIG, STREET_THEME_CONFIG, CAVE_THEME_CONFIG, WILDERNESS_THEME_CONFIG, MANOR_THEME_CONFIG } from './chapel-scene.mjs';
 import { occupiedCells, cellKey, unitCenter } from './geometry.mjs';
 
 const THEMES = {
@@ -494,6 +495,577 @@ export function generateEncounter({ theme = 'stone', size, seed, sceneId = 'gene
     return { ...formation, scene, compiled: compileScene(scene) };
   }
   return last;
+}
+
+// ==========================================
+// S16 主题恒定房间拼接内核（M1：四向旋转 / 两档端口 / 碰撞回退 / 2×2 连通 / 出生撤离互斥）
+// ==========================================
+
+export const PORT_WIDTHS = Object.freeze({ indoor: 4, outdoor: 6 });
+const CARDINAL_SIDES = ['N', 'E', 'S', 'W'];
+const OPPOSITE_SIDE = { N: 'S', S: 'N', E: 'W', W: 'E' };
+const NON_BLOCKING_STITCH_KINDS = new Set(['carpet', 'light', 'dais', 'apse', 'chapelDoor', 'banner', 'rubble', 'campfire', 'door']);
+
+function hashStitchSeed(seed) {
+  if (typeof seed === 'number' && Number.isFinite(seed)) return seed >>> 0;
+  const str = String(seed ?? '0');
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function rotateSideOnce(side) {
+  if (!side) return side;
+  const upper = String(side).toUpperCase();
+  const idx = CARDINAL_SIDES.indexOf(upper);
+  if (idx < 0) return side;
+  const next = CARDINAL_SIDES[(idx + 1) % 4];
+  return side === upper ? next : next.toLowerCase();
+}
+
+function rotateRectOnce(r, height) {
+  return { col: height - (r.row + r.height), row: r.col, width: r.height, height: r.width };
+}
+
+function rotatePointOnce(pt, height) {
+  return { col: height - pt.row, row: pt.col };
+}
+
+function portBoundaryStrip(port, size) {
+  const pw = PORT_WIDTHS[port.tier];
+  if (!pw) throw new Error('未知端口档位: ' + port.tier);
+  if (port.side === 'N') return { col: port.offset, row: 0, width: pw, height: 1 };
+  if (port.side === 'S') return { col: port.offset, row: size.height - 1, width: pw, height: 1 };
+  if (port.side === 'W') return { col: 0, row: port.offset, width: 1, height: pw };
+  if (port.side === 'E') return { col: size.width - 1, row: port.offset, width: 1, height: pw };
+  throw new Error('未知端口朝向: ' + port.side);
+}
+
+function rotatePortOnce(port, size) {
+  const strip = rotateRectOnce(portBoundaryStrip(port, size), size.height);
+  const side = rotateSideOnce(port.side);
+  const offset = (side === 'N' || side === 'S') ? strip.col : strip.row;
+  return { ...port, side, offset };
+}
+
+// 顺时针 90° 四向旋转（不做镜像），同步变换 floor / objects / ports / spawnZones / evacSlots
+export function rotateRoomTemplate(room, turns = 0) {
+  const steps = ((turns % 4) + 4) % 4;
+  let cur = {
+    ...room,
+    size: { width: room.size.width, height: room.size.height },
+    floor: (room.floor || []).map(r => ({ ...r })),
+    objects: (room.objects || []).map(o => {
+      const copy = { ...o };
+      if (o.bounds) copy.bounds = { ...o.bounds };
+      if (o.at) copy.at = { ...o.at };
+      if (o.cells) copy.cells = o.cells.map(c => ({ ...c }));
+      return copy;
+    }),
+    ports: (room.ports || []).map(p => ({ ...p })),
+    spawnZones: (room.spawnZones || []).map(r => ({ ...r })),
+    evacSlots: (room.evacSlots || []).map(r => ({ ...r })),
+  };
+  for (let s = 0; s < steps; s++) {
+    const H = cur.size.height;
+    const prevSize = cur.size;
+    cur = {
+      ...cur,
+      size: { width: prevSize.height, height: prevSize.width },
+      floor: cur.floor.map(r => rotateRectOnce(r, H)),
+      objects: cur.objects.map(o => {
+        const next = { ...o };
+        if (o.bounds) next.bounds = rotateRectOnce(o.bounds, H);
+        if (o.at) next.at = rotatePointOnce(o.at, H);
+        if (o.cells) next.cells = o.cells.map(c => ({ col: H - 1 - c.row, row: c.col }));
+        if (o.side) next.side = rotateSideOnce(o.side);
+        if (typeof o.facing === 'number') next.facing = (o.facing + 90) % 360;
+        return next;
+      }),
+      ports: cur.ports.map(p => rotatePortOnce(p, prevSize)),
+      spawnZones: cur.spawnZones.map(r => rotateRectOnce(r, H)),
+      evacSlots: cur.evacSlots.map(r => rotateRectOnce(r, H)),
+    };
+  }
+  return cur;
+}
+
+function shuffleDeterministic(list, rng) {
+  const arr = list.slice();
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function stitchRectsCollide(a, b, pad = 0) {
+  return !(
+    a.col + a.width + pad <= b.col ||
+    b.col + b.width + pad <= a.col ||
+    a.row + a.height + pad <= b.row ||
+    b.row + b.height + pad <= a.row
+  );
+}
+
+function computeAlignedRoomOrigin(prevBox, prevPort, nextRoom, nextPort, effectiveGap) {
+  if (prevPort.side === 'E') return { col: prevBox.col + prevBox.width + effectiveGap, row: prevBox.row + prevPort.offset - nextPort.offset };
+  if (prevPort.side === 'W') return { col: prevBox.col - effectiveGap - nextRoom.size.width, row: prevBox.row + prevPort.offset - nextPort.offset };
+  if (prevPort.side === 'S') return { col: prevBox.col + prevPort.offset - nextPort.offset, row: prevBox.row + prevBox.height + effectiveGap };
+  return { col: prevBox.col + prevPort.offset - nextPort.offset, row: prevBox.row - effectiveGap - nextRoom.size.height };
+}
+
+function resolveSeamDoorMode(portA, portB) {
+  if (portA.tier === 'outdoor' || portB.tier === 'outdoor') return 'none';
+  if (portA.door === 'none' || portB.door === 'none') return 'none';
+  if (portA.door === 'open' || portB.door === 'open') return 'open';
+  return 'closed';
+}
+
+function buildSeamGeometry(prevBox, prevPort, effectiveGap, doorMode, seamIndex) {
+  const pw = PORT_WIDTHS[prevPort.tier];
+  const vertical = prevPort.side === 'N' || prevPort.side === 'S';
+  let floorRect = null;
+  if (effectiveGap > 0) {
+    if (prevPort.side === 'E') floorRect = { col: prevBox.col + prevBox.width, row: prevBox.row + prevPort.offset, width: effectiveGap, height: pw };
+    else if (prevPort.side === 'W') floorRect = { col: prevBox.col - effectiveGap, row: prevBox.row + prevPort.offset, width: effectiveGap, height: pw };
+    else if (prevPort.side === 'S') floorRect = { col: prevBox.col + prevPort.offset, row: prevBox.row + prevBox.height, width: pw, height: effectiveGap };
+    else floorRect = { col: prevBox.col + prevPort.offset, row: prevBox.row - effectiveGap, width: pw, height: effectiveGap };
+  }
+  const objects = [];
+  let doorObjectId = null;
+  if (prevPort.tier === 'indoor' && doorMode !== 'none' && floorRect) {
+    doorObjectId = 'seam-door-' + seamIndex;
+    const open = doorMode === 'open';
+    const mid = Math.floor(effectiveGap / 2);
+    if (vertical) {
+      const doorRow = floorRect.row + mid;
+      objects.push(
+        { id: 'seam-jamb-w-' + seamIndex, kind: 'wall', bounds: { col: floorRect.col, row: doorRow, width: 1, height: 1 } },
+        { id: doorObjectId, kind: 'door', bounds: { col: floorRect.col + 1, row: doorRow, width: 2, height: 1 }, open },
+        { id: 'seam-jamb-e-' + seamIndex, kind: 'wall', bounds: { col: floorRect.col + 3, row: doorRow, width: 1, height: 1 } },
+      );
+    } else {
+      const doorCol = floorRect.col + mid;
+      objects.push(
+        { id: 'seam-jamb-n-' + seamIndex, kind: 'wall', bounds: { col: doorCol, row: floorRect.row, width: 1, height: 1 } },
+        { id: doorObjectId, kind: 'door', bounds: { col: doorCol, row: floorRect.row + 1, width: 1, height: 2 }, open },
+        { id: 'seam-jamb-s-' + seamIndex, kind: 'wall', bounds: { col: doorCol, row: floorRect.row + 3, width: 1, height: 1 } },
+      );
+    }
+  }
+  return { floorRect, objects, doorObjectId };
+}
+
+// 连续 2×2 BFS 连通校验（将所有门视为开启态以验证结构通路）
+export function verifyTwoByTwoConnectivity(scene, placedRooms) {
+  const { columns, rows } = scene.grid;
+  const blocked = new Uint8Array(columns * rows);
+  blocked.fill(1);
+  for (const f of scene.floor || []) {
+    for (let dy = 0; dy < f.height; dy++) {
+      for (let dx = 0; dx < f.width; dx++) {
+        blocked[(f.row + dy) * columns + (f.col + dx)] = 0;
+      }
+    }
+  }
+  for (const o of scene.objects || []) {
+    if (!o.bounds || NON_BLOCKING_STITCH_KINDS.has(o.kind)) continue;
+    for (let dy = 0; dy < o.bounds.height; dy++) {
+      for (let dx = 0; dx < o.bounds.width; dx++) {
+        blocked[(o.bounds.row + dy) * columns + (o.bounds.col + dx)] = 1;
+      }
+    }
+  }
+  const canStand2x2 = (c, r) =>
+    c >= 0 && r >= 0 && c + 1 < columns && r + 1 < rows &&
+    !blocked[r * columns + c] && !blocked[r * columns + c + 1] &&
+    !blocked[(r + 1) * columns + c] && !blocked[(r + 1) * columns + c + 1];
+
+  const findSeed = (zones) => {
+    for (const z of zones || []) {
+      for (let r = z.row; r <= z.row + z.height - 2; r++) {
+        for (let c = z.col; c <= z.col + z.width - 2; c++) {
+          if (canStand2x2(c, r)) return { col: c, row: r };
+        }
+      }
+    }
+    return null;
+  };
+
+  const start = placedRooms.length > 0 ? findSeed(placedRooms[0].spawnZones) : null;
+  if (!start) {
+    return { ok: false, reason: 'no-start-2x2', reachableRooms: [], unreachableRooms: placedRooms.map(r => r.instanceId), evacReachable: false };
+  }
+
+  const visited = new Uint8Array(columns * rows);
+  const queue = [start];
+  visited[start.row * columns + start.col] = 1;
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head];
+    for (const [dc, dr] of dirs) {
+      const nc = cur.col + dc, nr = cur.row + dr;
+      if (nc < 0 || nr < 0 || nc + 1 >= columns || nr + 1 >= rows) continue;
+      const idx = nr * columns + nc;
+      if (visited[idx] || !canStand2x2(nc, nr)) continue;
+      visited[idx] = 1;
+      queue.push({ col: nc, row: nr });
+    }
+  }
+
+  const zoneReachable = (zones) => {
+    for (const z of zones || []) {
+      for (let r = z.row; r <= z.row + z.height - 2; r++) {
+        for (let c = z.col; c <= z.col + z.width - 2; c++) {
+          if (c >= 0 && r >= 0 && c < columns && r < rows && visited[r * columns + c]) return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const reachableRooms = [];
+  const unreachableRooms = [];
+  for (const pr of placedRooms) {
+    if (zoneReachable(pr.spawnZones)) reachableRooms.push(pr.instanceId);
+    else unreachableRooms.push(pr.instanceId);
+  }
+  const evacReachable = scene.evacuationZone ? zoneReachable([scene.evacuationZone]) : true;
+  return { ok: unreachableRooms.length === 0 && evacReachable, reachableRooms, unreachableRooms, evacReachable };
+}
+
+// 主题恒定房间链式拼接器（S16 契约主入口）
+export function stitchConstantRooms({
+  theme = 'custom',
+  roomsLibrary,
+  seed = 1,
+  roomCount,
+  rooms: explicitRoomIds,
+  seamGap = 0,
+  groundMaterial = 'wood',
+  enemySpread = 'opposite',
+  sceneId = 'stitched-scene',
+  totalFootprint = 14,
+}) {
+  if (!Array.isArray(roomsLibrary) || roomsLibrary.length === 0) throw new Error('恒定房间库为空');
+  const numericSeed = hashStitchSeed(seed);
+  const rng = makeRng(numericSeed);
+
+  let targetCount = roomCount;
+  if (Array.isArray(explicitRoomIds) && explicitRoomIds.length > 0) {
+    targetCount = explicitRoomIds.length;
+  } else if (targetCount == null) {
+    targetCount = totalFootprint <= 10 ? 2 : totalFootprint <= 20 ? 3 : 4;
+  }
+  if (targetCount < 2 || targetCount > 4) throw new Error('拼房数量须在 2~4 之间: ' + targetCount);
+
+  const byId = new Map(roomsLibrary.map(r => [r.roomId, r]));
+  let sequence;
+  if (Array.isArray(explicitRoomIds) && explicitRoomIds.length > 0) {
+    sequence = explicitRoomIds.map(id => {
+      const tpl = byId.get(id);
+      if (!tpl) throw new Error('未找到指定恒定房间: ' + id);
+      return tpl;
+    });
+  } else {
+    const shuffled = shuffleDeterministic(roomsLibrary, rng);
+    sequence = [];
+    for (let i = 0; i < targetCount; i++) sequence.push(shuffled[i % shuffled.length]);
+  }
+
+  const placed = [];
+  const seams = [];
+
+  function backtrack(step) {
+    if (step === sequence.length) return true;
+    const tpl = sequence[step];
+    if (step === 0) {
+      const rotOrder = shuffleDeterministic([0, 1, 2, 3], rng);
+      for (const turns of rotOrder) {
+        const rot = rotateRoomTemplate(tpl, turns);
+        placed.push({
+          instanceId: 'room-0', roomId: tpl.roomId, name: tpl.name || tpl.roomId, turns,
+          origin: { col: 0, row: 0 },
+          box: { col: 0, row: 0, width: rot.size.width, height: rot.size.height },
+          usedPortIds: new Set(),
+          room: rot,
+        });
+        if (backtrack(1)) return true;
+        placed.pop();
+      }
+      return false;
+    }
+
+    const prev = placed[step - 1];
+    const availPrevPorts = shuffleDeterministic(prev.room.ports.filter(p => !prev.usedPortIds.has(p.id)), rng);
+    const rotOrder = shuffleDeterministic([0, 1, 2, 3], rng);
+    for (const prevPort of availPrevPorts) {
+      const neededSide = OPPOSITE_SIDE[prevPort.side];
+      for (const turns of rotOrder) {
+        const rot = rotateRoomTemplate(tpl, turns);
+        const matchingNextPorts = shuffleDeterministic(
+          rot.ports.filter(p => p.side === neededSide && p.tier === prevPort.tier),
+          rng,
+        );
+        for (const nextPort of matchingNextPorts) {
+          const doorMode = resolveSeamDoorMode(prevPort, nextPort);
+          const effectiveGap = (seamGap === 0 && prevPort.tier === 'indoor' && doorMode !== 'none') ? 1 : seamGap;
+          const origin = computeAlignedRoomOrigin(prev.box, prevPort, rot, nextPort, effectiveGap);
+          const box = { col: origin.col, row: origin.row, width: rot.size.width, height: rot.size.height };
+          const seamGeom = buildSeamGeometry(prev.box, prevPort, effectiveGap, doorMode, step - 1);
+
+          let collision = false;
+          for (let i = 0; i < placed.length; i++) {
+            const pad = (i === step - 1 && effectiveGap === 0) ? 0 : 1;
+            if (stitchRectsCollide(box, placed[i].box, pad)) { collision = true; break; }
+            if (seamGeom.floorRect && i < step - 1 && stitchRectsCollide(seamGeom.floorRect, placed[i].box, 1)) {
+              collision = true; break;
+            }
+          }
+          if (collision) continue;
+
+          prev.usedPortIds.add(prevPort.id);
+          placed.push({
+            instanceId: 'room-' + step, roomId: tpl.roomId, name: tpl.name || tpl.roomId, turns,
+            origin, box, usedPortIds: new Set([nextPort.id]), room: rot,
+          });
+          seams.push({
+            seamId: 'seam-' + (step - 1),
+            roomA: prev.instanceId, roomB: 'room-' + step,
+            portA: prevPort.id, portB: nextPort.id,
+            tier: prevPort.tier, effectiveGap, doorMode,
+            doorObjectId: seamGeom.doorObjectId,
+            doorState: doorMode,
+            fogBehindClosedDoor: prevPort.tier === 'indoor' && doorMode === 'closed',
+            floorRect: seamGeom.floorRect,
+            objects: seamGeom.objects,
+          });
+
+          if (backtrack(step + 1)) return true;
+
+          seams.pop();
+          placed.pop();
+          prev.usedPortIds.delete(prevPort.id);
+        }
+      }
+    }
+    return false;
+  }
+
+  if (!backtrack(0)) throw new Error('无法在不重叠前提下完成恒定房间拼接');
+
+  let minCol = Infinity, minRow = Infinity, maxCol = -Infinity, maxRow = -Infinity;
+  for (const p of placed) {
+    minCol = Math.min(minCol, p.box.col);
+    minRow = Math.min(minRow, p.box.row);
+    maxCol = Math.max(maxCol, p.box.col + p.box.width);
+    maxRow = Math.max(maxRow, p.box.row + p.box.height);
+  }
+  const shiftCol = 1 - minCol, shiftRow = 1 - minRow;
+  const columns = (maxCol - minCol) + 2;
+  const rows = (maxRow - minRow) + 2;
+  const shiftRect = (r, ox = 0, oy = 0) => ({ col: r.col + ox + shiftCol, row: r.row + oy + shiftRow, width: r.width, height: r.height });
+
+  const floor = [];
+  const objects = [];
+  const regions = [];
+  const normalizedPlaced = [];
+
+  for (const p of placed) {
+    const ox = p.origin.col, oy = p.origin.row;
+    const worldBox = shiftRect({ col: 0, row: 0, width: p.box.width, height: p.box.height }, ox, oy);
+    for (const f of p.room.floor) floor.push(shiftRect(f, ox, oy));
+    for (const o of p.room.objects) {
+      const next = { ...o, id: p.instanceId + '-' + o.id };
+      if (o.bounds) next.bounds = shiftRect(o.bounds, ox, oy);
+      if (o.at) next.at = { col: o.at.col + ox + shiftCol, row: o.at.row + oy + shiftRow };
+      if (o.cells) next.cells = o.cells.map(c => ({ col: c.col + ox + shiftCol, row: c.row + oy + shiftRow }));
+      objects.push(next);
+    }
+    const spawnZones = p.room.spawnZones.map(z => shiftRect(z, ox, oy));
+    const evacSlots = p.room.evacSlots.map(z => shiftRect(z, ox, oy));
+    regions.push({ id: p.instanceId, roomId: p.roomId, name: p.name, bounds: worldBox, spawnZones, evacSlots });
+    normalizedPlaced.push({ ...p, bounds: worldBox, spawnZones, evacSlots });
+  }
+
+  const normalizedSeams = seams.map(s => {
+    if (s.floorRect) floor.push(shiftRect(s.floorRect));
+    for (const o of s.objects) objects.push({ ...o, bounds: shiftRect(o.bounds) });
+    return {
+      seamId: s.seamId, roomA: s.roomA, roomB: s.roomB,
+      portA: s.portA, portB: s.portB, tier: s.tier,
+      doorObjectId: s.doorObjectId, doorState: s.doorState,
+      fogBehindClosedDoor: s.fogBehindClosedDoor,
+    };
+  });
+
+  const k = normalizedPlaced.length;
+  const playerIdx = Math.floor(rng() * k);
+  const evacCandidates = [];
+  for (let i = 0; i < k; i++) if (i !== playerIdx) evacCandidates.push(i);
+  const evacIdx = evacCandidates[Math.floor(rng() * evacCandidates.length)];
+  const evacRoom = normalizedPlaced[evacIdx];
+  const evacuationZone = evacRoom.evacSlots[Math.floor(rng() * evacRoom.evacSlots.length)];
+
+  let enemyRoomIndices;
+  if (enemySpread === 'same-room') {
+    enemyRoomIndices = [playerIdx, ...evacCandidates];
+  } else if (enemySpread === 'multi-room') {
+    enemyRoomIndices = evacCandidates.slice().sort((a, b) => Math.abs(b - playerIdx) - Math.abs(a - playerIdx));
+  } else {
+    const farthest = evacCandidates.slice().sort((a, b) => Math.abs(b - playerIdx) - Math.abs(a - playerIdx))[0];
+    enemyRoomIndices = [farthest];
+  }
+
+  const scene = {
+    sceneId, style: theme, theme, seed: numericSeed,
+    grid: { columns, rows, metersPerCell: 1 },
+    ground: { material: groundMaterial },
+    evacuationZone,
+    floor, objects, regions, seams: normalizedSeams,
+    stitchMeta: {
+      roomIds: normalizedPlaced.map(p => p.roomId),
+      turns: normalizedPlaced.map(p => p.turns),
+      playerSpawnRoomId: normalizedPlaced[playerIdx].instanceId,
+      evacRoomId: evacRoom.instanceId,
+      enemyRoomIds: enemyRoomIndices.map(i => normalizedPlaced[i].instanceId),
+      enemySpread,
+    },
+  };
+
+  const connectivity = verifyTwoByTwoConnectivity(scene, normalizedPlaced);
+  if (!connectivity.ok) throw new Error('拼接地图未通过 2×2 连通校验: ' + JSON.stringify(connectivity));
+  const compiled = compileScene(scene);
+  return { scene, compiled, connectivity, placedRooms: normalizedPlaced };
+}
+
+export const CONSTANT_THEMES = {
+  chapel: CHAPEL_THEME_CONFIG,
+  tavern: TAVERN_THEME_CONFIG,
+  street: STREET_THEME_CONFIG,
+  cave: CAVE_THEME_CONFIG,
+  wilderness: WILDERNESS_THEME_CONFIG,
+  manor: MANOR_THEME_CONFIG,
+};
+
+export function registerConstantTheme(config) {
+  if (!config || !config.theme || !Array.isArray(config.rooms)) throw new Error('无效的主题房间库配置');
+  CONSTANT_THEMES[config.theme] = config;
+  return config;
+}
+
+// 按主题拼接恒定房间并按 enemySpread（opposite / multi-room / same-room）完成真实单位布阵
+export function generateStitchedEncounter({
+  theme = 'chapel',
+  seed = 1,
+  roomCount,
+  rooms,
+  enemySpread,
+  sceneId,
+  units = [],
+  positions = {},
+} = {}) {
+  if (theme === 'chapel-demo') {
+    const compiled = compileScene(CHAPEL_SCENE);
+    return {
+      ok: true,
+      preset: 'chapel-demo',
+      scene: CHAPEL_SCENE,
+      compiled,
+      placementsById: { ...positions },
+      connectivity: { ok: true, preset: 'chapel-demo' },
+      report: { status: 'preset', theme: 'chapel-demo' },
+    };
+  }
+
+  const themeCfg = CONSTANT_THEMES[theme];
+  if (!themeCfg) throw new Error('未知恒定房间主题: ' + theme);
+
+  const totalFootprint = units.reduce((acc, u) => {
+    const fp = footprintOf(u);
+    return acc + fp.width * fp.height;
+  }, 0) || 14;
+
+  const spread = enemySpread || themeCfg.defaultEnemySpread || 'opposite';
+  const stitched = stitchConstantRooms({
+    theme,
+    roomsLibrary: themeCfg.rooms,
+    seed,
+    roomCount,
+    rooms,
+    seamGap: themeCfg.seamGap ?? 0,
+    groundMaterial: themeCfg.groundMaterial || 'stone',
+    enemySpread: spread,
+    sceneId: sceneId || ('sc-' + theme + '-' + hashStitchSeed(seed)),
+    totalFootprint,
+  });
+
+  if (!units.length) {
+    return {
+      ok: true,
+      scene: stitched.scene,
+      compiled: stitched.compiled,
+      placementsById: {},
+      connectivity: stitched.connectivity,
+      report: { status: 'stitched', theme, seed: stitched.scene.seed, enemySpread: spread },
+    };
+  }
+
+  const sortLargeFirst = list => list.slice().sort((a, b) => {
+    const af = footprintOf(a), bf = footprintOf(b);
+    return bf.width * bf.height - af.width * af.height;
+  });
+
+  const heroes = sortLargeFirst(units.filter(u => u.side === 'hero' || u.side === 'ally'));
+  const enemies = sortLargeFirst(units.filter(u => u.side === 'enemy'));
+  const meta = stitched.scene.stitchMeta;
+  const regionById = new Map(stitched.scene.regions.map(r => [r.id, r]));
+
+  const buildGroups = useFullBounds => {
+    const groups = [];
+    if (heroes.length) {
+      const hr = regionById.get(meta.playerSpawnRoomId);
+      groups.push({
+        id: 'heroes',
+        unitIds: heroes.map(unitIdOf),
+        placement: useFullBounds ? { regionId: hr.id, facing: 0 } : { bounds: hr.spawnZones[0], facing: 0 },
+      });
+    }
+    if (enemies.length) {
+      const eRoomIds = meta.enemyRoomIds.length ? meta.enemyRoomIds : [meta.evacRoomId];
+      const buckets = eRoomIds.map(id => ({ id, units: [] }));
+      enemies.forEach((e, idx) => buckets[idx % buckets.length].units.push(e));
+      buckets.forEach((b, idx) => {
+        if (!b.units.length) return;
+        const er = regionById.get(b.id);
+        const zone = (b.id === meta.playerSpawnRoomId && er.spawnZones.length > 1) ? er.spawnZones[1] : er.spawnZones[0];
+        groups.push({
+          id: 'enemies-' + idx,
+          unitIds: b.units.map(unitIdOf),
+          placement: useFullBounds ? { regionId: er.id, facing: 180 } : { bounds: zone, facing: 180 },
+        });
+      });
+    }
+    return groups;
+  };
+
+  const overrides = Object.entries(positions).map(([unitId, placement]) => ({ unitId, placement }));
+  let formation = solveFormation(stitched.scene, units, { groups: buildGroups(false), overrides }, { seed: stitched.scene.seed, reserveOverrides: true });
+  if (!formation.ok) {
+    formation = solveFormation(stitched.scene, units, { groups: buildGroups(true), overrides }, { seed: stitched.scene.seed, reserveOverrides: true });
+  }
+
+  return {
+    ...formation,
+    scene: stitched.scene,
+    compiled: stitched.compiled,
+    connectivity: stitched.connectivity,
+    report: { ...formation.report, theme, seed: stitched.scene.seed, enemySpread: spread },
+  };
 }
 
 export function generateTacticalScene(options) {

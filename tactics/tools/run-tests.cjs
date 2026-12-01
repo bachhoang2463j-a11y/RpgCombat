@@ -339,12 +339,12 @@ const STAGES = {
   },
   p05: {
     file: P05_CASES,
-    groups: ['T05-01'],
+    groups: ['T05-01', 'T05-STITCH', 'T05-M2', 'T05-M3', 'T05-M4'],
     requiredExports: [
-      ['generation', 'generateScene'], ['generation', 'solveFormation'], ['generation', 'generateTacticalScene'],
+      ['generation', 'generateScene'], ['generation', 'solveFormation'], ['generation', 'generateTacticalScene'], ['generation', 'stitchConstantRooms'], ['generation', 'generateStitchedEncounter'],
       ['scene', 'compileScene'], ['geometry', 'occupiedCells'], ['geometry', 'unitCenter'],
     ],
-    modules: ['generation', 'scene', 'geometry', 'lifecycle'],
+    modules: ['generation', 'scene', 'geometry', 'lifecycle', 'parser'],
   },
   p06: {
     file: P06_CASES,

@@ -1315,6 +1315,43 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     while (!step.done) step = gen.next(null);
     return step.value;
   }
+  function previewOpenDoor(doorId) {
+    if (!resources || state.combatState.clock?.terminal) return { ok: false, reason: '当前不能开门' };
+    const u = actor();
+    if (!u || u.side === 'enemy') return { ok: false, reason: '当前单位不能开门' };
+    const door = (ctx.scene.objects || []).find(o => o.id === doorId && o.kind === 'door');
+    if (!door) return { ok: false, reason: '未找到该房门' };
+    if (door.open) return { ok: false, reason: '房门已经打开' };
+    const up = placementsById[u.id];
+    const uCells = up ? occupiedCells(up, u.footprint) : [];
+    const dCells = [];
+    if (door.bounds) {
+      for (let dy = 0; dy < door.bounds.height; dy++) {
+        for (let dx = 0; dx < door.bounds.width; dx++) dCells.push({ col: door.bounds.col + dx, row: door.bounds.row + dy });
+      }
+    }
+    const near = uCells.some(a => dCells.some(b => Math.max(Math.abs(a.col - b.col), Math.abs(a.row - b.row)) <= 1));
+    if (!near) return { ok: false, reason: '需要贴近房门（相邻 1 格内）才能打开' };
+    const payment = actionPayment(resources, 'aux');
+    if (!payment.ok) return { ok: false, reason: payment.reason || '辅助行动已用完，无法开门' };
+    return { ok: true, door, payment };
+  }
+  function openDoor(doorId) {
+    const q = previewOpenDoor(doorId);
+    if (!q.ok) return q;
+    const u = actor();
+    spendAction(resources, q.payment);
+    const objects = (ctx.scene.objects || []).map(o => (o.id === doorId ? { ...o, open: true } : o));
+    const seams = Array.isArray(ctx.scene.seams)
+      ? ctx.scene.seams.map(s => (s.doorObjectId === doorId ? { ...s, doorState: 'open' } : s))
+      : ctx.scene.seams;
+    ctx.scene = { ...ctx.scene, objects, ...(seams ? { seams } : {}) };
+    ctx.compiled = compileScene(ctx.scene);
+    addLog(formatBattleCosts(u, { name: '开门' }, q.payment));
+    addLog(u.name + ' 推开了房门');
+    emit('door-opened', { unitId: u.id, doorId });
+    return { ok: true, doorId };
+  }
   function sprint() {
     if (!resources) return { ok: false, reason: '当前不能冲刺' };
     const payment = actionPayment(resources, 'main');
@@ -3392,7 +3429,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     return { ...start(), resetEvents };
   }
 
-  return { ctx, battleState: state, get state() { return state; }, start, snapshot, reachable, sprintReachable, previewMove, beginMove, move, sprint, previewJump, jump, push, previewCarry, carry, drop, previewDisplacement,
+  return { ctx, battleState: state, get state() { return state; }, start, snapshot, reachable, sprintReachable, previewMove, beginMove, move, sprint, previewOpenDoor, openDoor, previewJump, jump, push, previewCarry, carry, drop, previewDisplacement,
     previewRescue, rescue, previewRetreat, retreat,
     setNonLethal(enabled) { settings.nonLethalEnabled = enabled; },
     hasActiveField, dismissField, effectiveSkill, boostState, setBoostTier, cycleBoost,

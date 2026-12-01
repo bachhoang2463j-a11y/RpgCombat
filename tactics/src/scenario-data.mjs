@@ -4,7 +4,7 @@
 // ==========================================
 
 import { parseYamlCombatBlock, normalizeHeroName } from './parser.mjs';
-import { generateEncounter } from './generation.mjs';
+import { generateEncounter, generateStitchedEncounter, CONSTANT_THEMES } from './generation.mjs';
 
 // 展示名去装饰（emoji / 变体选择符 / 装饰符号 ◈〖〗⸨⸩♱❄ 等）；保留原大小写，仅用于 ID 与别名。
 const EMOJI_RE = /[\u200D\uFE0F\u2640\u2642\u26A7\u2600-\u27BF\u25A0-\u25FF\u3016\u3017\p{Extended_Pictographic}]/gu;
@@ -149,7 +149,23 @@ export function createEncounterDemo(defaultYaml) {
 
 const ROOM_SIZES = { 小: 'small', 中: 'medium', 大: 'large' };
 
-export function createEncounterScenario(block, defaults, positions) {
+export function createEncounterScenario(block, defaults, positions, stitchOverride = null) {
+  const stitchReq = stitchOverride || block.stitchConfig || null;
+  if (stitchReq && stitchReq.theme && stitchReq.theme !== 'chapel-demo' && Object.prototype.hasOwnProperty.call(CONSTANT_THEMES, stitchReq.theme)) {
+    const data = createScenarioData(block, { generatedPlacement: true, ignorePlacements: true });
+    const stitched = generateStitchedEncounter({
+      theme: stitchReq.theme,
+      seed: stitchReq.seed != null ? stitchReq.seed : data.seed || 1,
+      roomCount: stitchReq.roomCount,
+      rooms: stitchReq.rooms,
+      enemySpread: stitchReq.enemySpread,
+      units: data.units,
+      positions: { ...data.placementsById, ...positions },
+    });
+    if (!stitched.ok) throw new Error('主题拼接布阵冲突：' + JSON.stringify(stitched.report?.conflicts || stitched.report));
+    return { ...data, scene: stitched.scene, placementsById: stitched.placementsById };
+  }
+  // 复用旧样本阵容，不把三层礼拜堂的固定坐标带进生成房间。
   // 复用旧样本阵容，不把三层礼拜堂的固定坐标带进生成房间。
   const demo = defaults && block.sceneId === 'sc-chapel' && block.battleId === 'bt-typical-01';
   const requested = block.meta?.['房间大小'];

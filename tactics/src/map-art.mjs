@@ -5,7 +5,7 @@
 // ==========================================
 
 import { MINI_PATTERN_DEFS, renderMiniMapArt } from './vendor/mms-map-art.mjs';
-import { CHAPEL_CELL_PX, renderChapelArt } from './chapel-art.mjs';
+import { CHAPEL_CELL_PX, hasThemeArtPlugin, renderThemedMapArt } from './chapel-art.mjs';
 
 // 占位符注入：只覆盖配色，不改画法
 function tintDefs({ brickBase, brickLine, carpetBase, carpetAlt, carpetLine, vigEdge, wallEdge, doorInk }) {
@@ -43,12 +43,12 @@ export const TACTICS_PALETTE = {
 // 渲染场景美术 JSON（scene.compileScene 产物）→ 底图 SVG 字符串
 // 传入 compiled 且场景声明 style:'chapel' 时走礼拜堂画法（格表派生墙线），否则沿用 R13 mini 底图
 export function renderSceneArt(artJson, compiled) {
-  const svg = compiled && compiled.style === 'chapel'
-    ? renderChapelArt(compiled)
+  const svg = compiled && hasThemeArtPlugin(compiled.style)
+    ? renderThemedMapArt(compiled)
     : renderMiniMapArt(artJson, TACTICS_PALETTE);
   const zone = compiled && compiled.evacuationZone;
   if (!zone) return svg;
-  const chapel = compiled.style === 'chapel';
+  const chapel = hasThemeArtPlugin(compiled.style);
   const qx = chapel ? CHAPEL_CELL_PX : 1000 / compiled.grid.columns;
   const qy = chapel ? CHAPEL_CELL_PX : 1000 / compiled.grid.rows;
   const x = zone.col * qx, y = zone.row * qy, width = zone.width * qx, height = zone.height * qy;
