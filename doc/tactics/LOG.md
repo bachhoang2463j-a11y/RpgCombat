@@ -1404,3 +1404,15 @@
 - 文件：`tactics/src/main.mjs`、`integration-test/fixtures/tactics/av-polish-node-cases.mjs`、`tactics/tools/verify-battle-settings-artifact.cjs`、`tactics/mvp-standalone.html`。单文件 3,423,368 字节，SHA256 `bff63f35660f8af0d0ce39886504feff1b60bd4f676274e17ff169a0d515f134`。
 - 验证：源码定向 40/40，唯一全量仍止于历史 `FB-AV09/10`。单文件 79 个模块、151 个关键符号入包，零外部 import、一个脚本闭合；战斗设置产物 9/9，八方音效 30 项与激活语音 12 项资源校验通过。雷电离线未测，未操作真机。
 - 目的 vs 现状：隔离单文件实页验证技能 300% 可调、299% 微调和结算独立归零；配乐静音与 `M` 不改其他轨读数，刷新读回设置；关闭音乐面板后，玛德琳回合正常推进到索恩。
+
+## 2026-12-01 · 地图连通与真实移动同源、撤离槽及不通端口修复（5626ea5）
+- 核心目的：从问题基线 `af929fb` 修复 M4 洞穴假阻挡，让连通校验与真实普通步行使用同一套地形规则，地图门禁通过后才规划三个眷族技能 Demo。
+- 根因与最小修复：`scene.mjs` 的 water 为纯装饰；`generation.mjs` 独立维护的非阻挡名单漏了 water，也忽略 `cells` 形状并与无 floor 的默认地面不同。删除名单，`verifyTwoByTwoConnectivity` 在不改输入的开门副本上调用 `compileScene`，BFS 直接读取 `blocksMovement`；门框、实物、低障碍和 void 保持运行时阻挡。
+- 用户确认的范围扩展：同源修复后 `cave-258` 暴露 `cave-square` 撤离槽与 `crys-e` 水晶重叠；将撤离槽 `(11,6,2×2)` 向上移至 `(11,5,2×2)`。`manor-43` 的书房原始 `p-s` 端口中心被墙阻断（旋转后表现为北口），拼接器用同一 BFS 检验端口与出生区的通路，缓存模板判定并按已有确定性端口/朝向顺序回退。没有挪动房间陈设，也不放宽阻挡语义；SPEC 无须变更。
+- 文件：`tactics/src/{generation,chapel-scene}.mjs`、`integration-test/fixtures/tactics/p05-node-cases.mjs`、`tactics/tools/verify-map-artifact.cjs`、重建 `tactics/mvp-standalone.html`、`doc/tactics/PLAN.md`；另经用户确认更新四个既有测试文件 `{feedback-av,taunt-ai,ui-readability,guard-barrier-fx}-node-cases.mjs` 的过时断言，不修改对应业务行为。
+- 源码验证：先复现原 M4 失败及新增专项红灯，再通过 `T05-STITCH` 8/8、`T05-M4` 8/8、p05 33/33。六主题各 20 组代表种子覆盖 2~4 房、2×2 大怪与全阵容，所有房间及启用撤离点可达，同种子地图/布阵/连通结果完全复现；逐个检查全部模板的每个撤离槽。专项对照真实 `movement.findReachable` 验证水域、实墙/cells 墙、低障碍、主题实物、开关门/门框、void、界外与默认地面。
+- 唯一源码全量首跑失败：停于历史 `FB-AV09/10`，未改写为首跑全绿。续跑未执行阶段发现 `TA-UI2`、`UIR-F`、`TGB-W` 也仍绑定旧展示或源码文本；用户确认后仅修正这些测试，对齐嘲讽静音、中性地图徽章过滤、允许换行及已有 Boost 110ms 领奏。失败组分别复跑通过（11/25/3/5 项），其余未执行组续跑通过，最终 69 阶段／136 组完成验证；没有再次执行 `--all`。测试启动器子进程与 esbuild 曾遇沙箱 EPERM，授权后分别通过；临时续跑宿主的 UMD 环境不兼容项已由原启动器独立运行收口，不计业务失败。
+- 产物门禁：`node tactics/tools/build-demo-html.cjs` 重建 3,501,992 字节单文件，SHA256 `2e6cd299e41c1e69cf542fb65c4e6a3ea6811a38a60a2c62416e2dfc38c94fd8`；79 模块、60 项入包断言、151 关键符号通过。`verify-map-artifact.cjs` 从实际 IIFE 取出地图函数复用 STITCH/M4 用例，16/16；零外部 import／业务脚本与样式、恰好一个脚本闭合，旧独立 kind 名单未入包。
+- 真实页面：在本任务静态服务 8123 的当前单文件中，经原有地图面板选择 cave、2 房、`cave-258` 并「应用并开战」。洞穴底图正常；敌方 2×2 眷族推进、施放既有利爪并弹出反应，点击跳过后战报记载索恩触发【回避致命】、实际 HP `140/140→140/140`，后续反应继续出现；页面捕获 JS 错误为 0。未操作真实酒馆或启动模拟器。
+- PLAN：修正开篇及 M4 过时状态，记实际六主题/29 房；下一轮仅计划把工作台已有【凛风破阵冲】【霜爪裂风斩】【寒渊冰棘刺】三条 L2 条目接入正式特效注册表与现有技能卡。正式威力/费用/缓速参数先确认，不把演练伤害当规则。README、SPEC、工作台、特效库与典型技能 YAML 均未改，本轮没有接入或展示眷族新 Demo。
+- 目的 vs 现状：一致；地图源码、产物及实际战斗流程门禁已通过，首次全量失败与定向收口过程保留。业务提交 `5626ea5`，原有未跟踪资源全部保留且不纳入提交。
