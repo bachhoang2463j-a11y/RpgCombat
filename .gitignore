@@ -1,4 +1,6 @@
 .zcode/
 .audit-work/
 备份（无需阅读）/
+private/
+资源/
 .DS_Store
