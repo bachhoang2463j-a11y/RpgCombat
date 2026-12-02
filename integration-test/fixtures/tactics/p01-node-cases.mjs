@@ -293,6 +293,27 @@ async function t0104(deps) {
   // 总初始化计数：整个会话 initScene 恰 2 次（sc-1、sc-2），initBattle 恰 4 次（bt-1新、bt-2、sc-2/bt-1、无）
   cases.push(ok('T01-04 不重复生成', sceneCalls === 2, 'initScene=' + sceneCalls));
 
+  const mapA = lifecycle.sceneArchiveKey('story-scene', 'tavern-2-audit-1');
+  const mapB = lifecycle.sceneArchiveKey('story-scene', 'tavern-4-audit-1');
+  const variantA = lifecycle.applyLoad(null, { sceneId: 'story-scene', sceneKey: mapA, battleId: 'bt-1' }, { layout: { sceneId: 'story-scene', rooms: 2 } });
+  const variantB = lifecycle.applyLoad(variantA.state, { sceneId: 'story-scene', sceneKey: mapB, battleId: 'bt-1' }, { layout: { sceneId: 'story-scene', rooms: 4 } });
+  cases.push(ok('T01-04 同剧情不同地图配置分开存档', variantB.branch === 'new-scene' && Object.keys(variantB.state.scenes).length === 2 && variantB.sceneState.layout.rooms === 4, JSON.stringify(Object.keys(variantB.state.scenes))));
+
+  const retryInput = { sceneId: 'retry-scene', sceneKey: lifecycle.sceneArchiveKey('retry-scene', 'tavern-audit'), battleId: 'retry-battle' };
+  const retryStart = lifecycle.applyLoad(null, retryInput, { layout: { sceneId: 'retry-scene' }, doors: { door: false }, positions: { hero: { col: 4, row: 3 } } });
+  retryStart.sceneState.doors.door = true;
+  retryStart.sceneState.positions.hero = { col: 8, row: 3 };
+  retryStart.battleState.progress.turn = 4;
+  const retried = lifecycle.resetLoad(retryStart.state, retryInput);
+  cases.push(ok('T01-04 重试恢复持久开局门态与位置基线', retried.sceneState.doors.door === false && retried.sceneState.positions.hero.col === 4 && !Object.keys(retried.battleState.progress).length, JSON.stringify(retried.sceneState)));
+
+  retryStart.battleState.positions = { hero: { col: 8, row: 3 } };
+  const secondBattle = lifecycle.applyLoad(retryStart.state, { ...retryInput, battleId: 'second' });
+  secondBattle.sceneState.positions.hero = { col: 12, row: 3 };
+  const returnFirst = lifecycle.applyLoad(secondBattle.state, retryInput);
+  cases.push(ok('T01-04 同场新战继承当前位置，回访旧战恢复旧战位置',
+    returnFirst.sceneState.positions.hero.col === 8, JSON.stringify(returnFirst.sceneState.positions)));
+
   // 非法输入
   let threw = false;
   try { lifecycle.classifyLoad(null, { battleId: 'x' }); } catch (e) { threw = true; }

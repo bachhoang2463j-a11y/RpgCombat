@@ -8,7 +8,7 @@
 // ==========================================
 
 import { playPathMotion, pathSegments, pointAtDistance } from './motion.mjs';
-import { unitCenter } from './geometry.mjs';
+import { unitCenter, occupiedCells, cellKey } from './geometry.mjs';
 import { createFxRegistry, actionInput, reactionInput, prepareInput } from './fx-registry.mjs';
 import { registerDefaultFx, EXTRA_AUDIO, fogFieldHtml, animateFogField, elementFieldHtml, animateElementField,
   playRegionPulse, REGION_PULSE_AUDIO, playPassiveGain, PASSIVE_AUDIO, playEnemyAlarm, ALARM_AUDIO, playJumpDust, glide, READY_AUDIO, playReadyFx,
@@ -1250,6 +1250,26 @@ export function createActionDirector(deps) {
     }).map(u => u.id);
   }
 
+  function syncHostileFogIcons(regions) {
+    const vd = getViewData(), view = sandbox.getUnitView();
+    if (!vd || !view) return;
+    const now = battleOf()?.snapshot()?.now || 0;
+    const sideById = new Map(vd.units.map(u => [u.id, u.side]));
+    const cells = new Set();
+    for (const region of regions || []) {
+      if (region?.type !== 'fog' || (region.endAt != null && region.endAt <= now)) continue;
+      const side = region.source?.side || sideById.get(region.casterId);
+      if (side !== 'enemy') continue;
+      for (const cell of region.cells || []) cells.add(cellKey(cell.col, cell.row));
+    }
+    for (const unit of vd.units) {
+      const p = vd.placementsById[unit.id];
+      const fp = vd.footprintsById[unit.id] || unit.footprint || { width: 1, height: 1 };
+      const veiled = !!p && occupiedCells(p, fp).some(c => cells.has(cellKey(c.col, c.row)));
+      view.setFlag(unit.id, 't-unit-hostile-fog', veiled);
+    }
+  }
+
   // ---------- 常驻区域层（浓雾/火焰/中毒）：只消费规则区域快照；新建/同源重施替换/到期淡出；演出持有期间暂不显示 ----------
   const heldRegions = new Set();
   let regionNodes = new Map(), regionScope = null, lastRegions = [];
@@ -1262,6 +1282,7 @@ export function createActionDirector(deps) {
   }
   function syncRegions(regions) {
     if (regions) lastRegions = regions;
+    syncHostileFogIcons(lastRegions);
     const s = scope();
     if (!s || !s.isLive) return;
     if (regionScope !== s) { regionNodes = new Map(); regionScope = s; }

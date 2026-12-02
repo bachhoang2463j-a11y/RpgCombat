@@ -153,17 +153,23 @@ export function createEncounterScenario(block, defaults, positions, stitchOverri
   const stitchReq = stitchOverride || block.stitchConfig || null;
   if (stitchReq && stitchReq.theme && stitchReq.theme !== 'chapel-demo' && Object.prototype.hasOwnProperty.call(CONSTANT_THEMES, stitchReq.theme)) {
     const data = createScenarioData(block, { generatedPlacement: true, ignorePlacements: true });
+    const seed = stitchReq.seed != null ? stitchReq.seed : data.seed || 1;
     const stitched = generateStitchedEncounter({
       theme: stitchReq.theme,
-      seed: stitchReq.seed != null ? stitchReq.seed : data.seed || 1,
+      seed,
       roomCount: stitchReq.roomCount,
       rooms: stitchReq.rooms,
       enemySpread: stitchReq.enemySpread,
+      sceneId: block.sceneId,
       units: data.units,
       positions: { ...data.placementsById, ...positions },
     });
     if (!stitched.ok) throw new Error('主题拼接布阵冲突：' + JSON.stringify(stitched.report?.conflicts || stitched.report));
-    return { ...data, scene: stitched.scene, placementsById: stitched.placementsById };
+    const scene = stitched.scene;
+    return { ...data, seed: scene.seed, scene, placementsById: stitched.placementsById,
+      storySceneId: block.sceneId,
+      mapSignature: JSON.stringify({ theme: scene.theme, seed: String(seed), seedHash: scene.seed,
+        rooms: scene.stitchMeta.roomIds, enemySpread: scene.stitchMeta.enemySpread }) };
   }
   // 复用旧样本阵容，不把三层礼拜堂的固定坐标带进生成房间。
   // 复用旧样本阵容，不把三层礼拜堂的固定坐标带进生成房间。
@@ -173,8 +179,10 @@ export function createEncounterScenario(block, defaults, positions, stitchOverri
   if (!demo && requested == null && theme == null) return null;
   const data = createScenarioData(block, { generatedPlacement: true, ignorePlacements: !!demo });
   const sceneId = demo ? 'sc-chapel-nave' : block.sceneId;
-  const room = generateEncounter({ theme: theme ?? defaults?.theme, size: ROOM_SIZES[requested] ?? requested ?? defaults?.size,
+  const size = ROOM_SIZES[requested] ?? requested ?? defaults?.size;
+  const room = generateEncounter({ theme: theme ?? defaults?.theme, size,
     seed: data.seed, sceneId, units: data.units, positions: { ...data.placementsById, ...positions } });
   if (!room.ok) throw new Error('单房间布阵冲突：' + JSON.stringify(room.report.conflicts));
-  return { ...data, scene: room.scene, placementsById: room.placementsById };
+  return { ...data, scene: room.scene, placementsById: room.placementsById,
+    mapSignature: JSON.stringify({ theme: theme ?? defaults?.theme, size, seed: data.seed }) };
 }

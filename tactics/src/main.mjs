@@ -10,7 +10,7 @@ import { parseYamlText, parseSkillEntry, parseItemEntry } from './parser.mjs';
 import { loadTacticsRoster, readTacticsRoster, readTacticsState, saveTacticsRoster, saveTacticsState } from './storage.mjs';
 import { collectEditorHeroes, finalizeImportDraft } from './config-package.mjs';
 import { CONFIG_PACKAGE_CONFIG_KEYS, CONFIG_PACKAGE_PERSIST_KEYS } from './protocol.mjs';
-import { applyLoad, emptyBattleState } from './lifecycle.mjs';
+import { applyLoad, resetLoad, sceneArchiveKey, battleKey } from './lifecycle.mjs';
 import { createSandbox } from './sandbox.mjs';
 import { buildShell } from './ui-shell.mjs';
 import { createDialogueSettings } from './dialogue-settings.mjs';
@@ -628,6 +628,9 @@ export function createApp(rootEl, opts = {}) {
   let offeredPreparation = null;
   let fullReach = null;      // 本次行动无额度可达表（区分"超出额度"与"不可达"）
   let currentState = null;
+  let lastSavedStateJSON = null;
+  const writerId = 'tactics-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+  let queuedLoad = null;
   let lastResult = null;
   let busy = false;
   let flow = 0;              // 演出流程代际：重置/换场 +1，旧 await 链作废
@@ -825,32 +828,45 @@ export function createApp(rootEl, opts = {}) {
     return true;
   });
 
-  const openingStates = new Map();
-
-  function loadYaml(text, { forceReset = false, positions = {}, sceneOverrides = {} } = {}) {
+  function loadYaml(text, { forceReset = false, positions = {}, sceneOverrides = {}, deferIfBusy = true } = {}) {
     if (opts.playable && !forceReset && battle && text === currentYamlText && !Object.keys(positions).length && !Object.keys(sceneOverrides).length) {
       return { branch: 'resume', viewData: currentViewData };
     }
+    if (opts.playable && busy && deferIfBusy) {
+      queuedLoad = { text, options: { forceReset, positions, sceneOverrides } };
+      return { branch: 'queued' };
+    }
     const block = parseYamlText(text);
     const encounter = createEncounterScenario(block, opts.encounter, positions, activeStitch);
-    if (encounter) block.sceneId = encounter.scene.sceneId;
+    if (encounter) block.sceneId = encounter.storySceneId || encounter.scene.sceneId;
     const scenario = encounter || (isTypicalBlock(block) ? createScenarioData(block) : null);
+    const sceneKey = sceneArchiveKey(block.sceneId, encounter?.mapSignature || null);
     const state = readTacticsState();
-    const incoming = { sceneId: block.sceneId, battleId: block.battleId };
-    const knownScene = state?.scenes?.[block.sceneId];
+    const incoming = { sceneId: block.sceneId, sceneKey, battleId: block.battleId };
+    const legacyScene = state?.scenes?.[block.sceneId];
+    if (encounter && sceneKey !== block.sceneId && !state?.scenes?.[sceneKey] && legacyScene?.layout) {
+      const old = legacyScene.layout, fresh = encounter.scene;
+      const sameMap = old.sceneId === block.sceneId && old.seed === fresh.seed
+        && old.theme === fresh.theme && JSON.stringify(old.stitchMeta) === JSON.stringify(fresh.stitchMeta)
+        && JSON.stringify(old.grid) === JSON.stringify(fresh.grid);
+      if (sameMap) {
+        state.scenes[sceneKey] = { ...structuredClone(legacyScene), sceneKey };
+        for (const [oldKey, saved] of Object.entries(state.battles || {})) {
+          if (saved.sceneId !== block.sceneId) continue;
+          const newKey = battleKey(sceneKey, saved.battleId);
+          state.battles[newKey] = { ...structuredClone(saved), sceneKey };
+          if (state.baselines?.[oldKey]) state.baselines[newKey] = structuredClone(state.baselines[oldKey]);
+        }
+      }
+    }
+    const knownScene = state?.scenes?.[sceneKey];
     const defaults = scenario ? scenario.placementsById : (opts.defaultPlacements || DEFAULT_PLACEMENTS);
     const explicit = { ...sceneOverrides, positions: { ...positions } };
     if (encounter && !knownScene?.layout && !explicit.layout) explicit.layout = encounter.scene;
     for (const [id, p] of Object.entries(defaults)) {
       if (!Object.hasOwn(knownScene?.positions || {}, id) && !Object.hasOwn(positions, id)) explicit.positions[id] = p;
     }
-    const base = state;
-    if (forceReset && openingStates.has(block.sceneId)) base.scenes[block.sceneId] = structuredClone(openingStates.get(block.sceneId));
-    const result = applyLoad(base, incoming, explicit, {});
-    if (forceReset) {
-      result.battleState = emptyBattleState(block.sceneId, block.battleId);
-      result.state.battles[block.sceneId + '\u0000' + block.battleId] = result.battleState;
-    }
+    const result = forceReset ? resetLoad(state, incoming, explicit) : applyLoad(state, incoming, explicit, {});
     const scene = sceneForState(block.sceneId, result.sceneState);
     const nextToken = {};
     let roster = null, nextView;
@@ -862,6 +878,7 @@ export function createApp(rootEl, opts = {}) {
       roster = loadTacticsRoster(block, []);
       nextView = buildViewData(block, roster.heroes, scene, result.sceneState.positions, nextToken);
     }
+    nextView.sceneKey = sceneKey;
     inferUnitFx(nextView.units);
     const overrideKey = block.sceneId + '\u0000' + block.battleId;
     const localOverrides = editorOverrides.get(overrideKey);
@@ -896,10 +913,11 @@ export function createApp(rootEl, opts = {}) {
       }
     }
     if (opts.playable) applyOpeningMutations(nextView.units, result.battleState, battleSettings);
+    result.state.current.writerId = writerId;
     saveTacticsState(result.state);
-    if (!openingStates.has(block.sceneId)) openingStates.set(block.sceneId, structuredClone(result.sceneState));
+    lastSavedStateJSON = JSON.stringify(result.state);
     currentYamlText = text;
-    const unchanged = !forceReset && currentViewData && result.branch === 'resume' && currentViewData.sceneId === nextView.sceneId && currentViewData.battleId === nextView.battleId && JSON.stringify([currentViewData.scene, currentViewData.units, currentViewData.placementsById]) === JSON.stringify([nextView.scene, nextView.units, nextView.placementsById]);
+    const unchanged = !forceReset && currentViewData && result.branch === 'resume' && currentViewData.sceneId === nextView.sceneId && currentViewData.sceneKey === nextView.sceneKey && currentViewData.battleId === nextView.battleId && JSON.stringify([currentViewData.scene, currentViewData.units, currentViewData.placementsById]) === JSON.stringify([nextView.scene, nextView.units, nextView.placementsById]);
     if (!unchanged) {
       flow++;
       liveBgmBefore = liveBgmAction = liveBgmStart = null;
@@ -954,6 +972,16 @@ export function createApp(rootEl, opts = {}) {
     shell.bindMenus(currentViewData.units);
     shell.showLog('已载入 ' + block.sceneId + ' / ' + block.battleId + '（分支 ' + branch + '）');
     return { block, roster, result, branch, viewData: currentViewData };
+  }
+
+  function flushQueuedLoad() {
+    if (!queuedLoad) return false;
+    const request = queuedLoad;
+    queuedLoad = null;
+    setBusy(false);
+    if (battle && currentState) refreshBattle();
+    loadYaml(request.text, { ...request.options, deferIfBusy: false });
+    return true;
   }
 
   function restart() { loadYaml(currentYamlText || opts.defaultYaml || DEFAULT_YAML_A, { forceReset: true }); }
@@ -1216,11 +1244,15 @@ export function createApp(rootEl, opts = {}) {
     if (currentViewData.scene !== battle.ctx.scene) {
       const nextScene = battle.ctx.scene;
       const remaining = new Map(nextScene.objects.map(obj => [obj.id, obj]));
-      const savedObjects = currentState.scenes[currentViewData.sceneId].objects;
+      const sceneState = currentState.scenes[currentViewData.sceneKey || currentViewData.sceneId];
+      const savedObjects = sceneState.objects;
       for (const obj of currentViewData.scene.objects) {
         const next = remaining.get(obj.id);
         if (!next) savedObjects[obj.id] = null;
-        else if (next.cells !== obj.cells) savedObjects[obj.id] = { ...savedObjects[obj.id], cells: next.cells };
+        else {
+          if (next.cells !== obj.cells) savedObjects[obj.id] = { ...savedObjects[obj.id], cells: next.cells };
+          if (obj.kind === 'door' && next.open !== obj.open) sceneState.doors[obj.id] = !!next.open;
+        }
       }
       currentViewData = { ...currentViewData, scene: nextScene };
     }
@@ -1282,8 +1314,16 @@ export function createApp(rootEl, opts = {}) {
     pumpBattleNarration(snap);
     renderCommand();
     renderStatus();
-    currentState.scenes[currentViewData.sceneId].positions = structuredClone(currentViewData.placementsById);
-    saveTacticsState(currentState);
+    if (busy) return;
+    currentState.scenes[currentViewData.sceneKey || currentViewData.sceneId].positions = structuredClone(currentViewData.placementsById);
+    battle.battleState.positions = structuredClone(currentViewData.placementsById);
+    const stateJSON = JSON.stringify(currentState);
+    if (stateJSON !== lastSavedStateJSON) {
+      const latest = readTacticsState();
+      if (latest?.current?.writerId !== writerId) return;
+      saveTacticsState(currentState);
+      lastSavedStateJSON = stateJSON;
+    }
   }
 
   // ---------- 预览：自由模式显示可达范围；悬停路径/攻击 ----------
@@ -1673,9 +1713,9 @@ export function createApp(rootEl, opts = {}) {
       const opened = battle.openDoor(closedDoor.id);
       if (!opened.ok) { ui('deny'); shell.showLog('🚪 ' + opened.reason, 'warn'); return true; }
       ui('confirm');
-      currentViewData.scene = battle.ctx.scene;
       sandbox.setHint(null);
       refreshBattle();
+      fullReach = findReachable(battle.ctx, battle.snapshot().currentId, Infinity);
       idleOverlay();
       shell.showLog('🚪 已消耗 1 辅助行动点打开房门', 'act');
       return true;
@@ -1978,7 +2018,7 @@ export function createApp(rootEl, opts = {}) {
     const gen = battle.beginMove(col, row, avoidFog, { presentOpportunity: true });
     const res = await director.driveAttack(gen);
     if (myFlow !== flow) return;
-    if (!res || !res.ok) { sandbox.getUnitView().lockMotion(mover, false); setBusy(false); if (res?.reason) shell.showLog(res.reason, 'warn'); return; }
+    if (!res || !res.ok) { sandbox.getUnitView().lockMotion(mover, false); setBusy(false); if (flushQueuedLoad()) return; if (res?.reason) shell.showLog(res.reason, 'warn'); return; }
     if (res.displayMove) await director.playMove(res.displayMove);
     sandbox.getUnitView().lockMotion(mover, false);
     sandbox.getUnitView().updateUnit(mover, { placement: currentViewData.placementsById[mover] });
@@ -1986,10 +2026,14 @@ export function createApp(rootEl, opts = {}) {
     if (hasCombatChange(beforeBgm)) settleBgm(beforeBgm, battle.snapshot());
     if (!battle.snapshot().currentId || battle.snapshot().terminal) {
       if (!battle.snapshot().terminal) endActionWithBgm();
-      syncShown(); setBusy(false); refreshBattle({ deferPassive: true }); beginTurn(); return;
+      syncShown(); setBusy(false);
+      if (queuedLoad && !battle.snapshot().terminal) { flushQueuedLoad(); return; }
+      refreshBattle({ deferPassive: true }); beginTurn(); return;
     }
     if (battle.snapshot().currentId !== mover) {
-      syncShown(); setBusy(false); refreshBattle({ deferPassive: true }); beginTurn(); return;
+      syncShown(); setBusy(false);
+      if (queuedLoad && !battle.snapshot().terminal) { flushQueuedLoad(); return; }
+      refreshBattle({ deferPassive: true }); beginTurn(); return;
     }
     if (followUp && !res.stopped) {
       const q = battle.previewAttack(followUp.action.skill, followUp.aim);
@@ -2063,8 +2107,8 @@ export function createApp(rootEl, opts = {}) {
       ? await director.driveAttack(battle.beginUseItem(act.item, p.aim, { child: act.child, reuseTarget, deferKillSelfDestruct: true }))
       : await director.runAttackLive(act.skill, p.aim, { reuseTarget });
     if (myFlow !== flow) return;
-    if (!res) { setBusy(false); return; }
-    if (!res.ok) { setBusy(false); ui('deny'); shell.showLog(res.reason, 'warn'); refreshBattle(); return; }
+    if (!res) { setBusy(false); if (flushQueuedLoad()) return; return; }
+    if (!res.ok) { setBusy(false); if (flushQueuedLoad()) return; ui('deny'); shell.showLog(res.reason, 'warn'); refreshBattle(); return; }
     if (res.preparing) {
       if (myFlow !== flow) return;
       syncShown();   // 起手已付 HP/MP/TP（规则真值），显示条同步
@@ -2073,6 +2117,7 @@ export function createApp(rootEl, opts = {}) {
       if (myFlow !== flow) return;
       if (hasCombatChange(beforeBgm)) settleBgm(beforeBgm, battle.snapshot());
       setBusy(false);
+      if (flushQueuedLoad()) return;
       refreshBattle();
       shell.showLog(res.logTo > res.logFrom ? battle.snapshot().log[res.logTo - 1] : act.skill.name + ' 正在准备', 'act');
       sandbox.setPreview({ kind: 'attack', casterId: battle.snapshot().currentId, skill: act.skill, query: null });
@@ -2090,6 +2135,7 @@ export function createApp(rootEl, opts = {}) {
     syncShown();
     setBusy(false);
     const snap = battle.snapshot();
+    if (queuedLoad && !snap.terminal) { flushQueuedLoad(); return; }
     if (!snap.currentId || snap.terminal) {
       if (!snap.terminal) endActionWithBgm();
       refreshBattle({ deferPassive: true }); beginTurn(); return;
@@ -2137,6 +2183,7 @@ export function createApp(rootEl, opts = {}) {
     if (intro || hasStunSkip) { setBusy(true); sandbox.beginAction(); }
     if (intro) { await sandbox.introSweep(1600); if (myFlow !== flow) return; }
     if (hasStunSkip && !(await presentStunSkips(myFlow, snap))) { if (myFlow === flow) setBusy(false); return; }
+    if (queuedLoad && !snap.terminal) { flushQueuedLoad(); return; }
     if (snap.terminal) { playTurnGains(); finishBattle(snap.terminal); return; }
     const u = currentUnit();
     if (!u) { playTurnGains(); if (intro || hasStunSkip) setBusy(false); return; }
@@ -2151,12 +2198,14 @@ export function createApp(rootEl, opts = {}) {
     } else if (!hasNaturalTurnAudio) ui('enemyTurn');
     if (c) await sandbox.guideTo([c], { ms: 420 });
     if (myFlow !== flow) return;
+    if (queuedLoad && !snap.terminal) { flushQueuedLoad(); return; }
     // 时钟到账等镜头就位，地图短动效和底栏反馈同时起播。
     playTurnGains();
     if (isPlayerUnit(u)) {
       if (!hasNaturalTurnAudio) avHost.playTurnVoice(u, snap.actionSerial);
       fullReach = findReachable(battle.ctx, u.id, Infinity);
       setBusy(false);
+      refreshBattle();
       if (lowHp(u)) lowHpAlarm('turn:' + snap.actionSerial + ':' + u.id);
       renderCommand();
       if (!offerPreparedRelease()) idleOverlay();
@@ -2177,7 +2226,18 @@ export function createApp(rootEl, opts = {}) {
     };
     for (;;) {
       const plan = battle.planEnemyAction();
-      if (!plan || plan.action === 'wait') break;
+      if (!plan || plan.action === 'wait') {
+        if (plan?.reason) shell.showLog(unitName(actorId) + ' 无法推进：' + plan.reason, 'warn');
+        break;
+      }
+      if (plan.action === 'openDoor') {
+        const opened = battle.openDoor(plan.doorId);
+        if (!opened.ok) { shell.showLog(unitName(actorId) + ' 无法破门：' + opened.reason, 'warn'); break; }
+        ui('confirm');
+        shell.showLog(battle.snapshot().log.at(-1), 'act');
+        refreshBattle();
+        continue;
+      }
       if (plan.action === 'sprint') {
         const sp = battle.sprint();
         if (!sp.ok) break;
@@ -2256,7 +2316,9 @@ export function createApp(rootEl, opts = {}) {
     if (!(await director.wait(420)) || !alive()) return;
     endActionWithBgm();
     syncShown();
+    setBusy(false);
     refreshBattle({ deferPassive: true });
+    if (queuedLoad && !battle.snapshot().terminal) { flushQueuedLoad(); return; }
     beginTurn();
   }
 
@@ -2616,6 +2678,7 @@ export function createApp(rootEl, opts = {}) {
   function finishBattle(terminal) {
     ui.clearBoost();
     setBusy(false);
+    refreshBattle();
     sandbox.setPreview(null);
     if (lastResult === terminal.type) return;
     lastResult = terminal.type;
@@ -2649,7 +2712,9 @@ export function createApp(rootEl, opts = {}) {
       exact.push({ label: '击杀敌人', value: snap.units.filter(u => u.side === 'enemy' && u.status === 'dead').length },
         { label: '制服敌人', value: snap.units.filter(u => u.side === 'enemy' && u.status === 'subdued').length },
         { label: '战斗时间', value: snap.now.toFixed(1) });
-      shell.openResult(terminal.outcome || terminal.type, { digest: battle.getBattleDigest({ final: true }), squad, exact }, () => restart());
+      shell.openResult(terminal.outcome || terminal.type, { digest: battle.getBattleDigest({ final: true }), squad, exact }, () => {
+        if (!flushQueuedLoad()) restart();
+      });
     });
   }
 
@@ -2882,6 +2947,7 @@ export function createApp(rootEl, opts = {}) {
 
   function destroy() {
     ui.clearBoost();
+    queuedLoad = null;
     flow++;
     dialogue.reset(); dialogueBubbles.clear();
     activeGlides.forEach((_h, uid) => stopActiveGlide(uid));

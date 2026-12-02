@@ -31,6 +31,18 @@ const FX01_CASES = path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'f
 
 // 阶段注册表：只登记真实存在的用例文件；--all 只聚合这里的条目，不虚构未来阶段。
 const STAGES = {
+  'summon-resume': {
+    file: path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'summon-resume-node-cases.mjs'),
+    groups: ['SUMMON-RESUME'], modules: [], requiredExports: [],
+  },
+  'map-doors': {
+    file: path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'map-door-regression.mjs'),
+    groups: ['MAP-DOORS'], modules: [], requiredExports: [],
+  },
+  'map-formation': {
+    file: path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'map-formation-regression.mjs'),
+    groups: ['MAP-FORMATION'], modules: [], requiredExports: [],
+  },
   itakua: {
     file: path.join(ROOT, 'integration-test', 'fixtures', 'tactics', 'itakua-node-cases.mjs'),
     groups: ['ITAKUA-FX', 'ITAKUA-RULES'], modules: [], requiredExports: [],
@@ -276,7 +288,7 @@ const STAGES = {
       ['parser', 'parseHeroEntry'], ['parser', 'parseYamlCombatBlock'], ['parser', 'parseAttributes'],
       ['protocol', 'PROTOTYPES'], ['protocol', 'RANGE_TYPES'], ['protocol', 'TACTICS_ROSTER_KEY'],
       ['roster', 'resolveHero'], ['roster', 'ensureEvasionBaseline'], ['roster', 'gapFillSkill'],
-      ['lifecycle', 'classifyLoad'], ['lifecycle', 'applyLoad'], ['lifecycle', 'reopenLoad'],
+      ['lifecycle', 'classifyLoad'], ['lifecycle', 'applyLoad'], ['lifecycle', 'reopenLoad'], ['lifecycle', 'resetLoad'], ['lifecycle', 'sceneArchiveKey'],
       ['configPackage', 'buildConfigPackage'], ['configPackage', 'createImportDraft'], ['configPackage', 'finalizeImportDraft'],
       ['storage', 'loadTacticsRoster'], ['storage', 'saveTacticsKey'], ['storage', 'readTacticsRoster'], ['storage', 'saveTacticsRoster'], ['storage', 'buildTacticsResultPayload'],
     ],

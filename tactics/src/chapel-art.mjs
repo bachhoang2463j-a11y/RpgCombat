@@ -634,16 +634,15 @@ export function computeFoggedRoomIds(compiled) {
 function renderRoomFogOverlay(compiled) {
   const foggedIds = new Set(computeFoggedRoomIds(compiled));
   if (!foggedIds.size) return '';
-  let out = '<g class="stitch-fog-layer" pointer-events="none">';
+  let out = '<g class="stitch-fog-layer" pointer-events="none" aria-label="雾气遮蔽区域">';
   for (const reg of compiled.regions || []) {
     if (!foggedIds.has(reg.id) || !reg.bounds) continue;
     const r = rect(reg.bounds);
     const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
     out += `<g class="stitch-room-fog" data-room-id="${reg.id}">` +
-      `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="rgba(8,10,16,0.68)"/>` +
-      `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="url(#p-fog-mist)" opacity="0.55"/>` +
-      `<rect x="${cx - 64}" y="${cy - 15}" width="128" height="30" rx="4" fill="rgba(12,14,20,0.86)" stroke="rgba(180,196,220,0.38)" stroke-width="1.2"/>` +
-      `<text x="${cx}" y="${cy + 1}" text-anchor="middle" dominant-baseline="middle" fill="#cbd5e1" font-family="'Noto Sans SC','Microsoft YaHei',sans-serif" font-size="13" font-weight="700" letter-spacing="1.5">未开启区域</text>` +
+      `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="rgba(148,163,184,0.16)"/>` +
+      `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="url(#p-fog-mist)" opacity="0.95"/>` +
+      `<ellipse cx="${cx}" cy="${cy}" rx="${r.w * 0.46}" ry="${r.h * 0.42}" fill="rgba(203,213,225,0.10)" filter="url(#f-soft)"/>` +
       '</g>';
   }
   return out + '</g>';

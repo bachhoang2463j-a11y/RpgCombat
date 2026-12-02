@@ -92,13 +92,31 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   let runId = 'battle:' + instanceId + ':' + generation;
   let activeSegment = null;
   const state = battleState || emptyBattleState(scene.sceneId, 'demo');
+  const resumeSummons = state.combatState.summonInstances || [];
+  const openingSummons = structuredClone(resumeSummons);
+  for (const saved of resumeSummons) {
+    if (units.some(u => u.id === saved.id)) continue;
+    const data = saved.definition.data;
+    const unit = {
+      id: saved.id, name: data.name || saved.definition.name, side: saved.side, controller: 'ai', isSummon: true, summonOwnerId: saved.ownerId,
+      summonDefinition: structuredClone(saved.definition), classType: data.classType || null, portraitName: data.portraitName, emoji: data.emoji, img: data.img, avatarUrl: data.avatarUrl,
+      attrTags: [...new Set([...(data.attrTags || []), ...(saved.definition.tags || [])])], footprint: structuredClone(saved.footprint || data.footprint || { width: 1, height: 1 }),
+      ref: Object.assign({ hp: data.hp ?? data.maxHp, maxHp: data.maxHp, mp: data.mp ?? data.maxMp, maxMp: data.maxMp, tp: 0, maxTp: data.maxTp ?? 100,
+        atk: data.atk, def: data.def, spd: data.spd, evasion: data.evasion, strength: data.strength, totalWeight: data.totalWeight,
+        moveDistance: data.moveDistance, perception: data.perception, shield: 0, reviveCount: data.reviveCount || 0, resistMap: data.resistMap || null }, structuredClone(data.extraRef || {})),
+      skills: structuredClone(data.skills || []), items: structuredClone(data.items || []),
+    };
+    units.push(unit);
+    placementsById[unit.id] = structuredClone(saved.position);
+  }
   const opening = {
     positions: structuredClone(placementsById),
     resources: units.map(u => ({ id: u.id, hp: u.ref.hp, mp: u.ref.mp, tp: u.ref.tp || 0, shield: u.ref.shield || 0 })),
     items: units.map(u => ({ id: u.id, items: (u.items || []).map(it => ({ name: it.name, count: it.count, usesRemaining: it.usesRemaining })) })),
     flags: units.map(u => ({ id: u.id, ref: structuredClone(u.ref) })),
   };
-  const hasDoubleJump = u => u.side === 'enemy' && (u.level === '精英' || u.level === '首领') && u.footprint.width === 2 && u.footprint.height === 2;
+  const isEnemyElite = u => u.side === 'enemy' && (u.level === '精英' || u.level === '首领');
+  const hasDoubleJump = u => isEnemyElite(u) && u.footprint.width === 2 && u.footprint.height === 2;
   const passiveOf = u => CLASS_PASSIVES[u.classType];
   const firstJumpFree = u => !hasDoubleJump(u) && !!passiveOf(u)?.freeJump;
   const jumpLimit = u => hasDoubleJump(u) || firstJumpFree(u) ? 2 : 1;
@@ -135,7 +153,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   const attackStack = [];
   const pendingSelfDestructs = new Map();
   let actionSerial = 0;
-  let summonSerial = 0;
+  let summonSerial = resumeSummons.reduce((max, item) => Math.max(max, Number(String(item.id).match(/^sum_(\d+)_/)?.[1] || 0)), 0);
   const byId = new Map(units.map(u => [u.id, u]));
   const currentId = () => state.combatState.clock?.currentAction?.unitId || null;
   const actor = () => byId.get(currentId());
@@ -1128,9 +1146,14 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     }
   }
 
+  function syncSummonInstances() {
+    state.combatState.summonInstances = units.filter(u => u.isSummon && u.summonDefinition).map(u => ({ id: u.id, ownerId: u.summonOwnerId,
+      definition: structuredClone(u.summonDefinition), side: u.side, footprint: structuredClone(u.footprint), position: structuredClone(placementsById[u.id]) }));
+  }
   function start() {
     if (resources) return snapshot();
     initClock();
+    syncSummonInstances();
     if (currentId()) {
       const u = actor();
       const r = state.combatState.clock.currentAction.resources;
@@ -1147,6 +1170,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
   }
 
   function snapshot(viewerId = null) {
+    syncSummonInstances();
     units.forEach(syncRageResult);
     syncFocus();
     const clock = state.combatState.clock;
@@ -1216,7 +1240,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
 
   function reachWithin(u, budget, avoidFog) {
     const search = isAiControlled(u) ? findRiskAwareReachable : findReachable;
-    return search(ctx, u.id, budget, ctx.carrying[u.id] ? 2 : 1, avoidFog ? fogRouteFilter(ctx, u) : null);
+    const movementCtx = isEnemyElite(u) ? { ...ctx, doorTraversalUnitId: u.id } : ctx;
+    return search(movementCtx, u.id, budget, ctx.carrying[u.id] ? 2 : 1, avoidFog ? fogRouteFilter(ctx, u) : null);
   }
   function reachable(avoidFog = false) {
     const resourcesNow = state.combatState.clock?.currentAction?.resources;
@@ -1291,6 +1316,7 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
       const cost = Math.hypot(next.col - previous.col, next.row - previous.row) * (ctx.carrying[u.id] ? 2 : 1)
         / (moveMultiplier(ctx, u.id, previous) * multiplier);
       if (cost > r.moveRemaining + 1e-9) break;
+      if (isEnemyElite(u)) openDoorsOnStep(u, previous, next);
       if (attackers.length) {
         const landing = canPlaceAt(ctx, u.id, next.col, next.row);
         if (!landing.ok && (landing.blockedBy.side !== u.side || next === cell.path.at(-1))) break;
@@ -1315,10 +1341,33 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     while (!step.done) step = gen.next(null);
     return step.value;
   }
+  function setDoorOpen(doorId, unitId, free = false) {
+    const door = (ctx.scene.objects || []).find(o => o.id === doorId && o.kind === 'door');
+    if (!door || door.open) return false;
+    const objects = ctx.scene.objects.map(o => (o.id === doorId ? { ...o, open: true } : o));
+    const seams = Array.isArray(ctx.scene.seams)
+      ? ctx.scene.seams.map(s => (s.doorObjectId === doorId ? { ...s, doorState: 'open' } : s))
+      : ctx.scene.seams;
+    ctx.scene = { ...ctx.scene, objects, ...(seams ? { seams } : {}) };
+    ctx.compiled = compileScene(ctx.scene);
+    emit('door-opened', { unitId, doorId, free });
+    return true;
+  }
+  function openDoorsOnStep(u, previous, next) {
+    const fp = ctx.footprintsById[u.id] || u.footprint || { width: 1, height: 1 };
+    const before = new Set(occupiedCells(previous, fp).map(c => cellKey(c.col, c.row)));
+    const after = new Set(occupiedCells(next, fp).map(c => cellKey(c.col, c.row)));
+    for (const door of ctx.scene.objects || []) {
+      if (door.kind !== 'door' || door.open || !door.bounds) continue;
+      const enters = occupiedCells(door.bounds, door.bounds).some(c => after.has(cellKey(c.col, c.row)) && !before.has(cellKey(c.col, c.row)));
+      if (enters && setDoorOpen(door.id, u.id, true)) addLog(u.name + ' 穿过房门，破门而入');
+    }
+  }
   function previewOpenDoor(doorId) {
     if (!resources || state.combatState.clock?.terminal) return { ok: false, reason: '当前不能开门' };
     const u = actor();
-    if (!u || u.side === 'enemy') return { ok: false, reason: '当前单位不能开门' };
+    if (!u) return { ok: false, reason: '当前单位不能开门' };
+    if (isEnemyElite(u)) return { ok: false, reason: '精英及以上应通过移动破门' };
     const door = (ctx.scene.objects || []).find(o => o.id === doorId && o.kind === 'door');
     if (!door) return { ok: false, reason: '未找到该房门' };
     if (door.open) return { ok: false, reason: '房门已经打开' };
@@ -1341,15 +1390,9 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (!q.ok) return q;
     const u = actor();
     spendAction(resources, q.payment);
-    const objects = (ctx.scene.objects || []).map(o => (o.id === doorId ? { ...o, open: true } : o));
-    const seams = Array.isArray(ctx.scene.seams)
-      ? ctx.scene.seams.map(s => (s.doorObjectId === doorId ? { ...s, doorState: 'open' } : s))
-      : ctx.scene.seams;
-    ctx.scene = { ...ctx.scene, objects, ...(seams ? { seams } : {}) };
-    ctx.compiled = compileScene(ctx.scene);
+    if (!setDoorOpen(doorId, u.id)) return { ok: false, reason: '房门已经打开' };
     addLog(formatBattleCosts(u, { name: '开门' }, q.payment));
     addLog(u.name + ' 推开了房门');
-    emit('door-opened', { unitId: u.id, doorId });
     return { ok: true, doorId };
   }
   function sprint() {
@@ -2207,7 +2250,8 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         const id = 'sum_' + (++summonSerial) + '_' + spec.name;
         const unit = {
           id, name: data.name || spec.name, side: caster.side, controller: 'ai',
-          isSummon: true, summonOwnerId: caster.id, classType: data.classType || null,
+          isSummon: true, summonOwnerId: caster.id,
+          summonDefinition: { name: spec.name, tags: spec.tags.slice(), data: structuredClone(data) }, classType: data.classType || null,
           portraitName: data.portraitName, emoji: data.emoji, img: data.img, avatarUrl: data.avatarUrl,
           attrTags: [...new Set([...(data.attrTags || []), ...spec.tags])],
           footprint: data.footprint || { width: 1, height: 1 },
@@ -2220,9 +2264,10 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         };
         if (!Number.isFinite(unit.ref.perception)) unit.ref.perception = 50;
         if (!Number.isFinite(unit.ref.moveDistance)) unit.ref.moveDistance = 6;
-        units.push(unit); byId.set(id, unit); ctx.footprintsById[id] = unit.footprint;
         const selected = query.summonPlacements?.[created.length] || query.summonPlacement || query.summon?.anchor || { col: Math.floor(query.aim.x), row: Math.floor(query.aim.y) };
         placementsById[id] = { ...selected, facing: placementsById[caster.id].facing };
+        units.push(unit); byId.set(id, unit); ctx.footprintsById[id] = unit.footprint;
+        syncSummonInstances();
         dispatchBattleClock({ type: 'registerUnit', unit: { id, side: unit.side, name: unit.name, baseSpd: unit.ref.spd } });
         openingLabels.set(id, createNarrativeNames(narrativeUnits()).nameOf(id));
         emit('unit-summoned', { unitId: id, casterId: caster.id, placement: { ...placementsById[id] } });
@@ -3351,7 +3396,15 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (!actor() || !isAiControlled(actor()) || state.combatState.clock.terminal) return snapshot();
     for (;;) {
       const choice = planEnemyAction();
-      if (!choice || choice.action === 'wait') break;
+      if (!choice || choice.action === 'wait') {
+        if (choice?.reason) addLog(actor().name + ' 无法推进：' + choice.reason);
+        break;
+      }
+      if (choice.action === 'openDoor') {
+        const opened = openDoor(choice.doorId);
+        if (!opened.ok) { addLog(actor().name + ' 无法破门：' + opened.reason); break; }
+        continue;
+      }
       const before = JSON.stringify({ resources, hp: actor().ref.hp, mp: actor().ref.mp, position: placementsById[id], prep: chargeState(id).preparing });
       if (choice.jumpTo) {
         if (!jump(choice.jumpTo.col, choice.jumpTo.row).ok) break;
@@ -3385,9 +3438,10 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
 
   function reset() {
     const resetEvents = clearBarriers(ctx).map(barrier => emit('barrier-removed', { barrierId: barrier.id, reason: 'reset', barrier }));
+    const maxSummonSerial = summonSerial;
     generation++; runId = 'battle:' + instanceId + ':' + generation;
     activeSegment = null;
-    // 召唤物退场（本战斗基线不含召唤）：单位/占位/足迹/时钟记录一并移除
+    // 召唤物退场（本次战斗内新生成者移除；开场已有召唤保留）
     for (const u of units.filter(x => x.isSummon && !opening.positions[x.id])) {
       byId.delete(u.id); openingLabels.delete(u.id); delete placementsById[u.id]; delete ctx.footprintsById[u.id];
       ctx.carriedUnitIds.delete(u.id);
@@ -3414,11 +3468,16 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
         if (it) { it.count = snap.count; it.usesRemaining = snap.usesRemaining; }
       }
     }
-    for (const id of Object.keys(placementsById)) Object.assign(placementsById[id], opening.positions[id]);
+    for (const id of Object.keys(placementsById)) {
+      if (opening.positions[id]) Object.assign(placementsById[id], opening.positions[id]);
+      else delete placementsById[id];
+    }
+    const savedSummonInstances = structuredClone(openingSummons);
     Object.assign(state, emptyBattleState(state.sceneId, state.battleId));
+    if (savedSummonInstances.length) state.combatState.summonInstances = savedSummonInstances;
     rageVisualActive.clear();
     fieldBlocks.clear();
-    resources = null; log = []; reportRefs = []; digestMemo = null; domainEvents = []; actionSerial = 0; attackSerial = 0; summonSerial = 0;
+    resources = null; log = []; reportRefs = []; digestMemo = null; domainEvents = []; actionSerial = 0; attackSerial = 0; summonSerial = maxSummonSerial;
     pendingSelfDestructs.clear();
     attackStack.length = 0;
     ctx.scene = scene;

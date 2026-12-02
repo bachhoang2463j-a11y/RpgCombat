@@ -322,7 +322,9 @@ export function chooseTauntTarget(ctx, unit, targets, random = ctx.random || Mat
 }
 
 function moveReach(ctx, unit, budget, canStep = null) {
-  return findRiskAwareReachable(ctx, unit.id, budget, ctx.carrying?.[unit.id] ? 2 : 1, canStep);
+  const movementCtx = unit.side === 'enemy' && (unit.level === '精英' || unit.level === '首领')
+    ? { ...ctx, doorTraversalUnitId: unit.id } : ctx;
+  return findRiskAwareReachable(movementCtx, unit.id, budget, ctx.carrying?.[unit.id] ? 2 : 1, canStep);
 }
 
 function searchBest(ctx, unit, skills, budget, enemies, allies, tracking, reach = moveReach(ctx, unit, budget), selection = {}) {
@@ -443,6 +445,78 @@ function nearestPointCell(cells, distanceTo) {
 
 function movePlan(moveTo, avoidFog = false) {
   return { ...IDLE, moveTo, action: null, ...(avoidFog ? { avoidFog: true } : {}) };
+}
+
+function roomForUnit(ctx, unit) {
+  const p = ctx.placementsById[unit.id], fp = footprintOf(ctx, unit);
+  if (!p) return null;
+  const regions = ctx.scene.regions || [];
+  const contained = regions.find(region => occupiedCells(p, fp).every(c =>
+    c.col >= region.bounds.col && c.row >= region.bounds.row
+      && c.col < region.bounds.col + region.bounds.width && c.row < region.bounds.row + region.bounds.height));
+  if (contained) return contained;
+  const center = unitCenter(p, fp);
+  const distance = region => {
+    const b = region.bounds;
+    return Math.hypot(Math.max(b.col - center.x, 0, center.x - b.col - b.width),
+      Math.max(b.row - center.y, 0, center.y - b.row - b.height));
+  };
+  return regions.slice().sort((a, b) => distance(a) - distance(b) || a.id.localeCompare(b.id))[0] || null;
+}
+
+function roomRoute(ctx, startId, targetId) {
+  if (!startId || !targetId || startId === targetId) return [];
+  const previous = new Map([[startId, null]]), via = new Map(), queue = [startId];
+  for (let i = 0; i < queue.length; i++) {
+    const roomId = queue[i];
+    for (const seam of ctx.scene.seams || []) {
+      const next = seam.roomA === roomId ? seam.roomB : seam.roomB === roomId ? seam.roomA : null;
+      if (!next || previous.has(next)) continue;
+      previous.set(next, roomId); via.set(next, seam);
+      if (next === targetId) {
+        const route = [];
+        for (let cur = targetId; cur !== startId; cur = previous.get(cur)) route.unshift(via.get(cur));
+        return route;
+      }
+      queue.push(next);
+    }
+  }
+  return null;
+}
+
+function planEnemyDoorRoute(ctx, unit, enemies, res, moveBudget, sprintBudget, reach, avoid) {
+  if (unit.side !== 'enemy' || unit.level === '精英' || unit.level === '首领' || !enemies.length || !(ctx.scene?.seams || []).length) return null;
+  const start = roomForUnit(ctx, unit);
+  if (!start) return null;
+  const routes = enemies.map(target => {
+    const targetRoom = roomForUnit(ctx, target);
+    const path = targetRoom && roomRoute(ctx, start.id, targetRoom.id);
+    return path && path.length ? { targetId: target.id, path } : null;
+  }).filter(Boolean).sort((a, b) => a.path.length - b.path.length || a.targetId.localeCompare(b.targetId));
+  const route = routes[0]?.path;
+  if (!route) return null;
+  const seam = route.find(edge => {
+    if (!edge.doorObjectId) return false;
+    const door = (ctx.scene.objects || []).find(obj => obj.id === edge.doorObjectId && obj.kind === 'door');
+    return !door || !door.open;
+  });
+  if (!seam) return null;
+  const door = (ctx.scene.objects || []).find(obj => obj.id === seam.doorObjectId && obj.kind === 'door');
+  if (!door) return { ...IDLE, reason: '连接缝缺少可操作房门：' + seam.doorObjectId };
+  const fp = footprintOf(ctx, unit), doorFp = { width: door.bounds.width, height: door.bounds.height };
+  const position = ctx.placementsById[unit.id];
+  if (cellsAdjacent(position, fp, door.bounds, doorFp)) {
+    return actionBalance(res, 'aux') > 0
+      ? { ...IDLE, action: 'openDoor', doorId: door.id }
+      : { ...IDLE, reason: '辅助行动不足，无法破门：' + door.id };
+  }
+  const approach = reach.cells.filter(cell => cellsAdjacent(cell, fp, door.bounds, doorFp))
+    .sort((a, b) => a.cost - b.cost || cmpCell(a, b))[0];
+  if (!approach) return { ...IDLE, reason: '门侧没有可达站位：' + door.id };
+  const moveTo = stepAlong(ctx, reach, unit, approach.path, sprintBudget);
+  if (!moveTo) return { ...IDLE, reason: '无法靠近房门：' + door.id };
+  const cost = reach.byKey.get(cellKey(moveTo.col, moveTo.row))?.cost || 0;
+  return { ...movePlan(moveTo, !!avoid), ...(cost > moveBudget + EPS ? { action: 'sprint' } : {}) };
 }
 
 function landingAllyCost(ctx, unit, land) {
@@ -670,6 +744,10 @@ export function chooseEnemyAction(ctx, unitId, moveBudget, skills, canUseSkill =
       if (plan) return plan;
     }
   }
+
+  const doorPlan = planEnemyDoorRoute(ctx, unit, enemies, res, moveBudget, sprintBudget,
+    fullReach || moveReach(ctx, unit, Infinity, avoid), avoid);
+  if (doorPlan) return doorPlan;
 
   if (points.length) {
     const reach = fullReach || moveReach(ctx, unit, Infinity, avoid);

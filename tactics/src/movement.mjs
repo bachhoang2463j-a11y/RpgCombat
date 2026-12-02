@@ -43,17 +43,21 @@ function buildLiveOcc(ctx) {
 }
 
 // 地形是否阻挡：飞行忽略低障碍，但实墙/关门（非 lowObstacle）仍阻挡
-function terrainBlocks(cell, flying) {
+function terrainBlocks(ctx, cell, flying, unitId) {
   if (!cell) return true;
   if (!cell.blocksMovement) return false;
   if (flying && cell.lowObstacle && !cell.blocksProjectile) return false;
+  if (ctx.doorTraversalUnitId === unitId && cell.objectIds?.length) {
+    const objects = cell.objectIds.map(id => ctx.compiled.objectsIndex.get(id)).filter(Boolean);
+    if (objects.length && objects.every(obj => obj.kind === 'door')) return false;
+  }
   return true;
 }
 
 // 单格移动阻挡：界外/地形/敌方站立单位；友方与自身不算
 function cellBlocked(ctx, col, row, occ, selfId, selfSide, flying) {
   const cell = cellAt(ctx.compiled, col, row);
-  if (terrainBlocks(cell, flying)) return true;
+  if (terrainBlocks(ctx, cell, flying, selfId)) return true;
   const o = occ.get(cellKey(col, row));
   return !!(o && o.id !== selfId && o.side !== selfSide);
 }
@@ -78,7 +82,7 @@ function regionStandable(ctx, col, row, fp, occ, selfId) {
 function placementBlocker(ctx, col, row, fp, occ, selfId, flying) {
   for (const c of occupiedCells({ col, row }, fp)) {
     const cell = cellAt(ctx.compiled, c.col, c.row);
-    if (terrainBlocks(cell, flying)) return { type: 'terrain', col: c.col, row: c.row, cell };
+    if (terrainBlocks(ctx, cell, flying, selfId)) return { type: 'terrain', col: c.col, row: c.row, cell };
     const o = occ.get(cellKey(c.col, c.row));
     if (o && o.id !== selfId) return { type: 'unit', unitId: o.id, side: o.side, col: c.col, row: c.row };
   }

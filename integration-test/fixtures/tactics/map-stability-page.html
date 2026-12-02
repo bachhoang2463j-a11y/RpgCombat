@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>战棋随机地图与续载专项</title>
+<style>
+  body { margin: 1rem; font: 15px/1.5 system-ui, sans-serif; }
+  iframe { width: 100%; height: 680px; border: 1px solid #888; }
+  li[data-pass="false"] { color: #a52121; }
+</style>
+<h1>战棋随机地图与续载专项</h1>
+<button id="run" type="button">运行专项</button>
+<output id="summary" aria-live="polite">待运行</output>
+<ol id="cases"></ol>
+<div id="mount"></div>
+<script type="module">
+import { createTavernMock } from './p01-tavern-mock.mjs';
+
+const runButton = document.querySelector('#run');
+const summary = document.querySelector('#summary');
+const cases = document.querySelector('#cases');
+const mount = document.querySelector('#mount');
+const tacticsKey = '$rpg_tactics_state';
+
+function scenario(sceneId, battleId, rooms) {
+  return `战斗数据栏:
+  协议版本: 1
+  场景ID: ${sceneId}
+  战斗ID: ${battleId}
+  地图主题: tavern
+  房间数: ${rooms}
+  布阵模式: opposite
+  随机种子: audit-1
+  我方列表:
+    - 角色:
+        名字: 守门员
+        原型: 标准人形
+        属性: "[HP:100] [Speed:1000]"
+        技能: []
+  敌方列表:
+    - 角色:
+        名字: 守卫
+        原型: 标准人形
+        属性: "[HP:100] [Speed:10]"
+        技能: []
+`;
+}
+
+function setupHost() {
+  const mock = createTavernMock();
+  mock.store.chat['同楼层组件'] = { 保留: true };
+  let chatWrites = 0;
+  const api = { ...mock.api };
+  for (const name of ['replaceVariables', 'insertOrAssignVariables']) {
+    api[name] = (values, scope) => {
+      if (scope?.type === 'chat') chatWrites++;
+      return mock.api[name](values, scope);
+    };
+  }
+  api.updateVariablesWith = (update, scope) => {
+    const result = update(api.getVariables(scope));
+    const save = value => api.replaceVariables(value, scope);
+    return result?.then ? result.then(save) : save(result);
+  };
+  return { mock, api, get chatWrites() { return chatWrites; } };
+}
+
+// iframe 中的业务 JS 原样执行。装载之前接上内存酒馆，让音画及生成请求留在离线测试环境。
+function mountPage(html, host) {
+  window.installMapTestHost = child => {
+    Object.assign(child, host.api);
+    const prefs = new Map();
+    Object.defineProperty(child, 'localStorage', { value: {
+      getItem: key => prefs.get(key) ?? null,
+      setItem: (key, value) => prefs.set(key, String(value)),
+      removeItem: key => prefs.delete(key),
+      clear: () => prefs.clear(),
+    } });
+  };
+  const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src \'none\'">';
+  const hook = '<script>parent.installMapTestHost(window)<\/script>';
+  const frame = document.createElement('iframe');
+  frame.title = '战棋单文件实页';
+  const mounted = new Promise((resolve, reject) => {
+    frame.addEventListener('load', () => {
+      const win = frame.contentWindow;
+      if (!win.__TACTICS_APP__?.app) { reject(new Error('单文件启动失败')); return; }
+      resolve({ win, app: win.__TACTICS_APP__.app, backend: win.__TACTICS_BACKEND__ });
+    }, { once: true });
+  });
+  // 跳过默认 Demo 自动开局，专项随后通过真实 loadYaml 载入验收阵容。
+  frame.srcdoc = html.replace(/\bapp\.boot\(\)/, 'void 0').replace(/<head\b[^>]*>/i, head => head + policy + hook);
+  mount.replaceChildren(frame);
+  return mounted.then(page => {
+    // 地图专项只验规则与存档；跳过 IAB 中可能被节流的开场镜头补间。
+    page.app.sandbox.introSweep = () => Promise.resolve(true);
+    page.app.sandbox.guideTo = () => Promise.resolve(true);
+    return page;
+  });
+}
+
+async function waitForCommand(app) {
+  while (app.isBusy()) await new Promise(resolve => setTimeout(resolve, 40));
+}
+
+function doorState(page, id) {
+  const battle = page.app.getBattle();
+  const record = battle.ctx.compiled.objectsIndex.get(id);
+  const cell = battle.ctx.compiled.cells[record.bounds.row * battle.ctx.scene.grid.columns + record.bounds.col];
+  return {
+    open: record.open,
+    blocked: cell.blocksMovement,
+    shownOpen: page.app.sandbox.getCompiled().objectsIndex.get(id).open,
+    aux: battle.snapshot().resources.aux,
+  };
+}
+
+function clickCell(page, cell, detail) {
+  const { app, win } = page;
+  const p = app.sandbox.worldToScreenClient(cell.col + 0.5, cell.row + 0.5);
+  const point = { bubbles: true, clientX: p.x, clientY: p.y, button: 0, detail };
+  const target = win.document.elementFromPoint(p.x, p.y);
+  if (!target?.closest('#tactics-map-viewport')) throw new Error('门格未落在当前可点击的战场内');
+  for (const name of ['pointerdown', 'pointerup']) {
+    target.dispatchEvent(new win.PointerEvent(name, { ...point, pointerType: 'mouse', pointerId: 1 }));
+  }
+  target.dispatchEvent(new win.MouseEvent('click', point));
+}
+
+function checkFogIcons(page, check) {
+  const { app, win } = page;
+  const data = app.getViewData();
+  const hero = data.units.find(u => u.side === 'hero');
+  const enemy = data.units.find(u => u.side === 'enemy');
+  const units = [hero, enemy];
+  const cells = units.map(u => {
+    const { col, row } = data.placementsById[u.id];
+    return { col, row };
+  });
+  const present = (caster, covered) => {
+    const location = data.placementsById[caster.id];
+    app.director.syncRegions([{
+      id: 'test-fog-' + caster.id, type: 'fog', casterId: caster.id, skillName: '验收技能雾',
+      source: { casterId: caster.id, side: caster.side, placement: location, footprint: caster.footprint },
+      center: { x: location.col + 0.5, y: location.row + 0.5 },
+      radius: Math.ceil(Math.hypot(cells[0].col - cells[1].col, cells[0].row - cells[1].row)) + 1,
+      endAt: app.getBattle().snapshot().now + 300, strength: 20, cells: covered,
+    }]);
+  };
+  const inspect = () => units.map(u => {
+    const icon = app.sandbox.getUnitView().nodes.get(u.id).root;
+    const style = win.getComputedStyle(icon);
+    return { veiled: icon.classList.contains('t-unit-hostile-fog'),
+      visible: icon.isConnected && icon.getClientRects().length > 0 && style.visibility !== 'hidden' && Number(style.opacity) > 0 };
+  });
+  present(enemy, cells);
+  const hostile = inspect();
+  check('敌方技能雾遮蔽范围内双方图标，两枚图标仍然可见', hostile.every(i => i.veiled && i.visible), hostile);
+  present(hero, cells);
+  const friendly = inspect();
+  check('我方技能雾覆盖相同两格时双方图标清晰', friendly.every(i => !i.veiled && i.visible), friendly);
+  present(enemy, [cells[1]]);
+  const limited = inspect();
+  check('敌方技能雾收窄后只遮蔽范围内图标', !limited[0].veiled && limited[1].veiled && limited.every(i => i.visible), limited);
+  app.director.syncRegions([]);
+  const clear = inspect();
+  check('退雾后两枚图标均恢复', clear.every(i => !i.veiled && i.visible), clear);
+}
+
+async function run() {
+  if (runButton.disabled) return;
+  runButton.disabled = true;
+  summary.value = '运行中';
+  cases.replaceChildren();
+  const results = [];
+  const host = setupHost();
+  const check = (name, pass, detail) => {
+    results.push({ name, pass: !!pass, detail });
+    const li = document.createElement('li');
+    li.dataset.pass = String(!!pass);
+    li.textContent = (pass ? '✓ ' : '✗ ') + name + (pass ? '' : '　' + JSON.stringify(detail));
+    cases.append(li);
+  };
+  window.mapStabilityResult = { done: false, cases: results };
+  let page;
+  try {
+    const response = await fetch('../../../tactics/mvp-standalone.html', { cache: 'no-store' });
+    if (!response.ok) throw new Error('读取单文件 HTTP ' + response.status);
+    const html = await response.text();
+    page = await mountPage(html, host);
+    const a = scenario('sc-door-a', 'bt-door', 2);
+    const next = scenario('sc-door-a', 'bt-next', 2);
+    const b = scenario('sc-door-b', 'bt-door', 4);
+    const generated = page.backend.createEncounterScenario(page.backend.parseYamlText(a), null, {});
+    const door = generated.scene.objects.find(o => o.kind === 'door' && !o.open);
+    const { col, row, width } = door.bounds;
+    const near = width === 2 ? { col, row: row - 1, facing: 0 } : { col: col - 1, row, facing: 0 };
+    const heroId = generated.units.find(u => u.side === 'hero').id;
+    const start = async (text, options) => {
+      await page.app.loadYaml(text, options);
+      await waitForCommand(page.app);
+    };
+    await start(a, { positions: { [heroId]: near } });
+    const info = () => page.app.getViewData();
+    check('二房使用显式场景和战斗 ID', info().sceneId === 'sc-door-a' && info().battleId === 'bt-door' && info().scene.regions.length === 2, info().sceneId);
+    const before = doorState(page, door.id);
+    clickCell(page, door.bounds, 1);
+    const armed = doorState(page, door.id);
+    check('首点闭门只确认，保留 1 辅', !before.open && !armed.open && armed.blocked && armed.aux === 1, armed);
+    clickCell(page, door.bounds, 2);
+    const opened = doorState(page, door.id);
+    check('再次点门只扣 1 辅，规则和视图同步开门', opened.open && opened.shownOpen && !opened.blocked && opened.aux === 0, opened);
+    const savedScene = host.mock.store.chat[tacticsKey]?.scenes[info().sceneKey];
+    const savedOpen = savedScene?.doors?.[door.id] ?? savedScene?.objects?.[door.id]?.open ?? savedScene?.layout?.objects.find(o => o.id === door.id)?.open;
+    check('提交后聊天档可还原开门', savedOpen === true, savedOpen);
+    const resumeInput = a + '\n# 同场续载';
+    await start(resumeInput);
+    const warm = doorState(page, door.id);
+    check('同 ID 续载保留开门和已花辅助', warm.open && warm.shownOpen && warm.aux === 0, warm);
+    const savedWrites = host.chatWrites;
+    await start(resumeInput);
+    page.app.sandbox.hoverAt(0, 0);
+    check('重复完全相同的输入和悬停没有聊天写入', host.chatWrites === savedWrites, { before: savedWrites, after: host.chatWrites });
+    const settingBefore = page.app.getBattle().snapshot().nonLethalEnabled;
+    page.win.document.querySelector('[data-nonlethal-toggle]').click();
+    const settingAfter = page.app.getBattle().snapshot().nonLethalEnabled;
+    check('切换本地非致命偏好并刷新战场不写聊天档', settingBefore !== settingAfter && host.chatWrites === savedWrites, { before: savedWrites, after: host.chatWrites });
+    // 重建整个应用，第一次启动的开场缓存和闭包不能参与下面的恢复。
+    page.app.destroy();
+    page = await mountPage(html, host);
+    await start(a);
+    const cold = doorState(page, door.id);
+    check('重新创建 iframe 后旧局仍开门且辅助为 0', cold.open && cold.shownOpen && cold.aux === 0, cold);
+    await start(next);
+    const fresh = doorState(page, door.id);
+    check('同场新战保留开门，恢复本战辅助', fresh.open && fresh.aux === 1 && info().battleId === 'bt-next', fresh);
+    await page.app.restart();
+    await waitForCommand(page.app);
+    const nextStart = doorState(page, door.id);
+    check('乙战重试取乙战已开门的基线', nextStart.open && nextStart.aux === 1, nextStart);
+    await start(b);
+    const roomCount = info().scene.regions.length;
+    check('另一剧情同种子四房含独立闭门', roomCount === 4 && info().sceneId === 'sc-door-b' && !doorState(page, door.id).open, { roomCount, sceneId: info().sceneId });
+    await start(a);
+    const returned = doorState(page, door.id);
+    check('回访甲战恢复二房、已开门与已花辅助', info().sceneId === 'sc-door-a' && info().scene.regions.length === 2 && returned.open && returned.aux === 0, returned);
+    await page.app.restart();
+    await waitForCommand(page.app);
+    const retried = doorState(page, door.id);
+    const actual = info().placementsById[heroId];
+    check('甲战重试恢复原贴门位置、闭门和 1 辅', !retried.open && retried.blocked && retried.aux === 1 && actual.col === near.col && actual.row === near.row, { actual, retried });
+    page.win.document.querySelector('#btn-map').click();
+    const doc = page.win.document;
+    doc.querySelector('#stitch-theme').value = 'tavern';
+    doc.querySelector('#stitch-spread').value = 'opposite';
+    doc.querySelector('#stitch-count').value = '4';
+    doc.querySelector('#stitch-seed').value = 'audit-1';
+    doc.querySelector('#stitch-apply-btn').click();
+    await waitForCommand(page.app);
+    check('地图面板相同种子改成四房立即生效', info().scene.regions.length === 4, info().scene.regions.length);
+    checkFogIcons(page, check);
+    let releaseIntro;
+    const originalIntro = page.app.sandbox.introSweep;
+    page.app.sandbox.introSweep = () => new Promise(resolve => { releaseIntro = resolve; });
+    page.app.restart();
+    const activeBeforeQueue = info().sceneId;
+    const queued = page.app.loadYaml(b);
+    check('忙碌期间新 YAML 排队，不立即换场', page.app.isBusy() && queued.branch === 'queued' && info().sceneId === activeBeforeQueue,
+      { busy: page.app.isBusy(), branch: queued.branch, sceneId: info().sceneId });
+    page.app.sandbox.introSweep = originalIntro;
+    releaseIntro(true);
+    await waitForCommand(page.app);
+    check('当前开场流程收口后应用排队 YAML', info().sceneId === 'sc-door-b', info().sceneId);
+    const stateBeforeLegacy = host.mock.store.chat[tacticsKey];
+    const legacySceneKey = info().sceneKey;
+    const legacyBattleKey = legacySceneKey + '\u0000bt-door';
+    const oldScene = structuredClone(stateBeforeLegacy.scenes[legacySceneKey]);
+    oldScene.positions[heroId] = { ...info().placementsById[heroId] };
+    const oldBattle = structuredClone(stateBeforeLegacy.battles[legacyBattleKey]);
+    host.mock.store.chat[tacticsKey] = { version: 1, current: { sceneId: 'sc-door-b', battleId: 'bt-door' },
+      scenes: { 'sc-door-b': oldScene }, battles: { ['sc-door-b\u0000bt-door']: oldBattle } };
+    page.app.destroy();
+    page = await mountPage(html, host);
+    await start(b);
+    check('明确剧情身份的旧档升级保留站位与行动资源', info().placementsById[heroId].col === oldScene.positions[heroId].col
+      && page.app.getBattle().snapshot().resources.aux === oldBattle.combatState.clock.currentAction.resources.aux, info().sceneKey);
+    check('旧档升级保留原键备份', !!host.mock.store.chat[tacticsKey].scenes['sc-door-b'], Object.keys(host.mock.store.chat[tacticsKey].scenes));
+    check('其他组件聊天变量保留', host.mock.store.chat['同楼层组件']?.保留 === true, host.mock.store.chat['同楼层组件']);
+    check('全程零生成调用', !host.mock.counts.generateRaw && !host.mock.counts.generate, host.mock.counts);
+  } catch (error) {
+    check('专项完整执行', false, String(error?.stack || error));
+  } finally {
+    const passed = results.filter(r => r.pass).length;
+    summary.value = passed + ' / ' + results.length + ' 通过';
+    window.mapStabilityResult = { done: true, passed, total: results.length, cases: results };
+    runButton.disabled = false;
+  }
+}
+
+runButton.addEventListener('click', run);
+if (new URLSearchParams(location.search).has('run')) void run();
+</script>
+</html>

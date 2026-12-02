@@ -33,6 +33,15 @@ async function main() {
     passed += result.cases.length;
     console.log('[map artifact] ' + group + ' ' + result.cases.length + '/' + result.cases.length);
   }
+  const { runMapDoorRegression } = await import('../../integration-test/fixtures/tactics/map-door-regression.mjs');
+  const doorCases = runMapDoorRegression(host.__TACTICS_BACKEND__.createBattle);
+  for (const c of doorCases) assert.ok(c.pass, c.id + '\n' + c.detail);
+  passed += doorCases.length;
+  console.log('[map artifact] 门规则 ' + doorCases.length + '/' + doorCases.length);
+  for (const name of ['sceneArchiveKey', 'resetLoad', 'setDoorOpen', 'planEnemyDoorRoute', 'syncHostileFogIcons', 'flushQueuedLoad']) {
+    assert.ok(html.includes(name), name + ' 未入包');
+  }
+  assert.ok(html.includes('t-unit-hostile-fog'), '图标雾层未入包');
   console.log('[map artifact] 单脚本、零外部 import、地图关键模块与同源校验入包，行为 ' + passed + '/' + passed + ' 通过');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
