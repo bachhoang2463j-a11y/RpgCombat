@@ -263,7 +263,7 @@ function run() {
     cases.push(result('TT-SKILL[D1-3] 已付行动费用仍可预览转火', !bAuto.previewAttack(suigu, east).ok && eastQuery.ok && sync(eastQuery)));
 
     const counter = { name: '致死反击', type: '[反击]', power: 20, isReaction: true, reactionTarget: '近战', range: { type: '单体', castRange: 1 } };
-    const evade = { ...counter, name: '折影步', type: '[回避]', power: 1000 };
+    const evade = { ...counter, name: '折影步', type: '[回避]', power: 1000, displacements: [{ type: '闪现', distance: 2 }] };
     const makeInterrupted = (reaction, hp) => {
       const caster = structuredClone(hero);
       caster.ref.hp = hp;

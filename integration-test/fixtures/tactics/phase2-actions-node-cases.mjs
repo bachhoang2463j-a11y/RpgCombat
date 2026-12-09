@@ -65,9 +65,10 @@ export const groups = { 'PHASE2-ACTIONS': { run() {
     assert.equal(h.ref.hp, 0);
   });
 
-  test('借机中的折影步实际换格会取消旧路线；留原地则继续', () => {
-    for (const choice of [null, { col: 3, row: 5 }, { col: 3, row: 6 }]) {
-      const h = unit('h', 'hero', { spd: 200, skills: [dodge('折影步')] });
+  test('借机中按闪现标签选格，与技能名无关；换格取消旧路线，留原地则继续', () => {
+    const reaction = parseSkill('【烟幕闪身】[单避;power:900][MP:4][反应:近战][位移:闪现;距离:3][范围:自身]');
+    for (const choice of [null, { col: 3, row: 6 }, { col: 3, row: 7 }]) {
+      const h = unit('h', 'hero', { spd: 200, skills: [reaction] });
       const b = make({ h: at(3, 3), e: at(4, 3) }, [h, unit('e', 'enemy')]);
       const g = b.beginMove(1, 3);
       const { value: req } = g.next();
@@ -75,22 +76,24 @@ export const groups = { 'PHASE2-ACTIONS': { run() {
       assert.equal(req.responderId, 'h');
       const next = g.next(req.candidates[0]);
       assert.equal(next.value.type, 'teleport');
-      assert.ok(next.value.cells.some(c => c.col === 3 && c.row === 5));
-      assert.ok(!next.value.cells.some(c => c.row === 6));
+      assert.equal(next.value.distance, 3);
+      assert.ok(next.value.cells.some(c => c.col === 3 && c.row === 6));
+      assert.ok(!next.value.cells.some(c => c.row === 7));
       const last = g.next(choice);
       assert.equal(last.done, true);
-      const teleported = choice?.row === 5;
+      const teleported = choice?.row === 6;
       assert.equal(last.value.stopped, teleported);
       assert.equal(last.value.cell.cost, teleported ? 0 : 2);
       assert.equal(b.ctx.placementsById.h.col, teleported ? 3 : 1);
+      assert.equal(b.ctx.placementsById.h.row, teleported ? 6 : 3);
       assert.equal(h.ref.hp, 100);
       assert.equal(h.ref.mp, 16);
       assert.deepEqual(chance(last.value), ['e']);
     }
   });
 
-  test('其他反应单避保留效果和费用，旧侧闪标签不再移动棋子', () => {
-    const h = unit('h', 'hero', { spd: 200, skills: [dodge('旧式侧闪')] });
+  test('同名折影步只有旧侧闪标签时仍能闪避扣费，不得闪现', () => {
+    const h = unit('h', 'hero', { spd: 200, skills: [dodge('折影步')] });
     const b = make({ h: at(3, 3), e: at(4, 3) }, [h, unit('e', 'enemy')]);
     const g = b.beginMove(2, 3);
     const req = g.next().value;

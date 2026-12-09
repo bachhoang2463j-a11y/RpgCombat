@@ -11,7 +11,7 @@
 // ==========================================
 
 import { hasVariantTag } from './variant-rules.mjs';
-import { createRpgAv, RPG_AVATAR_MAP, RPG_HERO_VOICE_LINES } from './vendor/rpg-av/rpg-av.mjs';
+import { createRpgAv, rpgAssetBase, RPG_AVATAR_MAP, RPG_HERO_VOICE_LINES } from './vendor/rpg-av/rpg-av.mjs';
 import { fxNow, fxDateNow, fxTimeout, fxInterval, getTimeScale } from './time-scale.mjs';
 
 export const FX_SCALE = 0.72;            // 卡片尺寸特效 → 地图尺度（舞台整体 scale，坐标同步换算）
@@ -112,7 +112,7 @@ export const DEMO_AUDIO_KEYS = [
 ];
 
 export function heroAvatarUrl(name) {
-  return Object.prototype.hasOwnProperty.call(RPG_AVATAR_MAP, name) ? RPG_AVATAR_MAP[name] : null;
+  return Object.prototype.hasOwnProperty.call(RPG_AVATAR_MAP, name) ? rpgAssetBase() + '/' + RPG_AVATAR_MAP[name] : null;
 }
 export function heroHasVoice(name) {
   return Object.prototype.hasOwnProperty.call(RPG_HERO_VOICE_LINES, name);

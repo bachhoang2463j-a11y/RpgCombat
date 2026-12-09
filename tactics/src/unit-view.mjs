@@ -4,7 +4,7 @@
 //   root(left/top = 显示位置，世界美术 px，随相机) → billboard(近景随地图放大，远景反缩放保可读)
 //     → sprite(受击后坐力/前摇/闪光，供视听底座 domOf 使用) → medal(外环) → avatar/emoji + direction(只转朝向)
 // 规则位置与显示位置分离：placement 是权威落点；motion 期间 lockMotion 后只由插值驱动 left/top，不回写规则。
-// 头像链：P01 明确 img → 回合制 AVATAR_MAP（四名正式角色）→ 无则显示"头像缺失"并上报，不用首字/默认人像代替。
+// 头像链：P01 明确 img → 共享资产内置头像 → 无则显示"头像缺失"并上报，不用首字/默认人像代替。
 // ==========================================
 
 import { unitCenter } from './geometry.mjs';

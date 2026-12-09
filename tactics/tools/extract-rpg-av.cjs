@@ -253,15 +253,11 @@ function build() {
   const originIdx = lineIndex(L, l => l.startsWith('const ASSET_ORIGIN = '), 0, 'ASSET_ORIGIN');
   const originLine = L[originIdx].trim();
   if (!/window\.__RPG_ASSET_BASE__/.test(originLine)) fail('ASSET_ORIGIN 不再读取 window.__RPG_ASSET_BASE__');
-  // 1) 资源与人物表（原样）
+  // 1) 语音沿用原表，战棋内置头像取 my_assets/avatars。
   const heroVoice = topBlock(L, l => l.startsWith('const HERO_VOICE_LINES = {'), 'HERO_VOICE_LINES');
   const pickVoice = topBlock(L, l => l.startsWith('function pickHeroVoice('), 'pickHeroVoice');
-  const avatarMap = topBlock(L, l => l.startsWith('const AVATAR_MAP = {'), 'AVATAR_MAP');
-  const avatarLines = ['索恩', '埃利奥特', '玛德琳', '弗兰克'].map(n => {
-    const hit = avatarMap.text.split('\n').filter(l => l.includes('"' + n + '"'));
-    if (hit.length !== 1) fail('AVATAR_MAP 中 ' + n + ' 条目数 ' + hit.length);
-    return hit[0].trim().replace(/,?\s*$/, ',');
-  });
+  const avatarLines = ['索恩', '埃利奥特', '玛德琳', '弗兰克'].map(n =>
+    JSON.stringify(n) + ': ' + JSON.stringify('avatars/' + encodeURIComponent(n) + '.png') + ',');
   // 2) 混音器（含缓存、起音偏移、奇物表、资源 URL 工具）
   const mixA = lineIndex(L, l => l.startsWith('const _fxAudioCache = new Map();'), 0, '混音器缓存起点');
   const mixB = lineIndex(L, l => l.startsWith('window.CombatAudioMixer = CombatAudioMixer;'), mixA, '混音器终点');
@@ -750,7 +746,11 @@ ${powerEffect}
   const MIXER_SLOT = '/*__RPG_AV_MIXER__*/';
   let body = `
 /* eslint-disable */
-// ---- 纯数据导出（原样，供宿主在工厂创建前解析人物头像/语音与预载清单） ----
+// ---- 资源基址与纯数据（宿主可在工厂创建前解析头像、语音与预载清单） ----
+export function rpgAssetBase() {
+  ${originLine.replace('window.__RPG_ASSET_BASE__', 'globalThis.window?.__RPG_ASSET_BASE__')}
+  return ASSET_ORIGIN;
+}
 export const RPG_AVATAR_MAP = {
   ${avatarLines.join('\n  ')}
 };
@@ -762,8 +762,7 @@ export function createRpgAv(host) {
   const __STAGE = host.stage;              // { el, w, h, onResize(fn), shakeEl() }
   const __GBCR = host.rectSymbol;          // Element.prototype[__GBCR]() → 舞台坐标矩形
   const __fxNow = host.clock.now, __fxDateNow = host.clock.dateNow, __fxTimeout = host.clock.timeout, __fxInterval = host.clock.interval, __fxScale = host.clock.scale;
-  ${originLine}
-  const ASSET_BASE = ASSET_ORIGIN;
+  const ASSET_BASE = rpgAssetBase();
   const HERO_VOICE_BASE = ASSET_BASE;
   let combatToken = host.initialToken;
   let _pipelineFrozen = false;
@@ -784,12 +783,10 @@ export function createRpgAv(host) {
   function clearMoments() { __momentTimers.forEach(clearTimeout); __momentTimers.clear(); __MOMENTS.forEach(o => o.remove()); __MOMENTS.clear(); }
 ${moments}
 
-  // ---- 人物与语音表（原样） ----
+  // ---- 人物与语音表 ----
   ${heroVoice.text}
   ${pickVoice.text}
-  const AVATAR_MAP = {
-    ${avatarLines.join('\n    ')}
-  };
+  const AVATAR_MAP = Object.fromEntries(Object.entries(RPG_AVATAR_MAP).map(([name, file]) => [name, ASSET_BASE + '/' + file]));
 
   // ---- CombatAudioMixer 及采样工具（原样） ----
 ${MIXER_SLOT}

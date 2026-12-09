@@ -5,7 +5,7 @@
 // 视听"实际听到/看到"不在此验证（需真实桌面浏览器），这里只锁定数据契约与规则边界。
 // ==========================================
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -16,13 +16,8 @@ function ok(id, pass, detail) { return { id, pass: !!pass, detail: detail || '' 
 const j = x => JSON.stringify(x);
 function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
 
-// 用户确认的四名正式玩家头像（根 index.html AVATAR_MAP）
-const EXPECTED_AVATARS = {
-  '索恩': 'https://imgur.la/images/2026/08/13/77fcdf0fd006c4ff1ccae30774322270.png',
-  '埃利奥特': 'https://imgur.la/images/2026/06/25/31a4dd84a831e3f76082542bf12fcf19.png',
-  '玛德琳': 'https://imgur.la/images/2026/06/25/585bf7f2f1559168b419b8be56da36a6.png',
-  '弗兰克': 'https://imgur.la/images/2026/06/25/26f001dbe399876cd74978bbe12a265b.png',
-};
+// 四名正式玩家头像与音效同源，由 my_assets 提供。
+const AVATAR_BASE = 'http://192.168.110.83:8766/avatars/';
 
 function demoView(m) {
   const { parseYamlText } = m.parser;
@@ -45,7 +40,10 @@ export const groups = {
     const heroes = view.units.filter(u => u.side === 'hero');
     const enemies = view.units.filter(u => u.side === 'enemy');
     cases.push(ok('TAV-01 四名正式玩家（无先锋/术士占位）', j(heroes.map(u => u.name)) === j(['索恩', '埃利奥特', '玛德琳', '弗兰克']), j(heroes.map(u => u.name))));
-    cases.push(ok('TAV-01 头像为 AVATAR_MAP 正确 URL（非首字/默认人像）', heroes.every(u => u.avatarUrl === EXPECTED_AVATARS[u.name]), j(heroes.map(u => [u.name, u.avatarUrl]))));
+    const avatars = path.resolve(ROOT, '..', 'my_assets', 'avatars');
+    cases.push(ok('TAV-01 四名玩家头像由 my_assets 提供（非图床/默认人像）',
+      heroes.every(u => u.avatarUrl === AVATAR_BASE + encodeURIComponent(u.name) + '.png' && existsSync(path.join(avatars, u.name + '.png'))),
+      j(heroes.map(u => [u.name, u.avatarUrl]))));
     cases.push(ok('TAV-01 敌方使用 emoji 且无头像外链', enemies.length === 4 && enemies.every(u => u.emoji && !u.avatarUrl), j(enemies.map(u => [u.id, u.emoji]))));
     cases.push(ok('TAV-01 敌方 ID 去 emoji 派生，与站位键对齐', j(enemies.map(u => u.id)) === j(['e:守卫', 'e:弓手', 'e:邪术师', 'e:斥候']), j(enemies.map(u => u.id))));
     const guard = view.units.find(u => u.id === 'e:守卫');

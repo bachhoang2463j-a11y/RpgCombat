@@ -179,7 +179,7 @@ export const groups = {
   // ---------- TR2-C 反应 generator / 费用一次 / 弹药 / 延迟冷却 / 预测 ----------
   'TR2-C': { run({ modules: m }) {
     const cases = [];
-    const zhey = () => m.parser.parseSkill('【折影步】[单避;power:900][MP:4][反应:近战][限1次][位移:侧闪;距离:2][范围:自身]');
+    const zhey = () => m.parser.parseSkill('【折影步】[单避;power:900][MP:4][反应:近战][限1次][位移:闪现;距离:2][范围:自身]');
     // C1 反应 generator：yield 请求 → 采纳 → 二次闪避（纯回避值900）成功 → 该发落空 + 选格闪现；恰好扣一次费
     {
       const attacker = unit('h', 'hero', { spd: 200, atk: 10 });

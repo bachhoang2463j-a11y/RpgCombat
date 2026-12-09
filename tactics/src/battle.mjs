@@ -2017,15 +2017,16 @@ export function createBattle({ units, placementsById, scene, battleState, visibl
     if (selected.guardian) return commitGuard(responder, target, caster, selected.skill, 'selected-guard', skill);
     if (!canUseReaction(responder, selected.skill, caster.id, incomingType).ok) return null;
     const rr = executeReaction(responder, selected.skill, caster, skill);
+    const blinkDistance = selected.skill.displacements?.find(d => d.type === '闪现')?.distance;
     let shift = null;
-    if (rr.dodged && selected.skill.name === '折影步') {
-      const cells = teleportCells(responder.id, 2);
+    if (rr.dodged && blinkDistance > 0) {
+      const cells = teleportCells(responder.id, blinkDistance);
       if (cells.length) {
-        const request = { type: 'teleport', runId, attackId: currentAttackId(), unitId: responder.id, cells, distance: 2, candidates: [] };
+        const request = { type: 'teleport', runId, attackId: currentAttackId(), unitId: responder.id, cells, distance: blinkDistance, candidates: [] };
         const choice = options.autoAnswer ? options.autoAnswer(request) : isAiControlled(responder) ? cells[0] : yield request;
         if (request.runId !== runId) return null;
         if (choice && cells.some(c => c.col === choice.col && c.row === choice.row)) {
-          const landing = previewTeleport(responder.id, choice.col, choice.row, 2);
+          const landing = previewTeleport(responder.id, choice.col, choice.row, blinkDistance);
           if (landing.ok) shift = commitTeleport(responder, landing, selected.skill, true);
         }
       }
